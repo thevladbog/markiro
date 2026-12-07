@@ -143,9 +143,9 @@ async fn office_session_and_admin_role_are_required() {
         StatusCode::UNAUTHORIZED
     );
 
-    let password = "safe synthetic password";
-    seed_office_user(&admin.app, "tech", "technologist", password).await;
-    let token = login(&admin.app, &admin.key, "tech", password).await;
+    let password = Uuid::new_v4().to_string();
+    seed_office_user(&admin.app, "tech", "technologist", &password).await;
+    let token = login(&admin.app, &admin.key, "tech", &password).await;
     let read = empty(with_session(request("GET", &path), &admin.key, &token));
     assert_eq!(admin.app.send(read).await.0, StatusCode::FORBIDDEN);
     let write = support::app::json(
