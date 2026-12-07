@@ -1151,7 +1151,12 @@ jobs:
           components: rustfmt
       - run: pnpm install --frozen-lockfile
       - name: cargo fmt --check (standalone workspace)
-        run: cargo fmt --manifest-path apps/standalone/Cargo.toml --all -- --check
+        # Check the Standalone members. --all also traverses the separate
+        # Signer workspace now that Standalone uses its signer-core.
+        run: >-
+          cargo fmt --manifest-path apps/standalone/Cargo.toml
+          -p markiro-proto -p markiro-host -p markiro-standalone
+          -p markiro-loadtest -p markiro-backup-cloud -- --check
       # `tauri::generate_context!` needs `apps/standalone/dist` at compile time.
       - name: Build standalone webview + workspace deps
         run: pnpm turbo build --filter '@markiro/standalone...'

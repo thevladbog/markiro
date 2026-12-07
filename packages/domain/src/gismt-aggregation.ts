@@ -220,3 +220,38 @@ function xmlText(value: string): string {
 function xmlAttribute(value: string): string {
   return xmlText(value).replaceAll('"', "&quot;");
 }
+
+/** JSON body for GIS MT's AGGREGATION_DOCUMENT. Submit the levels separately. */
+export function buildGismtTransportAggregation(
+  participantId: string,
+  groups: readonly GismtAggregationBox[],
+  level: "boxes" | "pallets",
+) {
+  if (!/^(?:\d[1-9]|[1-9]\d)(?:\d{8}|\d{10})$/.test(participantId))
+    throw new GismtAggregationError("INVALID_ORG_INN");
+  if (groups.length === 0) throw new DomainError("EMPTY_AGGREGATION", "no aggregates or contents");
+  const codes = new Set<string>();
+  const unique = (code: string) => {
+    if (codes.has(code))
+      throw new DomainError("DUPLICATE_AGGREGATION_CODE", "repeated aggregate or contents");
+    codes.add(code);
+    return code;
+  };
+  return {
+    participantId,
+    aggregationUnits: groups.map((group) => {
+      if (group.codes.length === 0)
+        throw new DomainError("EMPTY_AGGREGATION", "no aggregates or contents");
+      return {
+        unitSerialNumber: unique(formatGismtAggregationSscc(group.sscc)),
+        unitSerialNumberType: "BOX" as const,
+        aggregationType: "AGGREGATION" as const,
+        sntins: group.codes.map((code) =>
+          unique(
+            level === "boxes" ? formatGismtAggregationCis(code) : formatGismtAggregationSscc(code),
+          ),
+        ),
+      };
+    }),
+  };
+}

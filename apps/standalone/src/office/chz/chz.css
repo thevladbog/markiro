@@ -1,0 +1,7 @@
+.chz-settings {
+  max-inline-size: 46rem;
+}
+
+.chz-confirmation:where(.mk-definition-grid) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+}

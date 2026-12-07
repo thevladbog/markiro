@@ -1,3 +1,9 @@
+import {
+  shiftAggregationSchema,
+  type ChzEnvironment,
+  type ChzLevel,
+  type ShiftAggregation,
+} from "./chz-aggregation.js";
 import { officeShiftSetsSchema, type OfficeShiftSets } from "./protocol.js";
 import {
   officeSearchRequestSchema,
@@ -501,6 +507,12 @@ export interface HostApi {
    * (plan ЧЗ); every office role. A planned shift answers with empty lists.
    */
   getShiftExportSource: (token: string, id: string) => Promise<ShiftExportRows>;
+  getShiftAggregation: (
+    token: string,
+    id: string,
+    environment: ChzEnvironment,
+    level: ChzLevel,
+  ) => Promise<ShiftAggregation>;
   /** Every box of the shift, opened first first, with its live units (plan ЧЗ, for plan О-Ф). */
   listShiftBoxes: (token: string, id: string) => Promise<OfficeBox[]>;
   /** Every pallet of the shift, opened first first, with what stands on it (plan ЧЗ). */
@@ -1374,6 +1386,15 @@ export function createHostApi(client: HostClient): HostApi {
         officeToken: token,
         schema: officeShiftSchema,
       }),
+    getShiftAggregation: (token, id, environment, level) =>
+      client.request(
+        "GET",
+        "/v1/office/shifts/" + id + "/chz-aggregation/" + environment + "/" + level,
+        {
+          officeToken: token,
+          schema: shiftAggregationSchema,
+        },
+      ),
     getShiftExportSource: (token, id) =>
       client.request("GET", `/v1/office/shifts/${id}/export-source`, {
         officeToken: token,

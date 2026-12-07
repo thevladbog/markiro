@@ -59,16 +59,17 @@ describe("the menu's groups", () => {
     expect(OFFICE_NAV.some((item) => item.sectionKey === "office.nav.sections.access")).toBe(false);
   });
 
-  it("keeps every route, and an administrator sees all 17", () => {
+  it("keeps every route, and an administrator sees the connection settings with other settings", () => {
     expect(navGroups("admin").flatMap((group) => group.items.map((item) => item.to))).toEqual(
       OFFICE_NAV.map((item) => item.to),
     );
-    expect(OFFICE_NAV).toHaveLength(17);
+    expect(OFFICE_NAV).toHaveLength(18);
     expect(OFFICE_NAV.filter(isSettingsItem).map((item) => item.to)).toEqual([
       "/org",
       "/sscc",
       "/counterparties",
       "/users",
+      "/chz",
       "/backups",
       "/import",
       "/about",
@@ -77,7 +78,7 @@ describe("the menu's groups", () => {
 
   it("filters by role: a technologist has no operators, devices, users or cloud import", () => {
     const paths = labels("technologist").flatMap(([, items]) => items as string[]);
-    for (const hidden of ["/operators", "/devices", "/users", "/import"]) {
+    for (const hidden of ["/operators", "/devices", "/users", "/chz", "/import"]) {
       expect(paths).not.toContain(hidden);
     }
     expect(paths).toContain("/backups");

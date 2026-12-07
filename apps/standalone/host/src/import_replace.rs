@@ -49,6 +49,7 @@ pub const BUSINESS_TABLES: &[&str] = &[
     "fact_receipts",
     "device_event_receipts",
     "demo_removed_shifts",
+    "chz_aggregation_reports",
     "shifts",
     "sscc_blocks",
     "export_file_chunks",

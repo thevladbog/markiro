@@ -697,6 +697,11 @@ fn protected_routes() -> Router<AppState> {
             post(crate::routes::office_conflicts::review_conflict),
         )
         .route(
+            "/v1/office/shifts/{id}/chz-aggregation/{environment}/{level}",
+            get(crate::routes::office_chz_aggregation::get)
+                .post(crate::routes::office_chz_aggregation::record),
+        )
+        .route(
             "/v1/office/shifts/{id}/export-source",
             get(crate::routes::office_exports::export_source),
         )

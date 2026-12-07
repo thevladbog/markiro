@@ -184,6 +184,9 @@ export function fakeHostApi(overrides: Partial<FakeHostApi> = {}): FakeHostApi {
     setShiftCloseReason: vi.fn<HostApi["setShiftCloseReason"]>(() =>
       unexpected("setShiftCloseReason"),
     ),
+    getShiftAggregation: vi.fn<HostApi["getShiftAggregation"]>(() =>
+      unexpected("getShiftAggregation"),
+    ),
     getShiftExportSource: vi.fn<HostApi["getShiftExportSource"]>(() =>
       unexpected("getShiftExportSource"),
     ),

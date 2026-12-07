@@ -2,6 +2,7 @@ import { WarehousePalletCardPage } from "./codes/WarehousePalletCardPage.js";
 import { Navigate, type RouteObject } from "react-router";
 
 import { BackupsPage } from "./backups/BackupsPage.js";
+import { ChzSettingsPage } from "./chz/ChzSettingsPage.js";
 import { BoxCardPage } from "./codes/BoxCardPage.js";
 import { BoxesTab } from "./codes/BoxesTab.js";
 import { CodeSearchPage } from "./codes/CodeSearchPage.js";
@@ -116,6 +117,14 @@ export const officeRoutes: RouteObject[] = [
         element: (
           <RequireRole roles={["admin"]}>
             <OfficeUsersPage />
+          </RequireRole>
+        ),
+      },
+      {
+        path: "chz",
+        element: (
+          <RequireRole roles={["admin"]}>
+            <ChzSettingsPage />
           </RequireRole>
         ),
       },
