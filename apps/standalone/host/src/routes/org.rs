@@ -67,6 +67,22 @@ pub async fn put_org(
     if current.rev != update.expected_rev {
         return Err(ApiError::stale_revision(current.rev));
     }
+    if current.inn != org.inn {
+        let unresolved: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM chz_direct_attempts WHERE participant_inn = ?
+               AND status IN ('reserved','sending','unknown'))",
+        )
+        .bind(&current.inn)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(ApiError::internal)?;
+        if unresolved {
+            return Err(ApiError::conflict(
+                "chz_direct_pending",
+                "reconcile outgoing Chestny Znak documents before changing the organization INN",
+            ));
+        }
+    }
     // The demo prefix's counters are the demo shifts' (spec 2026-10-21): no organization takes
     // that prefix while the demo data is there.
     if validate::issuer_prefix(&org.gln) == crate::demo::DEMO_PREFIX

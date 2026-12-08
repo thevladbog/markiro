@@ -5,7 +5,8 @@
     "inn": "7707083893",
     "productionDate": "2026-12-09",
     "sscc": null,
-    "count": 20
+    "count": 20,
+    "restoreRequiredFor": ["production"]
   },
   "attempt": {
     "id": "77777777-7777-4777-8777-777777777777",
@@ -21,6 +22,72 @@
     "createdAt": "2026-12-09T01:00:00Z",
     "updatedAt": "2026-12-09T01:02:00Z",
     "count": 20,
-    "errors": ["Код не прошёл проверку"]
-  }
+    "errors": ["Код не прошёл проверку"],
+    "payloadDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "sourceEpoch": "dataset:restore"
+  },
+  "source": {
+    "inn": "7707083893",
+    "group": "chemistry",
+    "gtin": "04600682000013",
+    "productionDate": "2026-12-09",
+    "shiftId": "88888888-8888-4888-8888-888888888888",
+    "sscc": null,
+    "disassembled": false,
+    "codes": [
+      {
+        "cis": "010460068200001321SYNTHETIC",
+        "full": "SYNTHETIC\u001d93TEST"
+      }
+    ],
+    "epoch": "dataset:restore"
+  },
+  "reserve": {
+    "id": "77777777-7777-4777-8777-777777777777",
+    "environment": "sandbox",
+    "sourceKind": "shift",
+    "sourceId": "88888888-8888-4888-8888-888888888888",
+    "kind": "introduction",
+    "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "omsId": null,
+    "count": 20,
+    "payloadDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "updates": [
+    {
+      "state": "begin_post"
+    },
+    {
+      "state": "abort_unsent"
+    },
+    {
+      "state": "interrupted"
+    },
+    {
+      "state": "submitted",
+      "number": "CHZ_SYNTHETIC_1"
+    },
+    {
+      "state": "recovered",
+      "number": "CHZ_SYNTHETIC_1",
+      "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "status": "CHECKED_OK",
+      "errors": []
+    },
+    {
+      "state": "rejected",
+      "reason": "invalid document"
+    },
+    {
+      "state": "unknown"
+    },
+    {
+      "state": "confirmed_absent"
+    },
+    {
+      "state": "observed",
+      "status": "CHECKED_NOT_OK",
+      "errors": ["Код не прошёл проверку"]
+    }
+  ]
 }

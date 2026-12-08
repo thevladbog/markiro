@@ -292,6 +292,37 @@ pub(crate) struct SyncResult {
     next: Option<SyncCursor>,
 }
 
+// Reserve space for the batch envelope and keep its JSON under Axum's 2 MiB limit.
+#[cfg(any(windows, test))]
+fn sync_batches(
+    rows: Vec<markiro_proto::chz_remote_documents::RemoteDocumentRow>,
+) -> Result<Vec<Vec<markiro_proto::chz_remote_documents::RemoteDocumentRow>>, &'static str> {
+    const ROW_BYTES: usize = 2 * 1024 * 1024 - 4096;
+    let mut batches = Vec::new();
+    let mut batch = Vec::new();
+    let mut bytes = 0;
+    for mut row in rows {
+        row.trim_diagnostics();
+        let size = serde_json::to_vec(&row)
+            .map_err(|_| "chz_invalid_response")?
+            .len()
+            + 1;
+        if size > ROW_BYTES {
+            return Err("chz_invalid_response");
+        }
+        if bytes + size > ROW_BYTES {
+            batches.push(std::mem::take(&mut batch));
+            bytes = 0;
+        }
+        bytes += size;
+        batch.push(row);
+    }
+    if !batch.is_empty() {
+        batches.push(batch);
+    }
+    Ok(batches)
+}
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn chz_sync_documents(
@@ -326,7 +357,7 @@ pub(crate) async fn chz_sync_documents(
         let cursor_pair = cursor
             .as_ref()
             .map(|cursor| (cursor.id.as_str(), cursor.date.as_str()));
-        let mut page = client
+        let page = client
             .document_list(
                 &token,
                 &product_group,
@@ -335,36 +366,46 @@ pub(crate) async fn chz_sync_documents(
                 cursor_pair,
             )
             .await?;
-        // Some installations include the cursor document in the next page.
-        if let Some(cursor) = &cursor {
-            page.results.retain(|doc| doc.number != cursor.id);
+        if page.results.len() > 50 {
+            return Err("chz_invalid_response".into());
         }
-        let next = if page.next_page {
-            let last = page.results.last().ok_or("chz_invalid_response")?;
-            Some(SyncCursor {
-                id: last.number.clone(),
-                date: last.doc_date.clone(),
-            })
-        } else {
-            None
-        };
-        let response = windows::post(
-            &state,
-            &office_token,
-            "/v1/office/chz-documents/remote",
-            &markiro_proto::chz_remote_documents::ImportRemoteDocuments {
+        let next = page
+            .results
+            .last()
+            .filter(|_| page.next_page)
+            .map(|row| SyncCursor {
+                id: row.number.clone(),
+                date: row.doc_date.clone(),
+            });
+        // An inclusive page can contain a newer result for the cursor row.
+        let mut changed = 0;
+        for documents in sync_batches(page.results)? {
+            let request = markiro_proto::chz_remote_documents::ImportRemoteDocuments {
                 environment,
-                participant_inn,
-                product_group,
+                participant_inn: participant_inn.clone(),
+                product_group: product_group.clone(),
                 direction,
-                documents: page.results,
-            },
-        )
-        .await?;
-        let changed = response
-            .body
-            .and_then(|body| body.as_u64())
-            .ok_or("invalid_response")?;
+                documents,
+            };
+            let response = windows::post(
+                &state,
+                &office_token,
+                "/v1/office/chz-documents/remote",
+                &request,
+            )
+            .await?;
+            changed += response
+                .body
+                .and_then(|body| body.as_u64())
+                .ok_or("invalid_response")?;
+        }
+        if page.next_page
+            && next
+                .as_ref()
+                .is_none_or(|next| cursor.as_ref().is_some_and(|prior| prior.id == next.id))
+        {
+            return Err("chz_invalid_response".into());
+        }
         Ok(SyncResult { changed, next })
     }
     #[cfg(not(windows))]
@@ -859,5 +900,42 @@ pub(crate) mod windows {
                 unrecorded_document_id: None,
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod sync_tests {
+    use super::*;
+    use markiro_proto::chz_remote_documents::RemoteDocumentRow;
+
+    #[test]
+    fn large_diagnostics_split_by_json_bytes_without_skipping_inclusive_rows() {
+        let rows = (0..50)
+            .map(|id| RemoteDocumentRow {
+                number: id.to_string(),
+                kind: "AGGREGATION_DOCUMENT".into(),
+                status: "CHECKED_NOT_OK".into(),
+                doc_date: "2026-12-09T01:00:00Z".into(),
+                received_at: None,
+                sender_inn: None,
+                receiver_inn: None,
+                errors: Some(vec!["\u{1d}".repeat(1200); 25]),
+                download_desc: None,
+            })
+            .collect();
+        let batches = sync_batches(rows).unwrap();
+        assert!(batches.len() > 1);
+        for batch in &batches {
+            assert!(serde_json::to_vec(batch).unwrap().len() < 2 * 1024 * 1024 - 4096);
+        }
+        let sequence: Vec<_> = batches
+            .into_iter()
+            .flatten()
+            .map(|row| row.number)
+            .collect();
+        assert_eq!(
+            sequence,
+            (0..50).map(|id| id.to_string()).collect::<Vec<_>>()
+        );
     }
 }

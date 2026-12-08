@@ -103,6 +103,7 @@ export const chzAggregationRecordSchema = z.object({
   remoteStatus: z.string().nullable(),
   state: z.string(),
   history: chzDocumentHistorySchema,
+  errors: z.array(z.string()).optional(),
 });
 export type ChzAggregationRecord = z.infer<typeof chzAggregationRecordSchema>;
 

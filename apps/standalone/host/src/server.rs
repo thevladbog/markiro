@@ -733,6 +733,10 @@ fn protected_routes() -> Router<AppState> {
             get(crate::routes::office_chz_direct::preview),
         )
         .route(
+            "/v1/office/chz-direct/{kind}/{id}/restore-review",
+            post(crate::routes::office_chz_direct::review_restore),
+        )
+        .route(
             "/v1/office/chz-direct/{kind}/{id}/source",
             get(crate::routes::office_chz_direct::source),
         )

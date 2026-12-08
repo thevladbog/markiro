@@ -64,6 +64,17 @@ impl Suz {
         self.client.application_status(&self.session, id).await
     }
 
+    pub(crate) async fn verify_application_receipt(
+        &self,
+        id: Uuid,
+        inn: &str,
+        digest: &str,
+    ) -> Result<(), &'static str> {
+        self.client
+            .verify_application_receipt(&self.session, id, inn, digest)
+            .await
+    }
+
     async fn for_order(connection: &Connection, order: &Order) -> Result<Self, Error> {
         if order.oms_id != connection.oms_id
             || order.environment.as_str() != connection.environment.as_str()

@@ -61,9 +61,20 @@ pub struct Source {
     pub epoch: String,
 }
 
+pub fn digest_bytes(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+pub fn valid_digest(digest: &str) -> bool {
+    digest.len() == 64
+        && digest
+            .bytes()
+            .all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 impl Source {
     pub fn digest(&self) -> Result<String, serde_json::Error> {
-        Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(self)?)))
+        Ok(digest_bytes(&serde_json::to_vec(self)?))
     }
 }
 
@@ -85,10 +96,19 @@ pub struct Preview {
     pub production_date: String,
     pub sscc: Option<String>,
     pub count: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub restore_required_for: Vec<Environment>,
 }
 
 #[derive(Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RestoreReview {
+    pub environment: Environment,
+    pub digest: String,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Reserve {
     pub id: Uuid,
     pub environment: Environment,
@@ -98,16 +118,33 @@ pub struct Reserve {
     pub digest: String,
     pub oms_id: Option<Uuid>,
     pub count: usize,
+    pub payload_digest: String,
 }
 
-#[derive(Deserialize, Serialize)]
-#[serde(tag = "state", rename_all = "snake_case")]
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Update {
-    Submitted { number: String },
-    Rejected { reason: String },
+    BeginPost,
+    AbortUnsent,
+    Interrupted,
+    Submitted {
+        number: String,
+    },
+    Recovered {
+        number: String,
+        digest: String,
+        status: String,
+        errors: Vec<String>,
+    },
+    Rejected {
+        reason: String,
+    },
     Unknown,
     ConfirmedAbsent,
-    Observed { status: String, errors: Vec<String> },
+    Observed {
+        status: String,
+        errors: Vec<String>,
+    },
 }
 
 #[derive(Deserialize, Serialize)]
@@ -122,6 +159,10 @@ pub struct Attempt {
     pub product_group: String,
     pub oms_id: Option<Uuid>,
     pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payload_digest: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_epoch: Option<String>,
     pub external_id: Option<String>,
     pub created_at: String,
     pub updated_at: String,
@@ -140,6 +181,23 @@ mod tests {
         let attempt: Attempt = serde_json::from_value(wire["attempt"].clone()).unwrap();
         assert_eq!(serde_json::to_value(preview).unwrap(), wire["preview"]);
         assert_eq!(serde_json::to_value(attempt).unwrap(), wire["attempt"]);
+        let source: Source = serde_json::from_value(wire["source"].clone()).unwrap();
+        let reserve: Reserve = serde_json::from_value(wire["reserve"].clone()).unwrap();
+        let updates: Vec<Update> = serde_json::from_value(wire["updates"].clone()).unwrap();
+        assert_eq!(serde_json::to_value(source).unwrap(), wire["source"]);
+        assert_eq!(serde_json::to_value(reserve).unwrap(), wire["reserve"]);
+        assert_eq!(serde_json::to_value(updates).unwrap(), wire["updates"]);
+        let mut reserve = wire["reserve"].clone();
+        reserve["unknown"] = serde_json::json!(true);
+        assert!(serde_json::from_value::<Reserve>(reserve).is_err());
+        for update in wire["updates"].as_array().unwrap() {
+            let mut invalid = update.clone();
+            invalid["unknown"] = serde_json::json!(true);
+            assert!(
+                serde_json::from_value::<Update>(invalid).is_err(),
+                "{update}"
+            );
+        }
     }
 
     #[test]

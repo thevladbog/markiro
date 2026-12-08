@@ -303,3 +303,42 @@ async fn suz_submit_distinguishes_rejection_from_an_unconfirmed_response() {
         .await;
     assert!(matches!(unconfirmed, Submission::Unknown));
 }
+
+#[tokio::test]
+async fn suz_recovers_only_a_receipt_matching_the_signed_report() {
+    const INN: &str = "7707083893";
+    const DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let mock = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/v3/receipts/receipt/search"))
+        .and(query_param("omsId", OMS))
+        .and(header("clientToken", TOKEN))
+        .and(body_json(json!({
+            "filter": {"sourceDocIds":[ORDER], "workflowTypes":["REPORT_UTILIZE"]}
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "results": [{
+                "resultDocId":BLOCK, "sourceDocId":ORDER, "workflow":"REPORT_UTILIZE",
+                "details":{"participantInn":INN},
+                "operations":[{
+                    "operationType":"REPORT_UTILIZE_RECEIVED","docId":ORDER,"docHash":DIGEST,
+                    "details":{"omsId":OMS}
+                }]
+            }]
+        })))
+        .expect(2)
+        .mount(&mock)
+        .await;
+    let client = Client::at_origins(&mock.uri(), &mock.uri()).unwrap();
+    let report = ORDER.parse().unwrap();
+    client
+        .verify_application_receipt(&session(), report, INN, DIGEST)
+        .await
+        .unwrap();
+    assert_eq!(
+        client
+            .verify_application_receipt(&session(), report, INN, &"b".repeat(64))
+            .await,
+        Err("chz_order_remote_mismatch"),
+    );
+}

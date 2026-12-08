@@ -67,6 +67,7 @@ struct CatalogIdentifier {
 
 #[derive(Deserialize)]
 struct CatalogResponse {
+    #[serde(default)]
     result: Vec<CatalogCard>,
 }
 
@@ -296,6 +297,15 @@ impl ChzClient {
             };
             let mut matching = std::collections::BTreeSet::new();
             for row in rows {
+                if row.error_number() == Some(504)
+                    && row
+                        .cis_info
+                        .as_ref()
+                        .and_then(CodeInfo::correlation_cis)
+                        .is_some_and(|cis| codes.iter().any(|requested| requested.as_str() == cis))
+                {
+                    return Err("chz_unreachable");
+                }
                 if row.error_number().is_some_and(|code| code != 0) {
                     continue;
                 }
@@ -761,6 +771,32 @@ mod tests {
         let card = client.catalog("synthetic", gtin).await.unwrap().unwrap();
         assert_eq!(card.status, "archived");
         assert_eq!(card.can_issue, None);
+    }
+
+    #[tokio::test]
+    async fn catalog_falls_back_when_feed_omits_result() {
+        let server = MockServer::start().await;
+        let gtin = "04600682000013";
+        Mock::given(method("GET"))
+            .and(path("/api/v3/true-api/nk/feed-product"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET")).and(path("/api/v3/true-api/nk/product"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "result": [{"identified_by": [{"value": gtin,"type":"gtin"}], "good_status":"published"}]
+            }))).expect(1).mount(&server).await;
+        let client = ChzClient::at_origin(&server.uri()).unwrap();
+        assert_eq!(
+            client
+                .catalog("synthetic", gtin)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            "published"
+        );
     }
 
     #[tokio::test]

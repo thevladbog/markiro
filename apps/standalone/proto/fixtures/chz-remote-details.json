@@ -1,0 +1,10 @@
+{
+  "externalId": "test-document.xml",
+  "environment": "sandbox",
+  "productGroup": "milk",
+  "kind": "LP_INTRODUCE_GOODS",
+  "status": "CHECKED_NOT_OK",
+  "createdAt": "2026-12-09T01:00:00Z",
+  "receivedAt": "2026-12-09T01:00:01Z",
+  "errors": ["Ошибка в карточке товара"]
+}

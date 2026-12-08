@@ -5,7 +5,11 @@ use markiro_proto::{
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{chz_aggregation::Error, chz_orders::Connection, device::DeviceState};
+use crate::{
+    chz_aggregation::Error,
+    chz_orders::{Connection, Journal},
+    device::DeviceState,
+};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -46,38 +50,44 @@ struct Certificate {
 #[tauri::command]
 pub(crate) async fn chz_direct_send(
     state: tauri::State<'_, DeviceState>,
+    journal: tauri::State<'_, Journal>,
     office_token: String,
     request: Request,
 ) -> Result<Attempt, Error> {
     #[cfg(windows)]
     {
-        windows::send(&state, &office_token, request).await
+        windows::send(&state, &journal, &office_token, request).await
     }
     #[cfg(not(windows))]
     {
-        let _ = (state, office_token, request);
+        let _ = (state, journal, office_token, request);
         Err("windows_required".into())
     }
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn chz_direct_refresh(
     state: tauri::State<'_, DeviceState>,
+    journal: tauri::State<'_, Journal>,
     office_token: String,
     id: Uuid,
     thumbprint: String,
     use_power_of_attorney: bool,
     suz: Option<Connection>,
+    recovery_number: Option<String>,
 ) -> Result<Attempt, Error> {
     #[cfg(windows)]
     {
         windows::refresh(
             &state,
+            &journal,
             &office_token,
             id,
             thumbprint,
             use_power_of_attorney,
             suz,
+            recovery_number,
         )
         .await
     }
@@ -85,11 +95,13 @@ pub(crate) async fn chz_direct_refresh(
     {
         let _ = (
             state,
+            journal,
             office_token,
             id,
             thumbprint,
             use_power_of_attorney,
             suz,
+            recovery_number,
         );
         Err("windows_required".into())
     }
@@ -98,22 +110,17 @@ pub(crate) async fn chz_direct_refresh(
 #[tauri::command]
 pub(crate) async fn chz_direct_confirm_absent(
     state: tauri::State<'_, DeviceState>,
+    journal: tauri::State<'_, Journal>,
     office_token: String,
     id: Uuid,
 ) -> Result<Attempt, Error> {
     #[cfg(windows)]
     {
-        windows::update_attempt(
-            &state,
-            &office_token,
-            id,
-            &markiro_proto::chz_direct::Update::ConfirmedAbsent,
-        )
-        .await
+        windows::confirm_absent(&state, &journal, &office_token, id).await
     }
     #[cfg(not(windows))]
     {
-        let _ = (state, office_token, id);
+        let _ = (state, journal, office_token, id);
         Err("windows_required".into())
     }
 }
@@ -122,7 +129,10 @@ pub(crate) async fn chz_direct_confirm_absent(
 mod windows {
     use std::collections::BTreeSet;
 
-    use markiro_proto::chz_direct::{Reserve, Source, Update};
+    use markiro_proto::{
+        chz_aggregation::valid_document_id,
+        chz_direct::{digest_bytes, Reserve, Source, Update},
+    };
     use serde_json::{json, Value};
     use signer_core::signer_capi::CapiSigner;
 
@@ -131,7 +141,7 @@ mod windows {
             api::{ChzClient, Submission},
             windows::{authenticated_client, office_get, post, signing_error},
         },
-        chz_orders::windows::Suz,
+        chz_orders::{windows::Suz, DirectReceipt, Ledger},
     };
 
     use super::payload::{application, introduction};
@@ -141,9 +151,15 @@ mod windows {
 
     pub(super) async fn send(
         device: &DeviceState,
+        journal: &Journal,
         office_token: &str,
         request: Request,
     ) -> Result<Attempt, Error> {
+        let _operation = journal.acquire().map_err(|_| "chz_order_busy")?;
+        let mut ledger = journal
+            .open()
+            .await
+            .map_err(|_| "chz_order_journal_storage")?;
         if !request.kind.allowed_for(request.source_kind) {
             return Err("invalid_report".into());
         }
@@ -172,7 +188,7 @@ mod windows {
         if inn != source.inn {
             return Err("chz_source_changed".into());
         }
-        let (payload, count) = match request.kind {
+        let (mut payload, count) = match request.kind {
             Kind::Application => {
                 let payload = application(&source, &request.parameters)?;
                 client
@@ -215,8 +231,10 @@ mod windows {
             }
             _ => None,
         };
-        let thumbprint = request.thumbprint;
+        let thumbprint = request.thumbprint.clone();
+        payload.sort_all_objects();
         let bytes = serde_json::to_vec(&payload).map_err(|_| "invalid_report")?;
+        let payload_digest = digest_bytes(&bytes);
         let (bytes, signature) = tauri::async_runtime::spawn_blocking(move || {
             CapiSigner::new()
                 .sign_detached(&thumbprint, &bytes)
@@ -231,15 +249,41 @@ mod windows {
             environment: request.environment,
             source_kind: request.source_kind,
             source_id: request.source_id,
-            digest: request.digest,
+            digest: request.digest.clone(),
             kind: request.kind,
             oms_id: suz.as_ref().map(|(_, id)| *id),
             count,
+            payload_digest,
         };
         let header =
             reqwest::header::HeaderValue::from_str(&signature).map_err(|_| "signing_failed")?;
-        // Never send a signed document until the host has recorded that it may be sent.
+        // A reservation serializes competing edits. It conveys no permission to POST.
         post(device, office_token, ROUTE, &entry).await?;
+        let checked = async {
+            if source.sscc.is_some() {
+                // A competing station may have finished while this station was signing.
+                pack_document(&client, &token, &source, &request).await?;
+            }
+            ledger
+                .write_direct(
+                    id,
+                    &DirectReceipt {
+                        source_epoch: source.epoch.clone(),
+                        update: Update::Interrupted,
+                    },
+                )
+                .await
+                .map_err(|_| Error::from("chz_order_journal_storage"))
+        }
+        .await;
+        if let Err(error) = checked {
+            let _ = update_attempt(device, office_token, id, &Update::AbortUnsent).await;
+            return Err(error);
+        }
+        // Once the host grants this transition the office can reconcile it, but
+        // cannot cancel a possibly in-flight write by ageing the timestamp.
+        update_attempt(device, office_token, id, &Update::BeginPost).await?;
+
         let update = if let Some((suz, _)) = suz {
             match suz.apply(bytes, header).await {
                 Ok(Some(id)) => Update::Submitted {
@@ -268,11 +312,24 @@ mod windows {
                 Submission::Unknown => Update::Unknown,
             }
         };
-        if let Ok(doc) = update_attempt(device, office_token, id, &update).await {
-            return Ok(doc);
+        let persisted = ledger
+            .write_direct(
+                id,
+                &DirectReceipt {
+                    source_epoch: source.epoch,
+                    update: update.clone(),
+                },
+            )
+            .await
+            .is_ok();
+        match update_attempt(device, office_token, id, &update).await {
+            Ok(doc) => {
+                let _ = ledger.clear_direct(id).await;
+                Ok(doc)
+            }
+            Err(_) if persisted => Err("chz_order_journal_pending".into()),
+            Err(error) => Err(error),
         }
-        // Only the local receipt is retried. The external request is never replayed.
-        update_attempt(device, office_token, id, &update).await
     }
 
     async fn connect_suz(connection: &Connection, inn: &str) -> Result<Suz, Error> {
@@ -302,16 +359,97 @@ mod windows {
             .map_err(|_| "invalid_response".into())
     }
 
+    async fn replay(
+        device: &DeviceState,
+        token: &str,
+        ledger: &mut Ledger,
+        attempt: Attempt,
+    ) -> Result<Attempt, Error> {
+        let id = attempt.id;
+        let Some(receipt) = ledger
+            .read_direct(id)
+            .await
+            .map_err(|_| "chz_order_journal_storage")?
+        else {
+            return Ok(attempt);
+        };
+        if attempt.source_epoch.as_deref() != Some(receipt.source_epoch.as_str()) {
+            return Err("chz_order_remote_mismatch".into());
+        }
+        if attempt.external_id.is_some()
+            && matches!(receipt.update, Update::Interrupted | Update::Unknown)
+        {
+            let _ = ledger.clear_direct(id).await;
+            return Ok(attempt);
+        }
+        let updated = update_attempt(device, token, id, &receipt.update)
+            .await
+            .map_err(|_| "chz_order_journal_pending")?;
+        // A stale journal row can be acknowledged idempotently after a crash.
+        let _ = ledger.clear_direct(id).await;
+        Ok(updated)
+    }
+
+    pub(super) async fn confirm_absent(
+        device: &DeviceState,
+        journal: &Journal,
+        office_token: &str,
+        id: Uuid,
+    ) -> Result<Attempt, Error> {
+        let _operation = journal.acquire().map_err(|_| "chz_order_busy")?;
+        let mut ledger = journal
+            .open()
+            .await
+            .map_err(|_| "chz_order_journal_storage")?;
+        let local: Attempt = office_get(device, office_token, &format!("{ROUTE}/{id}")).await?;
+        let reconciled = replay(device, office_token, &mut ledger, local).await?;
+        if reconciled.external_id.is_some() {
+            return Ok(reconciled);
+        }
+        update_attempt(device, office_token, id, &Update::ConfirmedAbsent).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn refresh(
         device: &DeviceState,
+        journal: &Journal,
         office_token: &str,
         id: Uuid,
         thumbprint: String,
         use_power_of_attorney: bool,
         suz: Option<Connection>,
+        recovery_number: Option<String>,
     ) -> Result<Attempt, Error> {
-        let attempt: Attempt = office_get(device, office_token, &format!("{ROUTE}/{id}")).await?;
-        let number = attempt.external_id.as_deref().ok_or("document_not_found")?;
+        let _operation = journal.acquire().map_err(|_| "chz_order_busy")?;
+        let mut ledger = journal
+            .open()
+            .await
+            .map_err(|_| "chz_order_journal_storage")?;
+        let before: Attempt = office_get(device, office_token, &format!("{ROUTE}/{id}")).await?;
+        let attempt = replay(device, office_token, &mut ledger, before).await?;
+        let recovery = attempt.external_id.is_none();
+        let Some(number) = attempt
+            .external_id
+            .as_deref()
+            .or(recovery_number.as_deref())
+            .map(str::trim)
+        else {
+            return Ok(attempt);
+        };
+        if !valid_document_id(number) {
+            return Err("invalid_document_id".into());
+        }
+        let digest = if recovery {
+            Some(
+                attempt
+                    .payload_digest
+                    .as_deref()
+                    .ok_or("chz_order_remote_mismatch")?,
+            )
+        } else {
+            None
+        };
+
         let (status, errors) = if let Some(oms_id) = attempt.oms_id {
             let connection = suz
                 .as_ref()
@@ -322,6 +460,10 @@ mod windows {
                 .ok_or("chz_order_connection_mismatch")?;
             let report = Uuid::parse_str(number).map_err(|_| "invalid_document_id")?;
             let suz = connect_suz(connection, &attempt.participant_inn).await?;
+            if let Some(digest) = digest {
+                suz.verify_application_receipt(report, &attempt.participant_inn, digest)
+                    .await?;
+            }
             suz.application_status(report).await?
         } else {
             let (client, token, inn) = authenticated_client(
@@ -334,20 +476,39 @@ mod windows {
             )
             .await?;
             let remote = client
-                .document(&token, &attempt.product_group, number, false)
+                .document(&token, &attempt.product_group, number, recovery)
                 .await?;
             if remote.sender_inn != inn || remote.kind != attempt.document_kind {
                 return Err("chz_order_remote_mismatch".into());
             }
+            if let Some(digest) = digest {
+                let body = remote.body.ok_or("chz_order_remote_mismatch")?;
+                let mut body = match body {
+                    Value::String(json) => {
+                        serde_json::from_str(&json).map_err(|_| "chz_order_remote_mismatch")?
+                    }
+                    value => value,
+                };
+                body.sort_all_objects();
+                if digest_bytes(
+                    &serde_json::to_vec(&body).map_err(|_| "chz_order_remote_mismatch")?,
+                ) != digest
+                {
+                    return Err("chz_order_remote_mismatch".into());
+                }
+            }
             (remote.status, remote.errors)
         };
-        update_attempt(
-            device,
-            office_token,
-            id,
-            &Update::Observed { status, errors },
-        )
-        .await
+        let event = match digest {
+            Some(digest) => Update::Recovered {
+                number: number.to_owned(),
+                digest: digest.to_owned(),
+                status,
+                errors,
+            },
+            None => Update::Observed { status, errors },
+        };
+        update_attempt(device, office_token, id, &event).await
     }
 
     async fn pack_document(

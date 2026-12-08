@@ -39,6 +39,21 @@ pub struct RemoteDocumentRow {
     pub download_desc: Option<String>,
 }
 
+impl RemoteDocumentRow {
+    // Bound the diagnostic strings before calculating the serialized batch size.
+    pub fn trim_diagnostics(&mut self) {
+        let errors = self.errors.get_or_insert_with(Vec::new);
+        errors.truncate(20);
+        for error in errors {
+            *error = error.chars().take(1_000).collect();
+        }
+        self.download_desc = self
+            .download_desc
+            .take()
+            .map(|error| error.chars().take(1_000).collect());
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteDocumentPage {

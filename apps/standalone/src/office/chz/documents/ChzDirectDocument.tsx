@@ -1,4 +1,13 @@
-import { Alert, Button, Card, DefinitionGrid, Input, PageHeader, Select } from "@markiro/ui";
+import {
+  Alert,
+  Button,
+  Card,
+  Checkbox,
+  DefinitionGrid,
+  Input,
+  PageHeader,
+  Select,
+} from "@markiro/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -87,6 +96,11 @@ export function ChzDirectDialog({
   const [certificateNumber, setCertificateNumber] = useState("");
   const [certificateDate, setCertificateDate] = useState("");
   const [error, setError] = useState<string>();
+  const [restoreReviewing, setRestoreReviewing] = useState(false);
+  const [restoreChecked, setRestoreChecked] = useState(false);
+  const restoreRequired =
+    connection !== null &&
+    preview.data?.restoreRequiredFor?.includes(connection.environment) === true;
   const application = kind === "application";
   const introduction = kind === "introduction";
   const alcohol = alcoholVolume.trim().replace(",", ".");
@@ -95,6 +109,7 @@ export function ChzDirectDialog({
     preview.data !== undefined &&
     !preview.isFetching &&
     !preview.isError &&
+    !restoreRequired &&
     (!application ||
       (suz !== null &&
         isCivilDate(expirationDate) &&
@@ -104,6 +119,25 @@ export function ChzDirectDialog({
       (/^\d{10}$/u.test(tnved) &&
         (certificateKind === "" ||
           (certificateNumber.trim().length > 0 && isCivilDate(certificateDate)))));
+
+  async function reviewRestore() {
+    if (!restoreChecked || connection === null || preview.data === undefined) return;
+    const { digest } = preview.data;
+    const { environment } = connection;
+    setError(undefined);
+    setRestoreReviewing(true);
+    try {
+      await session.call((token) =>
+        session.api.reviewChzDirectRestore(token, sourceKind, sourceId, environment, digest),
+      );
+      setRestoreChecked(false);
+      await preview.refetch();
+    } catch (failure) {
+      setError(orderErrorText(t, failure));
+    } finally {
+      setRestoreReviewing(false);
+    }
+  }
 
   async function submit() {
     if (!ready || connection === null || preview.data === undefined) return;
@@ -201,6 +235,26 @@ export function ChzDirectDialog({
               )}
             </p>
           )}
+          {restoreRequired && (
+            <>
+              <Alert tone="warn">{t("office.chzDirect.restoreHelp")}</Alert>
+              <Checkbox
+                label={t("office.chzDirect.restoreChecked")}
+                checked={restoreChecked}
+                disabled={restoreReviewing}
+                onCheckedChange={setRestoreChecked}
+              />
+              <Button
+                type="button"
+                variant="secondary"
+                loading={restoreReviewing}
+                disabled={!restoreChecked}
+                onClick={() => void reviewRestore()}
+              >
+                {t("office.chzDirect.restoreConfirm")}
+              </Button>
+            </>
+          )}
           {application && (
             <>
               {suz === null && <Alert tone="warn">{t("office.chzDirect.configureSuz")}</Alert>}
@@ -272,6 +326,7 @@ export function ChzDirectDocumentPage() {
   const connection = readChzConnection(settingsKey);
   const [refreshing, setRefreshing] = useState(false);
   const [confirmAbsent, setConfirmAbsent] = useState(false);
+  const [recoveryNumber, setRecoveryNumber] = useState("");
   const [error, setError] = useState<string>();
   const queryKey = [...DOCUMENTS_QUERY, "direct", id];
   const query = useOfficeQuery(queryKey, (api, token) => api.getChzDirectDocument(token, id));
@@ -286,6 +341,8 @@ export function ChzDirectDocumentPage() {
   }
   const doc = query.data;
   const uncertain = doc.status === "sending" || doc.status === "unknown";
+  const mayRecover = doc.externalId === null && (uncertain || doc.status === "cancelled");
+  const mayRelease = doc.status === "reserved" || doc.status === "unknown";
   const type = doc.documentKind;
   const label = t(`office.chzDirect.type.${type}`, { defaultValue: type });
   async function release() {
@@ -302,14 +359,14 @@ export function ChzDirectDocumentPage() {
     }
   }
 
-  async function refresh() {
+  async function refresh(number?: string) {
     if (connection === null) return;
     setRefreshing(true);
     setError(undefined);
     try {
       const suz = readChzOrderConnection(settingsKey, doc.environment);
       const updated = await session.call((officeToken) =>
-        refreshChzDocument(officeToken, id, connection, suz),
+        refreshChzDocument(officeToken, id, connection, suz, number),
       );
       client.setQueryData(queryKey, updated);
       void client.invalidateQueries({ queryKey: DOCUMENTS_QUERY });
@@ -326,7 +383,7 @@ export function ChzDirectDocumentPage() {
       <PageHeader
         title={label}
         actions={
-          doc.externalId === null ? undefined : (
+          doc.externalId === null && !uncertain && doc.status !== "reserved" ? undefined : (
             <Button
               variant="secondary"
               loading={refreshing}
@@ -346,7 +403,24 @@ export function ChzDirectDocumentPage() {
           {error ?? t("office.chzDirect.uncertain")}
         </Alert>
       )}
-      {uncertain && (
+      {mayRecover && (
+        <Card>
+          <p>{t("office.chzDirect.recoverHelp")}</p>
+          <Input
+            label={t("office.chzDirect.recoverNumber")}
+            value={recoveryNumber}
+            onChange={(event) => setRecoveryNumber(event.target.value)}
+          />
+          <Button
+            variant="secondary"
+            disabled={connection === null || recoveryNumber.trim() === "" || refreshing}
+            onClick={() => void refresh(recoveryNumber.trim())}
+          >
+            {t("office.chzDirect.recover")}
+          </Button>
+        </Card>
+      )}
+      {mayRelease && (
         <div>
           <Button variant="secondary" onClick={() => setConfirmAbsent(true)}>
             {t("office.chzDirect.confirmAbsent")}

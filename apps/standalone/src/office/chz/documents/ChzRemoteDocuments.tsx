@@ -43,6 +43,7 @@ function SyncDialog({
   const [cursor, setCursor] = useState<ChzSyncCursor | null>(null);
   const [changed, setChanged] = useState<number>();
   const [error, setError] = useState<string>();
+  const [syncing, setSyncing] = useState(false);
   const done = cursor === null && changed !== undefined;
   return (
     <FormDialog
@@ -53,6 +54,7 @@ function SyncDialog({
       alert={error === undefined ? undefined : <Alert tone="error">{error}</Alert>}
       onSubmit={async () => {
         if (connection === null || done) return;
+        setSyncing(true);
         setError(undefined);
         try {
           const result = await session.call((officeToken) =>
@@ -63,6 +65,8 @@ function SyncDialog({
           void client.invalidateQueries({ queryKey: DOCUMENTS_QUERY });
         } catch (failure) {
           setError(orderErrorText(t, failure));
+        } finally {
+          setSyncing(false);
         }
       }}
     >
@@ -75,6 +79,7 @@ function SyncDialog({
           </div>
           <Select
             label={t("office.chzSync.productGroup")}
+            disabled={syncing}
             value={group}
             onValueChange={(value) => {
               setGroup(value);
@@ -91,6 +96,7 @@ function SyncDialog({
           />
           <Select
             label={t("office.chzSync.direction")}
+            disabled={syncing}
             value={direction}
             options={[
               { value: "outgoing", label: t("office.chzSync.outgoing") },

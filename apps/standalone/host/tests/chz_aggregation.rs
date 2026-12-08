@@ -782,9 +782,15 @@ async fn external_document_sync_preserves_status_and_deduplicates_by_contour() {
     let (status, count) = admin.call("POST", sync, Some(payload.clone())).await;
     assert_eq!(status, StatusCode::OK, "{count}");
     assert_eq!(count, json!(1));
-    let (status, count) = admin.call("POST", sync, Some(payload)).await;
+    let (status, count) = admin.call("POST", sync, Some(payload.clone())).await;
     assert_eq!(status, StatusCode::OK, "{count}");
     assert_eq!(count, json!(0));
+    let mut stale = payload.clone();
+    stale["documents"][0]["status"] = json!("IN_PROGRESS");
+    stale["documents"][0]["errors"] = json!([]);
+    let (status, changed) = admin.call("POST", sync, Some(stale)).await;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    assert_eq!(changed, json!(0));
     let (status, list) = admin
         .call(
             "GET",
@@ -806,7 +812,9 @@ async fn external_document_sync_preserves_status_and_deduplicates_by_contour() {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{record}");
-    assert_eq!(record["errors"], json!(["Ошибка в карточке товара"]));
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../proto/fixtures/chz-remote-details.json")).unwrap();
+    assert_eq!(record, fixture);
 }
 
 #[tokio::test]
@@ -821,13 +829,47 @@ async fn direct_pack_reservation_is_exclusive_before_external_submission() {
     let id = Uuid::new_v4();
     let mut entry = json!({
         "id":id, "environment":"sandbox", "sourceKind":"box", "sourceId":box_id,
-        "kind":"add_members", "digest":review["digest"], "count":1
+        "kind":"add_members", "digest":review["digest"], "count":1,
+        "payloadDigest":"a".repeat(64)
     });
     let url = "/v1/office/chz-direct";
     let (status, result) = admin.call("POST", url, Some(entry.clone())).await;
     assert_eq!(status, StatusCode::OK, "{result}");
     assert_eq!(result["shiftId"], shift);
-    assert_eq!(result["status"], "sending");
+    assert_eq!(result["status"], "reserved");
+    let route = format!("{url}/{id}");
+    let (_, org) = admin.call("GET", "/v1/office/org", None).await;
+    let (status, result) = admin
+        .call(
+            "PUT",
+            "/v1/office/org",
+            Some(json!({
+                "name":org["name"], "inn":"7728168971", "gln":org["gln"],
+                "gs1Prefixes":org["gs1Prefixes"], "timeZone":org["timeZone"],
+                "expectedRev":org["rev"]
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{result}");
+    assert_eq!(
+        result["error"]["details"]["constraint"],
+        "chz_direct_pending"
+    );
+    assert_post(
+        &admin,
+        &route,
+        json!({"state":"begin_post"}),
+        StatusCode::OK,
+    )
+    .await;
+    let (status, result) = admin
+        .call("POST", &route, Some(json!({"state":"begin_post"})))
+        .await;
+    assert!(!status.is_success(), "{result}");
+    let (status, result) = admin
+        .call("POST", &route, Some(json!({"state":"confirmed_absent"})))
+        .await;
+    assert!(!status.is_success(), "{result}");
     entry["id"] = json!(Uuid::new_v4());
     let (status, result) = admin.call("POST", url, Some(entry.clone())).await;
     assert!(!status.is_success(), "{result}");
@@ -858,4 +900,90 @@ async fn direct_pack_reservation_is_exclusive_before_external_submission() {
         .await;
     assert_eq!(status, StatusCode::OK, "{released}");
     assert_eq!(released["status"], "cancelled");
+    let recovered = json!({
+        "state":"recovered", "number":"test-recovery", "digest":"b".repeat(64),
+        "status":"IN_PROGRESS", "errors":[]
+    });
+    let (status, result) = admin.call("POST", &route, Some(recovered.clone())).await;
+    assert!(!status.is_success(), "{result}");
+    let mut recovered = recovered;
+    recovered["digest"] = json!("a".repeat(64));
+    let (status, recovered) = admin.call("POST", &route, Some(recovered)).await;
+    assert_eq!(status, StatusCode::OK, "{recovered}");
+    assert_eq!(recovered["externalId"], "test-recovery");
+
+    let sync = "/v1/office/chz-documents/remote";
+    let mut batch = json!({
+        "environment":"production", "participantInn":"7707083893", "productGroup":"milk", "direction":"outgoing",
+        "documents":[{
+            "number":"test-recovery", "type":"REAGGREGATION_DOCUMENT", "status":"CHECKED_NOT_OK",
+            "docDate":"2026-12-09T01:00:00Z", "receivedAt":"2026-12-09T01:00:01Z",
+            "senderInn":"7707083893", "errors":["Ошибка в реестре ЧЗ"]
+        }]
+    });
+    assert_post(&admin, sync, batch.clone(), StatusCode::OK).await;
+    let (_, details) = admin.call("GET", &route, None).await;
+    assert_eq!(details["status"], "IN_PROGRESS");
+    batch["environment"] = json!("sandbox");
+    assert_post(&admin, sync, batch, StatusCode::OK).await;
+    let (_, details) = admin.call("GET", &route, None).await;
+    assert_eq!(details["status"], "CHECKED_NOT_OK");
+    assert_eq!(details["errors"], json!(["Ошибка в реестре ЧЗ"]));
+    let (_, list) = admin
+        .call(
+            "GET",
+            "/v1/office/chz-documents?type=aggregation&environment=sandbox",
+            None,
+        )
+        .await;
+    assert_eq!(list["total"], 1);
+    assert_eq!(list["rows"][0]["id"], json!(id));
+    assert_eq!(list["rows"][0]["state"], "rejected");
+}
+
+#[tokio::test]
+async fn backup_reconciliation_holds_an_unseen_source_until_each_contour_is_reviewed() {
+    let admin = admin().await;
+    let shift = closed_shift(&admin, true).await;
+    let retained_epoch = Uuid::new_v4().to_string();
+    sqlx::query("UPDATE site SET chz_order_restore_epoch=? WHERE id=1")
+        .bind(retained_epoch)
+        .execute(&admin.app.state.pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO chz_direct_restored_shifts (shift_id) VALUES (?)")
+        .bind(shift)
+        .execute(&admin.app.state.pool)
+        .await
+        .unwrap();
+    let box_id = box_id(1);
+    let source = format!("/v1/office/chz-direct/box/{box_id}");
+    let (status, preview) = admin.call("GET", &format!("{source}/preview"), None).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(
+        preview["restoreRequiredFor"],
+        json!(["sandbox", "production"])
+    );
+    let mut entry = json!({
+        "id":Uuid::new_v4(), "environment":"sandbox", "sourceKind":"box", "sourceId":box_id,
+        "kind":"add_members", "digest":preview["digest"], "count":1,
+        "payloadDigest":"a".repeat(64)
+    });
+    let route = "/v1/office/chz-direct";
+    let (status, error) = admin.call("POST", route, Some(entry.clone())).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{error}");
+    assert_post(
+        &admin,
+        &format!("{source}/restore-review"),
+        json!({"environment":"sandbox","digest":preview["digest"]}),
+        StatusCode::OK,
+    )
+    .await;
+    let (_, preview) = admin.call("GET", &format!("{source}/preview"), None).await;
+    assert_eq!(preview["restoreRequiredFor"], json!(["production"]));
+    assert_post(&admin, route, entry.clone(), StatusCode::OK).await;
+    entry["id"] = json!(Uuid::new_v4());
+    entry["environment"] = json!("production");
+    let (status, error) = admin.call("POST", route, Some(entry)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{error}");
 }

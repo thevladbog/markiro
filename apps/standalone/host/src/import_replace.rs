@@ -55,6 +55,7 @@ pub const BUSINESS_TABLES: &[&str] = &[
     "chz_restore_checks",
     "chz_aggregation_reports",
     "chz_direct_attempts",
+    "chz_direct_restore_reviews",
     "chz_remote_documents",
     "shifts",
     "sscc_blocks",
@@ -125,7 +126,7 @@ pub async fn require_chz_settled(conn: &mut SqliteConnection) -> Result<(), ApiE
         ));
     }
     let pending_direct: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM chz_direct_attempts WHERE status IN ('sending','unknown'))",
+        "SELECT EXISTS(SELECT 1 FROM chz_direct_attempts WHERE status IN ('reserved','sending','unknown'))",
     )
     .fetch_one(&mut *conn)
     .await

@@ -30,6 +30,9 @@ WITH documents AS (
                WHEN r.state = 'rejected' OR r.status IN ('CHECKED_NOT_OK', 'PARSE_ERROR', 'PROCESSING_ERROR')
                    THEN 'rejected'
                WHEN r.status = 'CHECKED_OK' THEN 'registered'
+               WHEN synced.status IN ('CHECKED_NOT_OK','PARSE_ERROR','PROCESSING_ERROR','REJECTED')
+                   THEN 'rejected'
+               WHEN synced.status IN ('CHECKED_OK','ACCEPTED','SUCCESS') THEN 'registered'
                ELSE 'pending'
            END AS state,
            COALESCE((
@@ -37,7 +40,8 @@ WITH documents AS (
                WHERE a.action = 'chz.aggregation' AND a.target_id = r.shift_id
                  AND json_extract(a.details, '$.attemptId') = r.attempt_id
            ), r.updated_at) AS created_at,
-           r.updated_at, r.document_id AS external_id,
+           MAX(r.updated_at, COALESCE(synced.received_at, r.updated_at)) AS updated_at,
+           r.document_id AS external_id,
            COALESCE(json_extract(s.snapshot, '$.product.name'), p.name) AS product_name,
            COALESCE(json_extract(s.snapshot, '$.product.gtin14'), p.gtin14) AS gtin,
            s.id AS shift_id,
@@ -49,6 +53,9 @@ WITH documents AS (
     FROM chz_aggregation_reports AS r
     JOIN shifts AS s ON s.id = r.shift_id
     JOIN products AS p ON p.id = s.product_id
+    LEFT JOIN chz_remote_documents synced ON synced.environment=r.environment
+      AND synced.external_id=r.document_id AND synced.kind='AGGREGATION_DOCUMENT'
+      AND synced.participant_inn=r.participant_inn AND synced.product_group=r.product_group
     UNION ALL
     SELECT o.id, 'order', o.environment,
            CASE
@@ -91,7 +98,7 @@ WITH documents AS (
                 WHEN d.kind LIKE 'LP_INTRODUCE_GOODS%' OR d.kind IN ('UTILISATION','UTILISATION_REPORT')
                 THEN 'production' ELSE 'other' END,
            d.environment,
-           CASE WHEN d.status IN ('CHECKED_OK', 'ACCEPTED') THEN 'registered'
+           CASE WHEN d.status IN ('CHECKED_OK', 'ACCEPTED','SUCCESS') THEN 'registered'
                 WHEN d.status IN ('CHECKED_NOT_OK','PARSE_ERROR','PROCESSING_ERROR','REJECTED')
                 THEN 'rejected' ELSE 'pending' END,
            d.created_at, d.received_at, d.external_id,
@@ -101,17 +108,19 @@ WITH documents AS (
          SELECT 1 FROM chz_aggregation_reports r
           WHERE r.environment = d.environment AND r.document_id = d.external_id
             AND r.participant_inn=d.participant_inn AND r.product_group=d.product_group
+            AND d.kind='AGGREGATION_DOCUMENT'
      ) AND NOT EXISTS (
          SELECT 1 FROM chz_direct_attempts direct
           WHERE direct.environment=d.environment AND direct.external_id=d.external_id
             AND direct.participant_inn=d.participant_inn AND direct.product_group=d.product_group
+            AND direct.document_kind=d.kind
      )
     UNION ALL
     SELECT d.id,
            CASE WHEN d.document_kind IN ('UTILISATION','LP_INTRODUCE_GOODS') THEN 'production'
                 ELSE 'aggregation' END,
            d.environment,
-           CASE WHEN d.status IN ('CHECKED_OK','SUCCESS') THEN 'registered'
+           CASE WHEN d.status IN ('CHECKED_OK','ACCEPTED','SUCCESS') THEN 'registered'
                 WHEN d.status = 'cancelled' THEN 'cancelled'
                 WHEN d.status IN ('rejected','REJECTED','CHECKED_NOT_OK','PARSE_ERROR','PROCESSING_ERROR')
                 THEN 'rejected'
@@ -128,6 +137,15 @@ WITH documents AS (
 )"#;
 
 const PAGE_SIZE: u32 = 50;
+pub(crate) const TERMINAL_DOCUMENT_STATUSES: &[&str] = &[
+    "CHECKED_OK",
+    "ACCEPTED",
+    "SUCCESS",
+    "CHECKED_NOT_OK",
+    "PARSE_ERROR",
+    "PROCESSING_ERROR",
+    "REJECTED",
+];
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -368,6 +386,7 @@ pub struct AggregationRecord {
     #[serde(flatten)]
     metadata: AggregationMetadata,
     history: Vec<History>,
+    errors: Vec<String>,
 }
 
 pub async fn aggregation(
@@ -386,8 +405,23 @@ pub async fn aggregation(
     .await
     .map_err(ApiError::internal)?
     .ok_or_else(|| ApiError::not_found("no such aggregation document"))?;
-    let metadata = sqlx::query_as(
-        "SELECT participant_inn, product_group, digest, aggregate_count,          status AS remote_status, state FROM chz_aggregation_reports WHERE attempt_id = ?",
+    let (
+        participant_inn,
+        product_group,
+        digest,
+        aggregate_count,
+        remote_status,
+        local_state,
+        errors_json,
+    ) = sqlx::query_as::<_, (String, String, String, u32, Option<String>, String, String)>(
+        "SELECT r.participant_inn, r.product_group, r.digest, r.aggregate_count,
+            CASE WHEN r.status IN ('CHECKED_OK','CHECKED_NOT_OK','PARSE_ERROR','PROCESSING_ERROR')
+                THEN r.status ELSE COALESCE(d.status, r.status) END,
+            r.state, COALESCE(d.errors_json, '[]')
+         FROM chz_aggregation_reports r LEFT JOIN chz_remote_documents d
+           ON d.environment=r.environment AND d.participant_inn=r.participant_inn
+          AND d.product_group=r.product_group AND d.external_id=r.document_id
+          AND d.kind='AGGREGATION_DOCUMENT' WHERE r.attempt_id = ?",
     )
     .bind(&id)
     .fetch_one(&mut *tx)
@@ -416,8 +450,16 @@ pub async fn aggregation(
     .map_err(ApiError::internal)?;
     Ok(Json(AggregationRecord {
         document,
-        metadata,
+        metadata: AggregationMetadata {
+            participant_inn,
+            product_group,
+            digest,
+            aggregate_count,
+            remote_status,
+            state: local_state,
+        },
         history,
+        errors: serde_json::from_str(&errors_json).map_err(ApiError::internal)?,
     }))
 }
 
@@ -523,6 +565,7 @@ pub async fn import_remote(
             "unknown product group",
         ));
     }
+    let terminal = serde_json::to_string(TERMINAL_DOCUMENT_STATUSES).map_err(ApiError::internal)?;
     let mut changed = 0;
     for document in batch.documents {
         let wire_id = |value: &str| valid_document_id(value) && value.len() <= 80;
@@ -570,15 +613,38 @@ pub async fn import_remote(
                   kind,status,created_at,received_at,errors_json) VALUES (?,?,?,?,?,?,?,?,?,?)
              ON CONFLICT(environment,participant_inn,product_group,external_id) DO UPDATE SET
                  status=excluded.status, received_at=excluded.received_at, errors_json=excluded.errors_json
-             WHERE received_at <= excluded.received_at AND (
-                 status != excluded.status OR received_at != excluded.received_at
-                 OR errors_json != excluded.errors_json
-             )",
+             WHERE kind=excluded.kind AND received_at <= excluded.received_at
+               AND (status NOT IN (SELECT value FROM json_each(?))
+                    OR excluded.status IN (SELECT value FROM json_each(?)))
+               AND (status != excluded.status OR received_at != excluded.received_at
+                    OR errors_json != excluded.errors_json)",
         ).bind(Uuid::new_v4().to_string())
             .bind(batch.environment.as_str()).bind(&batch.participant_inn)
             .bind(&batch.product_group).bind(&document.number).bind(&document.kind)
             .bind(&document.status).bind(created).bind(received).bind(errors)
+            .bind(&terminal).bind(&terminal)
             .execute(&mut *tx).await.map_err(ApiError::internal)?.rows_affected();
+        // Copy the retained version, including when a local ID has just been attached
+        // and a repeated import of an already stored snapshot returns zero changes.
+        sqlx::query(
+            "UPDATE chz_direct_attempts AS local
+             SET status=remote.status, errors_json=remote.errors_json,
+                 updated_at=MAX(local.updated_at,remote.received_at)
+             FROM chz_remote_documents AS remote
+             WHERE local.environment=remote.environment AND local.participant_inn=remote.participant_inn
+               AND local.product_group=remote.product_group AND local.external_id=remote.external_id
+               AND local.document_kind=remote.kind AND local.oms_id IS NULL
+               AND remote.environment=? AND remote.participant_inn=? AND remote.product_group=?
+               AND remote.external_id=? AND remote.kind=?
+               AND (local.status NOT IN (SELECT value FROM json_each(?))
+                    OR local.status=remote.status OR local.updated_at <= remote.received_at)
+               AND (local.status NOT IN (SELECT value FROM json_each(?))
+                    OR remote.status IN (SELECT value FROM json_each(?)))
+               AND (local.status!=remote.status OR local.errors_json!=remote.errors_json)",
+        ).bind(batch.environment.as_str()).bind(&batch.participant_inn)
+            .bind(&batch.product_group).bind(&document.number).bind(&document.kind)
+            .bind(&terminal).bind(&terminal).bind(&terminal)
+            .execute(&mut *tx).await.map_err(ApiError::internal)?;
     }
     if changed > 0 {
         audit::record(

@@ -1,7 +1,10 @@
 use axum::{extract::State, Json};
 use markiro_proto::{
-    chz_aggregation::{valid_document_id, valid_inn},
-    chz_direct::{Attempt, Code, Kind, Preview, Reserve, Source, SourceKind, Update},
+    chz_aggregation::{valid_document_id, valid_inn, Environment},
+    chz_direct::{
+        valid_digest, Attempt, Code, Kind, Preview, Reserve, RestoreReview, Source, SourceKind,
+        Update,
+    },
     office_pallet_create::normalize_sscc,
 };
 use serde_json::json;
@@ -53,7 +56,7 @@ async fn read_source(
     let (inn, group, gtin, date, epoch, is_set): (_, _, String, String, String, bool) =
         sqlx::query_as(
         "SELECT org.inn, g.alias, COALESCE(json_extract(s.snapshot, '$.product.gtin14'), p.gtin14),
-                s.production_date, COALESCE(site.dataset_epoch, '') || ':' || COALESCE(site.restore_epoch, ''),
+                s.production_date, COALESCE(site.dataset_epoch, '') || ':' || COALESCE(site.restore_epoch, site.chz_order_restore_epoch, ''),
                 CASE WHEN s.snapshot IS NULL THEN p.set_items IS NOT NULL
                      ELSE json_extract(s.snapshot, '$.product.setItems') IS NOT NULL END
          FROM shifts s JOIN products p ON p.id=s.product_id
@@ -162,6 +165,72 @@ async fn read_source(
     })
 }
 
+async fn restore_required(
+    db: &mut SqliteConnection,
+    kind: SourceKind,
+    id: Uuid,
+    environment: Environment,
+    source: &Source,
+) -> Result<bool, ApiError> {
+    let digest = source.digest().map_err(ApiError::internal)?;
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM chz_direct_restored_shifts WHERE shift_id=?) AND NOT EXISTS (
+            SELECT 1 FROM chz_direct_restore_reviews WHERE source_kind=? AND source_id=?
+              AND environment=? AND participant_inn=? AND source_epoch=? AND source_digest=?
+         )",
+    )
+    .bind(source.shift_id.to_string())
+    .bind(kind.as_str())
+    .bind(id.to_string())
+    .bind(environment.as_str())
+    .bind(&source.inn)
+    .bind(&source.epoch)
+    .bind(digest)
+    .fetch_one(db)
+    .await
+    .map_err(ApiError::internal)
+}
+
+pub async fn review_restore(
+    State(state): State<AppState>,
+    context: OfficeContext,
+    ApiPath((kind, id)): ApiPath<(SourceKind, Uuid)>,
+    ApiJson(review): ApiJson<RestoreReview>,
+) -> Result<Json<()>, ApiError> {
+    context.require_admin()?;
+    let mut tx = begin_write(&state.pool).await.map_err(ApiError::internal)?;
+    context.require_admin_in(&mut tx).await?;
+    let source = read_source(&mut tx, kind, id).await?;
+    if source.digest().map_err(ApiError::internal)? != review.digest {
+        return Err(invalid("source changed after restore review"));
+    }
+    if restore_required(&mut tx, kind, id, review.environment, &source).await? {
+        sqlx::query(
+            "INSERT INTO chz_direct_restore_reviews
+                (source_kind,source_id,environment,participant_inn,source_epoch,source_digest) VALUES (?,?,?,?,?,?)
+             ON CONFLICT(source_kind,source_id,environment,participant_inn)
+                DO UPDATE SET source_epoch=excluded.source_epoch, source_digest=excluded.source_digest",
+        )
+        .bind(kind.as_str())
+        .bind(id.to_string())
+        .bind(review.environment.as_str())
+        .bind(&source.inn)
+        .bind(&source.epoch)
+        .bind(&review.digest)
+        .execute(&mut *tx)
+        .await
+        .map_err(ApiError::internal)?;
+        audit::record(&mut tx, &state.timestamp(), Entry {
+            actor: context.actor(), action: actions::CHZ_DIRECT_DOCUMENT,
+            target_type: Some("chz_direct_source"), target_id: Some(&id.to_string()),
+            outcome: Outcome::Ok,
+            details: json!({"status":"restore_reviewed","environment":review.environment,"sourceKind":kind}),
+        }).await.map_err(ApiError::internal)?;
+    }
+    tx.commit().await.map_err(ApiError::internal)?;
+    Ok(Json(()))
+}
+
 pub async fn preview(
     State(state): State<AppState>,
     context: OfficeContext,
@@ -171,6 +240,13 @@ pub async fn preview(
     let mut tx = state.pool.begin().await.map_err(ApiError::internal)?;
     let source = read_source(&mut tx, kind, id).await?;
     let digest = source.digest().map_err(ApiError::internal)?;
+    let mut restore_required_for = Vec::new();
+    for environment in [Environment::Sandbox, Environment::Production] {
+        if restore_required(&mut tx, kind, id, environment, &source).await? {
+            restore_required_for.push(environment);
+        }
+    }
+
     Ok(Json(Preview {
         digest,
         group: source.group,
@@ -178,6 +254,7 @@ pub async fn preview(
         production_date: source.production_date,
         sscc: source.sscc,
         count: source.codes.len(),
+        restore_required_for,
     }))
 }
 
@@ -201,6 +278,7 @@ pub async fn reserve(
         || request.id.is_nil()
         || request.count == 0
         || request.count > MAX_CODES
+        || !valid_digest(&request.payload_digest)
         || (request.kind == Kind::Application) != request.oms_id.is_some()
     {
         return Err(invalid("operation does not match the source"));
@@ -208,14 +286,28 @@ pub async fn reserve(
     let mut tx = begin_write(&state.pool).await.map_err(ApiError::internal)?;
     context.require_admin_in(&mut tx).await?;
     let source = read_source(&mut tx, request.source_kind, request.source_id).await?;
+    if restore_required(
+        &mut tx,
+        request.source_kind,
+        request.source_id,
+        request.environment,
+        &source,
+    )
+    .await?
+    {
+        return Err(ApiError::conflict(
+            "chz_direct_restore_required",
+            "reconcile direct documents after restore",
+        ));
+    }
     if source.digest().map_err(ApiError::internal)? != request.digest {
         return Err(invalid("source changed after review"));
     }
     let conflict: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM chz_direct_attempts
            WHERE environment=? AND participant_inn=? AND source_kind=? AND source_id=?
-             AND ((document_kind=? AND source_kind='shift' AND status IN ('CHECKED_OK','SUCCESS'))
-                  OR status NOT IN ('CHECKED_OK','SUCCESS','rejected','REJECTED',
+             AND ((document_kind=? AND source_kind='shift' AND status IN ('CHECKED_OK','ACCEPTED','SUCCESS'))
+                  OR status NOT IN ('CHECKED_OK','ACCEPTED','SUCCESS','rejected','REJECTED',
                                     'CHECKED_NOT_OK','PARSE_ERROR','PROCESSING_ERROR','cancelled')))",
     )
     .bind(request.environment.as_str())
@@ -232,14 +324,15 @@ pub async fn reserve(
     let at = format_timestamp(state.clock.now());
     sqlx::query(
         "INSERT INTO chz_direct_attempts (id,environment,source_kind,source_id,shift_id,document_kind,
-          participant_inn,product_group,oms_id,status,created_at,updated_at,count)
-         VALUES (?,?,?,?,?,?,?,?,?,'sending',?,?,?)",
+          participant_inn,product_group,oms_id,status,created_at,updated_at,count,source_digest,payload_digest,source_epoch,post_started)
+         VALUES (?,?,?,?,?,?,?,?,?,'reserved',?,?,?,?,?,?,0)",
     ).bind(request.id.to_string()).bind(request.environment.as_str()).bind(request.source_kind.as_str())
         .bind(request.source_id.to_string()).bind(source.shift_id.to_string()).bind(request.kind.api_type())
         .bind(source.inn).bind(source.group).bind(request.oms_id.map(|id| id.to_string()))
         .bind(&at).bind(&at).bind(request.count as i64)
+        .bind(&request.digest).bind(&request.payload_digest).bind(source.epoch)
         .execute(&mut *tx).await.map_err(ApiError::internal)?;
-    log(&mut tx, &context, &at, request.id, "sending").await?;
+    log(&mut tx, &context, &at, request.id, "reserved").await?;
     let attempt = read_attempt(&mut tx, request.id).await?;
     tx.commit().await.map_err(ApiError::internal)?;
     Ok(Json(attempt))
@@ -256,6 +349,8 @@ struct Stored {
     product_group: String,
     oms_id: Option<String>,
     status: String,
+    source_epoch: Option<String>,
+    payload_digest: Option<String>,
     external_id: Option<String>,
     created_at: String,
     updated_at: String,
@@ -280,6 +375,8 @@ async fn read_attempt(db: &mut SqliteConnection, id: Uuid) -> Result<Attempt, Ap
         product_group: row.product_group,
         oms_id: row.oms_id.as_deref().map(uuid).transpose()?,
         status: row.status,
+        source_epoch: row.source_epoch,
+        payload_digest: row.payload_digest,
         external_id: row.external_id,
         created_at: row.created_at,
         updated_at: row.updated_at,
@@ -308,9 +405,71 @@ pub async fn update(
     let mut tx = begin_write(&state.pool).await.map_err(ApiError::internal)?;
     context.require_admin_in(&mut tx).await?;
     let attempt = read_attempt(&mut tx, id).await?;
+    let post_started: bool =
+        sqlx::query_scalar("SELECT post_started FROM chz_direct_attempts WHERE id=?")
+            .bind(id.to_string())
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(ApiError::internal)?;
     let (status, number, errors) = match update {
+        Update::BeginPost if attempt.status == "reserved" => {
+            let (kind, digest): (String, String) = sqlx::query_as(
+                "SELECT source_kind,source_digest FROM chz_direct_attempts WHERE id=?",
+            )
+            .bind(id.to_string())
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(ApiError::internal)?;
+            let kind: SourceKind =
+                serde_json::from_value(json!(kind)).map_err(ApiError::internal)?;
+            let source = read_source(&mut tx, kind, attempt.source_id).await?;
+            if restore_required(
+                &mut tx,
+                kind,
+                attempt.source_id,
+                attempt.environment,
+                &source,
+            )
+            .await?
+                || source.digest().map_err(ApiError::internal)? != digest
+            {
+                return Err(invalid("source changed before posting"));
+            }
+            sqlx::query("UPDATE chz_direct_attempts SET post_started=1 WHERE id=?")
+                .bind(id.to_string())
+                .execute(&mut *tx)
+                .await
+                .map_err(ApiError::internal)?;
+            ("sending".to_owned(), None, Vec::new())
+        }
+        Update::AbortUnsent | Update::Interrupted if attempt.status == "reserved" => {
+            ("cancelled".to_owned(), None, Vec::new())
+        }
+        Update::AbortUnsent if attempt.status == "cancelled" => return Ok(Json(attempt)),
+        Update::Interrupted if attempt.status == "sending" => {
+            ("unknown".to_owned(), None, Vec::new())
+        }
+        Update::Interrupted => return Ok(Json(attempt)),
+        Update::Recovered {
+            number,
+            digest,
+            status,
+            errors,
+        } if matches!(attempt.status.as_str(), "sending" | "unknown" | "cancelled")
+            && attempt.external_id.is_none()
+            && post_started
+            && attempt.payload_digest.as_deref() == Some(digest.as_str())
+            && valid_document_id(&number)
+            && valid_document_id(&status) =>
+        {
+            (status, Some(number), errors)
+        }
+
         Update::Submitted { number }
-            if attempt.status == "sending" && valid_document_id(&number) =>
+            if matches!(attempt.status.as_str(), "sending" | "unknown" | "cancelled")
+                && post_started
+                && attempt.external_id.is_none()
+                && valid_document_id(&number) =>
         {
             ("submitted".to_owned(), Some(number), Vec::new())
         }
@@ -321,7 +480,7 @@ pub async fn update(
         Update::ConfirmedAbsent
             if attempt.external_id.is_none()
                 && (attempt.status == "unknown"
-                    || (attempt.status == "sending"
+                    || (attempt.status == "reserved"
                         && crate::clock::parse_timestamp(&attempt.updated_at).is_ok_and(
                             |at| state.clock.now() - at >= time::Duration::minutes(2),
                         ))) =>
@@ -335,7 +494,7 @@ pub async fn update(
             if terminal(&attempt.status) && !terminal(&status) {
                 return Ok(Json(attempt));
             }
-            (status, attempt.external_id, errors)
+            (status, attempt.external_id.clone(), errors)
         }
         Update::Unknown if attempt.status == "unknown" => return Ok(Json(attempt)),
         Update::Rejected { reason }
@@ -348,13 +507,23 @@ pub async fn update(
         }
         _ => return Err(invalid("unexpected document status")),
     };
+    if let Some(number) = &number {
+        let already_linked: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM chz_direct_attempts
+             WHERE environment=? AND participant_inn=? AND product_group=? AND external_id=? AND id!=?)",
+        ).bind(attempt.environment.as_str()).bind(&attempt.participant_inn).bind(&attempt.product_group)
+            .bind(number).bind(id.to_string()).fetch_one(&mut *tx).await.map_err(ApiError::internal)?;
+        if already_linked {
+            return Err(invalid("remote document is linked to another attempt"));
+        }
+    }
     let errors: Vec<_> = errors
         .into_iter()
         .take(100)
         .map(|s| s.chars().take(800).collect::<String>())
         .collect();
     let at = format_timestamp(state.clock.now());
-    if status != attempt.status || errors != attempt.errors {
+    if status != attempt.status || errors != attempt.errors || number != attempt.external_id {
         sqlx::query("UPDATE chz_direct_attempts SET status=?,external_id=?,errors_json=?,updated_at=? WHERE id=?")
             .bind(&status).bind(number).bind(serde_json::to_string(&errors).map_err(ApiError::internal)?)
             .bind(&at).bind(id.to_string()).execute(&mut *tx).await.map_err(ApiError::internal)?;
@@ -389,13 +558,5 @@ async fn log(
 }
 
 fn terminal(status: &str) -> bool {
-    matches!(
-        status,
-        "CHECKED_OK"
-            | "SUCCESS"
-            | "CHECKED_NOT_OK"
-            | "PARSE_ERROR"
-            | "PROCESSING_ERROR"
-            | "REJECTED"
-    )
+    super::office_chz_documents::TERMINAL_DOCUMENT_STATUSES.contains(&status)
 }

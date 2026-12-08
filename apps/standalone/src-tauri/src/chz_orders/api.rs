@@ -324,6 +324,69 @@ impl Client {
         ))
     }
 
+    #[cfg(any(windows, test))]
+    pub(crate) async fn verify_application_receipt(
+        &self,
+        session: &Session,
+        report_id: Uuid,
+        inn: &str,
+        digest: &str,
+    ) -> Result<(), &'static str> {
+        #[derive(Deserialize)]
+        struct Receipts {
+            results: Vec<Receipt>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Receipt {
+            source_doc_id: Uuid,
+            workflow: String,
+            details: Participant,
+            operations: Vec<Operation>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Participant {
+            participant_inn: String,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Operation {
+            operation_type: String,
+            doc_id: Option<Uuid>,
+            doc_hash: Option<String>,
+            details: serde_json::Value,
+        }
+        let receipt: Receipts = read(
+            self.request(Method::POST, "receipts/receipt/search", session)
+                .json(&serde_json::json!({"filter":{
+                    "sourceDocIds":[report_id], "workflowTypes":["REPORT_UTILIZE"]
+                }})),
+        )
+        .await?;
+        if receipt.results.iter().any(|receipt| {
+            receipt.source_doc_id == report_id
+                && receipt.workflow == "REPORT_UTILIZE"
+                && receipt.details.participant_inn == inn
+                && receipt.operations.iter().any(|op| {
+                    op.operation_type == "REPORT_UTILIZE_RECEIVED"
+                        && op.doc_id == Some(report_id)
+                        && op
+                            .doc_hash
+                            .as_deref()
+                            .is_some_and(|hash| hash.eq_ignore_ascii_case(digest))
+                        && op.details["omsId"]
+                            .as_str()
+                            .and_then(|id| Uuid::parse_str(id).ok())
+                            == Some(session.oms_id)
+                })
+        }) {
+            Ok(())
+        } else {
+            Err("chz_order_remote_mismatch")
+        }
+    }
+
     pub async fn status(
         &self,
         session: &Session,

@@ -219,6 +219,7 @@ pub const NEVER: &[(&str, &str)] = &[
     ("GET", "/v1/office/chz-documents"),
     ("GET", "/v1/office/chz-direct/{kind}/{id}/preview"),
     ("GET", "/v1/office/chz-direct/{kind}/{id}/source"),
+    ("POST", "/v1/office/chz-direct/{kind}/{id}/restore-review"),
     ("GET", "/v1/office/chz-direct/{id}"),
     ("POST", "/v1/office/chz-direct/{id}"),
     ("POST", "/v1/office/chz-direct"),

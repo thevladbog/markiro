@@ -43,6 +43,7 @@ export function fakeHostApi(overrides: Partial<FakeHostApi> = {}): FakeHostApi {
       pageCount: 1,
     })),
     getChzDirectPreview: vi.fn(),
+    reviewChzDirectRestore: vi.fn(),
     getChzDirectDocument: vi.fn(),
     getChzRemoteDocument: vi.fn(),
     getChzAggregationDocument: vi.fn<HostApi["getChzAggregationDocument"]>(() =>

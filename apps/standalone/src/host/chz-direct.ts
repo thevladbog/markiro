@@ -13,6 +13,7 @@ export const chzDirectPreview = z.object({
   inn: z.string(),
   productionDate: z.string(),
   sscc: z.string().nullable(),
+  restoreRequiredFor: z.array(chzEnvironmentSchema).optional(),
   count: z.number().int().nonnegative(),
 });
 export type ChzDirectPreview = z.infer<typeof chzDirectPreview>;
@@ -28,6 +29,8 @@ export const chzDirectAttempt = z.object({
   omsId: z.uuid().nullable(),
   status: z.string(),
   externalId: z.string().nullable(),
+  payloadDigest: z.string().optional(),
+  sourceEpoch: z.string().optional(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
   count: z.number().int().positive(),
@@ -63,6 +66,7 @@ export function refreshChzDocument(
   id: string,
   connection: ChzConnection,
   suz: ChzOrderConnection | null,
+  recoveryNumber?: string,
 ) {
   return chzCommand(
     "chz_direct_refresh",
@@ -72,6 +76,7 @@ export function refreshChzDocument(
       thumbprint: connection.thumbprint,
       usePowerOfAttorney: connection.usePowerOfAttorney,
       suz,
+      recoveryNumber: recoveryNumber ?? null,
     },
     chzDirectAttempt,
   );

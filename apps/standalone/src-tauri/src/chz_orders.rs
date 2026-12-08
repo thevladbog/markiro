@@ -15,6 +15,8 @@ mod export;
 mod journal;
 pub(crate) mod printing;
 pub(crate) use journal::Journal;
+#[cfg(windows)]
+pub(crate) use journal::{DirectReceipt, Ledger};
 #[cfg(any(test, windows))]
 mod payload;
 #[cfg(windows)]

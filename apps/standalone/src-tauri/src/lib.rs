@@ -185,7 +185,8 @@ async fn host_request(
     if (method.eq_ignore_ascii_case("POST")
         && (chz_orders::is_detail_route(route)
             || route == "/v1/office/chz-direct"
-            || route.starts_with("/v1/office/chz-direct/")
+            || (route.starts_with("/v1/office/chz-direct/")
+                && !route.ends_with("/restore-review"))
             || route == "/v1/office/chz-documents/remote"))
         || (route.starts_with("/v1/office/chz-direct/") && route.ends_with("/source"))
     {

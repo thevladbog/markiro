@@ -32,13 +32,13 @@ impl Journal {
         }
     }
 
-    pub(super) fn acquire(&self) -> Result<MutexGuard<'_, ()>, Error> {
+    pub(crate) fn acquire(&self) -> Result<MutexGuard<'_, ()>, Error> {
         self.operation
             .try_lock()
             .map_err(|_| "chz_order_busy".into())
     }
 
-    pub(super) async fn open(&self) -> Result<Ledger, Error> {
+    pub(crate) async fn open(&self) -> Result<Ledger, Error> {
         let options = SqliteConnectOptions::new()
             .filename(&self.path)
             .create_if_missing(true)
@@ -109,7 +109,55 @@ impl Pending {
     }
 }
 
-pub(super) struct Ledger(SqliteConnection);
+pub(crate) struct Ledger(SqliteConnection);
+
+#[cfg(any(test, windows))]
+#[derive(Deserialize, Serialize)]
+pub(crate) struct DirectReceipt {
+    pub source_epoch: String,
+    pub update: markiro_proto::chz_direct::Update,
+}
+
+#[cfg(any(test, windows))]
+impl Ledger {
+    pub(crate) async fn read_direct(&mut self, id: Uuid) -> Result<Option<DirectReceipt>, Error> {
+        let row: Option<String> =
+            sqlx::query_scalar("SELECT state FROM chz_direct_receipts WHERE attempt_id=?")
+                .bind(id.to_string())
+                .fetch_optional(&mut self.0)
+                .await
+                .map_err(|_| STORAGE)?;
+        row.map(|state| serde_json::from_str(&state).map_err(|_| STORAGE.into()))
+            .transpose()
+    }
+
+    pub(crate) async fn write_direct(
+        &mut self,
+        id: Uuid,
+        receipt: &DirectReceipt,
+    ) -> Result<(), Error> {
+        let state = serde_json::to_string(receipt).map_err(|_| STORAGE)?;
+        sqlx::query(
+            "INSERT INTO chz_direct_receipts (attempt_id,state) VALUES (?,?)
+            ON CONFLICT(attempt_id) DO UPDATE SET state=excluded.state",
+        )
+        .bind(id.to_string())
+        .bind(state)
+        .execute(&mut self.0)
+        .await
+        .map_err(|_| STORAGE)?;
+        Ok(())
+    }
+
+    pub(crate) async fn clear_direct(&mut self, id: Uuid) -> Result<(), Error> {
+        sqlx::query("DELETE FROM chz_direct_receipts WHERE attempt_id=?")
+            .bind(id.to_string())
+            .execute(&mut self.0)
+            .await
+            .map_err(|_| STORAGE)?;
+        Ok(())
+    }
+}
 
 impl Ledger {
     pub(super) async fn get(&mut self, id: Uuid) -> Result<Option<Pending>, Error> {
@@ -196,6 +244,35 @@ mod tests {
         ));
         assert!(ledger.clear(order).await.is_ok());
         assert!(matches!(ledger.get(order).await, Ok(None)));
+    }
+
+    #[tokio::test]
+    async fn direct_receipt_survives_reopen_until_the_host_acknowledges_it() {
+        use markiro_proto::chz_direct::Update;
+        let dir = tempfile::tempdir().unwrap();
+        let journal = Journal::new(dir.path().join("chz-order-recovery.sqlite"));
+        let id = Uuid::new_v4();
+        {
+            let mut ledger = journal.open().await.ok().unwrap();
+            assert!(ledger
+                .write_direct(
+                    id,
+                    &DirectReceipt {
+                        source_epoch: "dataset:restore".to_owned(),
+                        update: Update::Submitted {
+                            number: "CHZ_123".to_owned(),
+                        },
+                    },
+                )
+                .await
+                .is_ok());
+        }
+        let mut ledger = journal.open().await.ok().unwrap();
+        let receipt = ledger.read_direct(id).await.ok().flatten().unwrap();
+        assert_eq!(receipt.source_epoch, "dataset:restore");
+        assert!(matches!(receipt.update, Update::Submitted { number } if number == "CHZ_123"));
+        assert!(ledger.clear_direct(id).await.is_ok());
+        assert!(matches!(ledger.read_direct(id).await, Ok(None)));
     }
 
     #[tokio::test]

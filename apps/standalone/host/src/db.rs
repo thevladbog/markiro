@@ -110,6 +110,18 @@ pub(crate) async fn mark_chz_after_restore(conn: &mut SqliteConnection) -> Resul
     sqlx::query("UPDATE chz_aggregation_reports SET post_started = 1 WHERE state = 'sending'")
         .execute(&mut *conn)
         .await?;
+    sqlx::query(
+        "UPDATE chz_direct_attempts SET status='unknown', post_started=1
+        WHERE status IN ('reserved','sending')",
+    )
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query("DELETE FROM chz_direct_restored_shifts")
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query("INSERT INTO chz_direct_restored_shifts (shift_id) SELECT id FROM shifts")
+        .execute(&mut *conn)
+        .await?;
     sqlx::query("DELETE FROM chz_restore_checks")
         .execute(&mut *conn)
         .await?;
