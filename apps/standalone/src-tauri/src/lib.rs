@@ -3,6 +3,7 @@
 //! here, so certificate checks and the device key stay in Rust.
 
 mod chz_aggregation;
+mod chz_orders;
 pub mod connection;
 pub mod device;
 pub mod device_config;
@@ -177,6 +178,10 @@ async fn host_request(
     office_token: Option<String>,
     timeout_ms: Option<u64>,
 ) -> Result<HostResponse, String> {
+    // Only the native СУЗ commands can report the outcome of an external order operation.
+    if method.eq_ignore_ascii_case("POST") && chz_orders::is_detail_route(&path) {
+        return Err("invalid_request".to_owned());
+    }
     state
         .request_within(
             &method,
@@ -387,6 +392,11 @@ pub fn invoke_handler<R: tauri::Runtime>(
         chz_aggregation::chz_check_connection,
         chz_aggregation::chz_submit,
         chz_aggregation::chz_refresh,
+        chz_orders::chz_order_check_connection,
+        chz_orders::chz_order_submit,
+        chz_orders::chz_order_refresh,
+        chz_orders::chz_order_receive,
+        chz_orders::chz_order_export,
         device_select_line,
         device_refresh,
         device_forget,
@@ -463,6 +473,9 @@ where
         .with_dataset(dataset);
     let link = device.watch_link();
     app.manage(device);
+    app.manage(chz_orders::Journal::new(
+        dir.join("chz-order-recovery.sqlite"),
+    ));
     app.manage(yandex::YandexNativeState::default());
     app.manage(local);
     app.manage(ConnectionState::default());

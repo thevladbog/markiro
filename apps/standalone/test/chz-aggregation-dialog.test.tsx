@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import chzFixture from "../proto/fixtures/chz-aggregation.json";
 import {
+  ChzError,
   shiftAggregationSchema,
   type ChzDocument,
   type ChzEnvironment,
@@ -301,4 +302,52 @@ it("confirms absence against the restored sending attempt shown in the journal",
     ),
   );
   expect(api.releaseChzAggregation).not.toHaveBeenCalled();
+});
+
+it("keeps the production and sandbox OMS identifiers separate", async () => {
+  const api = fakeHostApi({
+    getOrg: vi.fn(async () => ORG_PROFILE),
+    checkChzOrderConnection: vi.fn(async () => null),
+  });
+  const sandboxId = "005198de-a989-47a3-b7fc-33dae3a79b47";
+  const sandboxConnection = "b9e63236-7966-4cee-8bda-8a7b41b4f307";
+  const productionId = "6502a58e-f245-44f7-8c3d-8018c98c5be7";
+  const productionConnection = "0e1a66ab-09ae-4a07-9cd6-546f578a01da";
+  mount(<ChzSettingsPage />, api, "sandbox");
+  const oms = screen.getByRole("textbox", { name: "OMS ID" });
+  const connection = screen.getByRole("textbox", { name: "Идентификатор соединения" });
+  const save = screen.getByRole("button", { name: "Сохранить" });
+
+  fireEvent.change(oms, { target: { value: sandboxId } });
+  expect(save).toHaveProperty("disabled", true);
+  fireEvent.change(connection, { target: { value: sandboxConnection } });
+  fireEvent.click(save);
+  await screen.findByText("Изменения сохранены.");
+
+  chooseText("Контур Честного знака", "Рабочий");
+  expect(oms).toHaveProperty("value", "");
+  fireEvent.change(oms, { target: { value: productionId } });
+  fireEvent.change(connection, { target: { value: productionConnection } });
+  fireEvent.click(save);
+  await screen.findByText("Изменения сохранены.");
+
+  chooseText("Контур Честного знака", "Тестовый");
+  expect(oms).toHaveProperty("value", sandboxId);
+  const check = screen.getByRole("button", { name: "Проверить СУЗ" });
+  await waitFor(() => expect(check).toHaveProperty("disabled", false));
+  fireEvent.click(check);
+  await screen.findByText("СУЗ подтвердила подключение.");
+  expect(api.checkChzOrderConnection).toHaveBeenCalledWith(expect.any(String), {
+    environment: "sandbox",
+    thumbprint,
+    usePowerOfAttorney: false,
+    omsId: sandboxId,
+    omsConnection: sandboxConnection,
+  });
+
+  api.checkChzOrderConnection.mockRejectedValueOnce(
+    new ChzError("chz_order_certificate_inn_mismatch"),
+  );
+  fireEvent.click(check);
+  await screen.findByText("ИНН в сертификате не совпадает с ИНН участника заказа.");
 });

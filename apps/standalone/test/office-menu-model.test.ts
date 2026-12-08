@@ -63,7 +63,7 @@ describe("the menu's groups", () => {
     expect(navGroups("admin").flatMap((group) => group.items.map((item) => item.to))).toEqual(
       OFFICE_NAV.map((item) => item.to),
     );
-    expect(OFFICE_NAV).toHaveLength(18);
+    expect(OFFICE_NAV).toHaveLength(19);
     expect(OFFICE_NAV.filter(isSettingsItem).map((item) => item.to)).toEqual([
       "/org",
       "/sscc",
@@ -78,7 +78,14 @@ describe("the menu's groups", () => {
 
   it("filters by role: a technologist has no operators, devices, users or cloud import", () => {
     const paths = labels("technologist").flatMap(([, items]) => items as string[]);
-    for (const hidden of ["/operators", "/devices", "/users", "/chz", "/import"]) {
+    for (const hidden of [
+      "/operators",
+      "/devices",
+      "/users",
+      "/chz",
+      "/chz-documents",
+      "/import",
+    ]) {
       expect(paths).not.toContain(hidden);
     }
     expect(paths).toContain("/backups");
@@ -111,6 +118,7 @@ describe("the breadcrumbs", () => {
   it("follows a page below a menu entry to that entry, not to «Обзор»", () => {
     expect(crumbsFor("/templates/new")?.labelKey).toBe("office.nav.templates");
     expect(crumbsFor("/codes/boxes/abc")?.labelKey).toBe("office.nav.codeSearch");
+    expect(crumbsFor("/chz-documents/orders/abc")?.labelKey).toBe("office.chz.documents");
   });
 
   it("knows nothing about a path outside the menu", () => {

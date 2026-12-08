@@ -69,6 +69,13 @@ export const OFFICE_NAV: readonly OfficeNavItem[] = [
     roles: ["admin", "technologist"],
   },
   {
+    to: "/chz-documents",
+    icon: "file",
+    labelKey: "office.chz.documents",
+    sectionKey: "office.nav.sections.production",
+    roles: ["admin"],
+  },
+  {
     to: "/products",
     icon: "package",
     labelKey: "office.nav.products",

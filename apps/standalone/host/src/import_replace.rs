@@ -113,13 +113,29 @@ pub async fn require_chz_settled(conn: &mut SqliteConnection) -> Result<(), ApiE
     let unresolved: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM chz_aggregation_reports WHERE state IN ('sending', 'unknown'))",
     )
-    .fetch_one(conn)
+    .fetch_one(&mut *conn)
     .await
     .map_err(ApiError::internal)?;
     if unresolved {
         return Err(ApiError::conflict(
             "chz_aggregation_pending",
             "release or reconcile the pending True API attempts before replacement",
+        ));
+    }
+    // A replacement changes the dataset epoch while keeping the order tables.
+    // Wait for live external requests so their LAN receipt can still commit.
+    let pending_suz: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM chz_orders o JOIN site s ON s.id=1
+           WHERE o.known_restore_epoch IS COALESCE(s.restore_epoch,s.chz_order_restore_epoch)
+             AND (o.status='sending' OR o.receive_attempt_id IS NOT NULL))",
+    )
+    .fetch_one(conn)
+    .await
+    .map_err(ApiError::internal)?;
+    if pending_suz {
+        return Err(ApiError::conflict(
+            "chz_order_pending",
+            "finish the active OMS request before replacement",
         ));
     }
     Ok(())
@@ -247,7 +263,7 @@ pub async fn stage(
         .as_ref()
         .ok_or_else(|| ApiError::internal("replacement missing"))?;
     let dataset_epoch = uuid::Uuid::new_v4().to_string();
-    sqlx::query("UPDATE site SET dataset_epoch=?,replacement_pending=1,replacement_backup_file=?,restore_epoch=NULL,facts_held_since=NULL WHERE id=1")
+    sqlx::query("UPDATE site SET dataset_epoch=?,replacement_pending=1,replacement_backup_file=?,chz_order_restore_epoch=COALESCE(restore_epoch,chz_order_restore_epoch),restore_epoch=NULL,facts_held_since=NULL WHERE id=1")
         .bind(&dataset_epoch).bind(&backup_file).execute(&mut *conn).await.map_err(ApiError::internal)?;
     sqlx::query("INSERT INTO cloud_history_batches(id,singleton,manifest,status,created_at) VALUES(?,1,?,'pending',?)")
         .bind(&replacement.history.checksum).bind(serde_json::to_string(&replacement.history).map_err(ApiError::internal)?)

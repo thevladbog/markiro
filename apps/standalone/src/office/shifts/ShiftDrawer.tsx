@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { Link, useSearchParams } from "react-router";
+import { Link, useLocation, useSearchParams } from "react-router";
 
 import {
   Alert,
@@ -160,12 +160,31 @@ export interface ShiftDrawerProps {
  * the organization's zone, as the forms write them. The tab is the link's
  * `?tab=`, so a drawer can be opened on a section.
  */
+function chzDocumentsFromShift(state: unknown, id: string): { to: string; state?: unknown } {
+  if (
+    state !== null &&
+    typeof state === "object" &&
+    "chzDocumentPath" in state &&
+    typeof state.chzDocumentPath === "string" &&
+    /^\/chz-documents\/aggregation\/[0-9a-f-]{36}$/iu.test(state.chzDocumentPath)
+  ) {
+    return {
+      to: state.chzDocumentPath,
+      state: "chzDocumentState" in state ? state.chzDocumentState : undefined,
+    };
+  }
+  const params = new URLSearchParams({ tab: "aggregation", q: id });
+  return { to: `/chz-documents?${params.toString()}` };
+}
+
 export function ShiftDrawer({ id, onClose }: ShiftDrawerProps) {
   const { t } = useTranslation();
   const canPlan = useCan("planShifts");
   const { user } = useOfficeSession();
   const queryClient = useQueryClient();
   const [params, setParams] = useSearchParams();
+  const location = useLocation();
+  const navigationState: unknown = location.state;
   const [dialog, setDialog] = useState<CardDialog | null>(null);
   const [form, setForm] = useState<FormTarget | null>(null);
   const [paper, setPaper] = useState<PlacardFormat>("a4");
@@ -335,7 +354,7 @@ export function ShiftDrawer({ id, onClose }: ShiftDrawerProps) {
         next.set("tab", tab);
         return next;
       },
-      { replace: true },
+      { replace: true, state: navigationState },
     );
 
   const editable = canPlan && current.status === "planned";
@@ -420,6 +439,11 @@ export function ShiftDrawer({ id, onClose }: ShiftDrawerProps) {
             {t("office.chz.action")}
           </Button>
         )}
+      {user.role === "admin" && current.status === "closed" && !demo && (
+        <Link {...chzDocumentsFromShift(navigationState, id)}>
+          {t("office.chz.documentsFromShift")}
+        </Link>
+      )}
       {canPlan && current.status === "active" && (
         <Button variant="secondary" onClick={() => setDialog("close")}>
           {t(isSharedShift(current) ? "office.shifts.closeAll" : "office.shifts.close")}

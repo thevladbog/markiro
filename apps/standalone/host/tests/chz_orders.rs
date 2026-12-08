@@ -1,0 +1,536 @@
+#[path = "support/history.rs"]
+mod history;
+mod support;
+
+use axum::http::StatusCode;
+use serde_json::{json, Value};
+use support::app::{
+    admin, audit_trail, cloud_import_request, empty, host_revision, request, shift_setup,
+    with_device, Admin, IMPORT_ID,
+};
+use uuid::Uuid;
+
+const COLLECTION: &str = "/v1/office/chz-orders";
+const OMS: &str = "cdf12109-10d3-11e6-8b6f-0050569977a1";
+const EXTERNAL: &str = "b024ae09-ef7c-449e-b461-05d8eb116c79";
+const BLOCK: &str = "012cc7b0-c9e4-4511-8058-2de1f97a87b0";
+const RAW: &str = "0104600682000013215ABC12\u{1d}93VXQI";
+const RAW_2: &str = "0104600682000013215ABC34\u{1d}93ABCD";
+
+fn draft(id: Uuid, product: &str) -> Value {
+    json!({
+        "id": id, "productId": product, "environment": "sandbox", "omsId": OMS,
+        "quantity": 2, "templateId": 20, "releaseMethod": "PRODUCTION",
+        "paymentType": 2, "serialNumbers": ["ABC12", "ABC34"],
+    })
+}
+
+async fn get(admin: &Admin, path: &str) -> Value {
+    let (status, body) = admin.call("GET", path, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body
+}
+
+async fn post(admin: &Admin, path: &str, body: Value, expected: StatusCode) -> Value {
+    let (status, body) = admin.call("POST", path, Some(body)).await;
+    assert_eq!(status, expected, "{body}");
+    body
+}
+
+async fn seed(admin: &Admin) -> (String, Value) {
+    let product = shift_setup(admin).await.product;
+    let id = Uuid::new_v4();
+    let order = post(admin, COLLECTION, draft(id, &product), StatusCode::OK).await;
+    (format!("{COLLECTION}/{id}"), order)
+}
+
+async fn send(admin: &Admin, path: &str, order: &Value) {
+    let attempt = Uuid::new_v4();
+    let result = post(
+        admin,
+        path,
+        json!({
+            "kind": "beginSend", "epoch": order["epoch"], "attemptId": attempt,
+        }),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(result["sendAllowed"], true);
+    let result = post(admin, path, json!({
+        "kind": "sendAccepted", "epoch": order["epoch"], "attemptId": attempt, "orderId": EXTERNAL,
+    }), StatusCode::OK).await;
+    assert_eq!(result["order"]["orderId"], EXTERNAL);
+}
+
+#[tokio::test]
+async fn product_rules_come_from_live_catalog_and_reservation_retries_freeze_them() {
+    let admin = admin().await;
+    let product = shift_setup(&admin).await.product;
+    let path = format!("{COLLECTION}/options/{product}");
+    let options = get(&admin, &path).await;
+    assert_eq!(options["productGroup"], "milk");
+    assert_eq!(options["participantInn"], "7707083893");
+    assert_eq!(options["gtin"], "04600682000013");
+    assert_eq!(options["formats"][0]["templateId"], 20);
+    assert_eq!(options["serialLength"], 5);
+    let id = Uuid::new_v4();
+    let mut invalid = draft(id, &product);
+    invalid["templateId"] = json!(47);
+    post(&admin, COLLECTION, invalid, StatusCode::BAD_REQUEST).await;
+    let mut invalid = draft(id, &product);
+    invalid["serialNumbers"] = json!(["ABC12", "ABC12"]);
+    post(&admin, COLLECTION, invalid, StatusCode::BAD_REQUEST).await;
+
+    let reserved = post(&admin, COLLECTION, draft(id, &product), StatusCode::OK).await;
+    assert_eq!(reserved["status"], "reserved");
+    assert_eq!(reserved["productName"], "Молоко 3,2% 0,9 л");
+    sqlx::query("UPDATE products SET chz_group_code = 35, name = 'Другой продукт' WHERE id = ?")
+        .bind(&product)
+        .execute(&admin.app.state.pool)
+        .await
+        .unwrap();
+    let options = get(&admin, &path).await;
+    assert_eq!(options["productGroup"], "chemistry");
+    assert_eq!(options["formats"][0]["templateId"], 46);
+    assert_eq!(options["formats"][1]["templateId"], 47);
+    assert_eq!(
+        post(&admin, COLLECTION, draft(id, &product), StatusCode::OK).await,
+        reserved
+    );
+    sqlx::query("UPDATE products SET chz_group_code = 15 WHERE id = ?")
+        .bind(&product)
+        .execute(&admin.app.state.pool)
+        .await
+        .unwrap();
+    assert_eq!(admin.call("GET", &path, None).await.0, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn an_unknown_send_cannot_retry_or_bind_an_unrelated_remote_order() {
+    let admin = admin().await;
+    let (path, order) = seed(&admin).await;
+    let epoch = &order["epoch"];
+    let attempt = Uuid::new_v4();
+    let begin = json!({"kind":"beginSend", "epoch":epoch, "attemptId":attempt});
+    let (a, b) = tokio::join!(
+        post(&admin, &path, begin.clone(), StatusCode::OK),
+        post(&admin, &path, begin, StatusCode::OK)
+    );
+    assert_ne!(a["sendAllowed"], b["sendAllowed"]);
+    post(
+        &admin,
+        &path,
+        json!({"kind":"sendUnknown", "epoch":epoch, "attemptId":attempt}),
+        StatusCode::OK,
+    )
+    .await;
+    let retry = post(
+        &admin,
+        &path,
+        json!({"kind":"beginSend", "epoch":epoch, "attemptId":Uuid::new_v4()}),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(retry["sendAllowed"], false);
+    assert_eq!(retry["order"]["status"], "unknown");
+    let link = |id: Value| json!({"kind":"linkOrder","epoch":epoch,"attemptId":attempt,"orderId":EXTERNAL,"productionOrderId":id});
+    post(
+        &admin,
+        &path,
+        link(json!(Uuid::new_v4())),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let linked = post(&admin, &path, link(order["id"].clone()), StatusCode::OK).await;
+    assert_eq!(linked["order"]["status"], "submitted");
+    assert_eq!(linked["order"]["orderId"], EXTERNAL);
+}
+
+#[tokio::test]
+async fn batch_save_is_atomic_idempotent_and_preserves_every_raw_code() {
+    let admin = admin().await;
+    let (path, order) = seed(&admin).await;
+    let epoch = &order["epoch"];
+    send(&admin, &path, &order).await;
+    post(
+        &admin,
+        &path,
+        json!({
+            "kind":"recordStatus", "epoch":epoch,"orderId":EXTERNAL,"bufferStatus":"ACTIVE",
+            "availableCount":2,"expiresAt":null,"reportDueAt":null,"rejectionReason":null,
+        }),
+        StatusCode::OK,
+    )
+    .await;
+    let attempt = Uuid::new_v4();
+    let begin = json!({"kind":"beginReceive", "epoch":epoch,"orderId":EXTERNAL,"attemptId":attempt,"quantity":2});
+    let (a, b) = tokio::join!(
+        post(&admin, &path, begin.clone(), StatusCode::OK),
+        post(&admin, &path, begin, StatusCode::OK)
+    );
+    assert_ne!(a["receiveAllowed"], b["receiveAllowed"]);
+    let save = |codes: Value| {
+        json!({
+            "kind":"saveBlock","epoch":epoch,"orderId":EXTERNAL,"attemptId":attempt,"blockId":BLOCK,"codes":codes,
+        })
+    };
+    let bad = RAW.replace("93VXQI", "93ABCD");
+    post(&admin, &path, save(json!([RAW, bad])), StatusCode::CONFLICT).await;
+    assert_eq!(get(&admin, &path).await["receivedCount"], 0);
+    let saved = post(&admin, &path, save(json!([RAW, RAW_2])), StatusCode::OK).await;
+    assert_eq!(saved["order"]["status"], "complete");
+    assert_eq!(saved["order"]["receivedCount"], 2);
+    assert_eq!(saved["order"]["reportDueAt"], "2026-10-21T21:00:00Z");
+    assert_eq!(
+        saved["order"]["receiptDeadlines"],
+        json!([{"blockId":BLOCK,"count":2,"reportDueAt":"2026-10-21T21:00:00Z"}]),
+    );
+
+    assert_eq!(saved["order"]["blockIds"], json!([BLOCK]));
+    assert_eq!(
+        post(&admin, &path, save(json!([RAW, RAW_2])), StatusCode::OK).await,
+        saved
+    );
+    post(
+        &admin,
+        &path,
+        save(json!([RAW_2, RAW])),
+        StatusCode::CONFLICT,
+    )
+    .await;
+
+    let page = get(&admin, &format!("{path}/codes?after=1")).await;
+    assert_eq!(
+        page,
+        json!({"codes":[{"raw":RAW_2,"cis":"0104600682000013215ABC34"}],"nextAfter":null})
+    );
+    let unauthorized = empty(with_device(
+        request("GET", &format!("{path}/codes")),
+        &admin.key,
+    ));
+    assert_eq!(
+        admin.app.send(unauthorized).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+
+    let audit = audit_trail(&admin.app, "chz.order").await;
+    let final_row = audit.last().unwrap();
+    assert_eq!(final_row.0, "office_user");
+    assert_eq!(final_row.3.as_deref(), Some("chz_order"));
+    assert_eq!(final_row.4.as_deref(), order["id"].as_str());
+    assert_eq!(final_row.5, "ok");
+    assert_eq!(
+        final_row.6,
+        json!({
+            "event":"saveBlock","environment":"sandbox","orderId":EXTERNAL,"blockId":BLOCK,"count":2,
+            "attemptId":attempt,
+        })
+    );
+}
+
+#[tokio::test]
+async fn restored_order_requires_block_reconciliation_even_without_an_active_download() {
+    let admin = admin().await;
+    let (path, order) = seed(&admin).await;
+    send(&admin, &path, &order).await;
+    sqlx::query(
+        "UPDATE site SET restore_epoch = 'restored', chz_order_restore_epoch = 'restored', facts_held_since = '2026-09-01T10:00:00Z'",
+    )
+    .execute(&admin.app.state.pool)
+    .await
+    .unwrap();
+    let restored = get(&admin, &path).await;
+    assert_ne!(restored["epoch"], order["epoch"]);
+    assert_eq!(restored["receiveNeedsReconciliation"], true);
+    let attempt = Uuid::new_v4();
+    let begin = |epoch: &Value, quantity| {
+        json!({
+            "kind":"beginReceive", "epoch":epoch,"orderId":EXTERNAL,"attemptId":attempt,"quantity":quantity,
+        })
+    };
+    post(
+        &admin,
+        &path,
+        begin(&order["epoch"], 2),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    post(
+        &admin,
+        &path,
+        begin(&restored["epoch"], 0),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    sqlx::query("UPDATE site SET facts_held_since = NULL, restore_epoch = NULL")
+        .execute(&admin.app.state.pool)
+        .await
+        .unwrap();
+    let repair = post(&admin, &path, begin(&restored["epoch"], 0), StatusCode::OK).await;
+    assert_eq!(repair["receiveAllowed"], false);
+    assert_eq!(repair["order"]["receiveAttemptId"], json!(attempt));
+    let confirm = |blocks: Value| {
+        json!({
+            "kind":"confirmReceive","epoch":restored["epoch"],"orderId":EXTERNAL,
+            "attemptId":attempt,"blockIds":blocks,
+        })
+    };
+    post(&admin, &path, confirm(json!([BLOCK])), StatusCode::CONFLICT).await;
+    post(
+        &admin,
+        &path,
+        json!({
+            "kind":"saveBlock","epoch":restored["epoch"],"orderId":EXTERNAL,
+            "attemptId":attempt,"blockId":BLOCK,"codes":[RAW],
+        }),
+        StatusCode::OK,
+    )
+    .await;
+    let recovered = get(&admin, &path).await;
+    assert!(recovered["reportDueAt"].is_null());
+    assert_eq!(
+        recovered["receiptDeadlines"],
+        json!([{"blockId":BLOCK,"count":1,"reportDueAt":null}]),
+    );
+    let done = post(&admin, &path, confirm(json!([BLOCK])), StatusCode::OK).await;
+    assert_eq!(done["order"]["receiveNeedsReconciliation"], false);
+    assert!(done["order"]["receiveAttemptId"].is_null());
+    assert_eq!(done["order"]["receivedCount"], 1);
+}
+
+#[tokio::test]
+async fn cancel_retires_only_a_prepared_order_and_releases_the_product() {
+    let admin = admin().await;
+    let (path, order) = seed(&admin).await;
+    let replacement = draft(Uuid::new_v4(), order["productId"].as_str().unwrap());
+    post(
+        &admin,
+        COLLECTION,
+        replacement.clone(),
+        StatusCode::CONFLICT,
+    )
+    .await;
+
+    let (status, cancelled) = admin.call("DELETE", &path, None).await;
+    assert_eq!(status, StatusCode::OK, "{cancelled}");
+    assert_eq!(cancelled["status"], "cancelled");
+    assert_eq!(
+        admin.call("DELETE", &path, None).await,
+        (status, cancelled.clone())
+    );
+    let attempted = post(
+        &admin,
+        &path,
+        json!({
+            "kind":"beginSend", "epoch":order["epoch"], "attemptId":Uuid::new_v4(),
+        }),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(attempted["sendAllowed"], false);
+
+    let next = post(&admin, COLLECTION, replacement, StatusCode::OK).await;
+    let next_path = format!("{COLLECTION}/{}", next["id"].as_str().unwrap());
+    send(&admin, &next_path, &next).await;
+    assert_eq!(
+        admin.call("DELETE", &next_path, None).await.0,
+        StatusCode::CONFLICT
+    );
+
+    let rows = audit_trail(&admin.app, "chz.order").await;
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row.6["event"] == "cancelReserve")
+            .collect::<Vec<_>>(),
+        vec![&admin.row(
+            "chz.order",
+            "chz_order",
+            order["id"].as_str().unwrap(),
+            json!({
+                "event": "cancelReserve", "environment": "sandbox",
+            })
+        )],
+    );
+}
+
+#[tokio::test]
+async fn replacement_waits_until_an_authorized_oms_send_is_resolved() {
+    let admin = admin().await;
+    let (path, order) = seed(&admin).await;
+    let mut import = cloud_import_request(IMPORT_ID, true);
+    import["replacement"] = json!({"expectedRevision":host_revision(&admin.app).await,"history":history::request()["manifest"]});
+    let attempt = Uuid::new_v4();
+    post(
+        &admin,
+        &path,
+        json!({
+            "kind":"beginSend", "epoch":order["epoch"], "attemptId":attempt,
+        }),
+        StatusCode::OK,
+    )
+    .await;
+    let blocked = post(
+        &admin,
+        "/v1/office/import",
+        import.clone(),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_eq!(
+        blocked["error"]["details"]["constraint"],
+        "chz_order_pending"
+    );
+
+    post(
+        &admin,
+        &path,
+        json!({
+            "kind":"sendUnknown", "epoch":order["epoch"], "attemptId":attempt,
+        }),
+        StatusCode::OK,
+    )
+    .await;
+    post(&admin, "/v1/office/import", import, StatusCode::OK).await;
+    assert_eq!(get(&admin, &path).await["status"], "unknown");
+}
+
+#[tokio::test]
+async fn replacement_keeps_issued_stock_and_its_verified_pre_import_copy() {
+    use markiro_host::backup::Backups;
+    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+
+    let mut admin = admin().await;
+    let (path, order) = seed(&admin).await;
+    send(&admin, &path, &order).await;
+    let epoch = &order["epoch"];
+    let attempt = Uuid::new_v4();
+    post(
+        &admin,
+        &path,
+        json!({
+            "kind":"recordStatus", "epoch":epoch, "orderId":EXTERNAL, "bufferStatus":"ACTIVE",
+            "availableCount":2,
+        }),
+        StatusCode::OK,
+    )
+    .await;
+    post(&admin, &path, json!({
+        "kind":"beginReceive", "epoch":epoch, "orderId":EXTERNAL, "attemptId":attempt, "quantity":2,
+    }), StatusCode::OK).await;
+    post(&admin, &path, json!({
+        "kind":"saveBlock", "epoch":epoch, "orderId":EXTERNAL, "attemptId":attempt, "blockId":BLOCK,
+        "codes":[RAW, RAW_2],
+    }), StatusCode::OK).await;
+
+    let folder = admin.app.dir().join("backups");
+    std::fs::create_dir_all(&folder).unwrap();
+    let backups = Backups::new(
+        admin.app.dir().to_path_buf(),
+        folder,
+        admin.app.dir().join("host.db"),
+        admin.app.state.host_id.clone(),
+    );
+    admin.app.state = admin.app.state.clone().with_backups(backups);
+    let mut import = cloud_import_request(IMPORT_ID, false);
+    import["replacement"] = json!({"expectedRevision":host_revision(&admin.app).await,"history":history::request()["manifest"]});
+    let imported = post(&admin, "/v1/office/import", import, StatusCode::OK).await;
+    let file = admin
+        .app
+        .dir()
+        .join(imported["replacement"]["backupFile"].as_str().unwrap());
+    let old = SqlitePoolOptions::new()
+        .connect_with(
+            SqliteConnectOptions::new()
+                .filename(file)
+                .read_only(true)
+                .immutable(true),
+        )
+        .await
+        .unwrap();
+    let copy_raw: Vec<String> =
+        sqlx::query_scalar("SELECT raw FROM chz_order_codes WHERE order_local_id=? ORDER BY n")
+            .bind(order["id"].as_str().unwrap())
+            .fetch_all(&old)
+            .await
+            .unwrap();
+    assert_eq!(copy_raw, [RAW, RAW_2]);
+
+    let page = get(&admin, &format!("{path}/codes")).await;
+    assert_eq!(page["codes"][0]["raw"], RAW);
+    assert_eq!(page["codes"][1]["raw"], RAW_2);
+    let product_exists: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM products WHERE id=?)")
+            .bind(order["productId"].as_str().unwrap())
+            .fetch_one(&admin.app.state.pool)
+            .await
+            .unwrap();
+    assert!(!product_exists);
+}
+
+#[tokio::test]
+async fn aborting_send_claim_cannot_regrant_a_delayed_or_replayed_attempt() {
+    let admin = admin().await;
+    let (path, order) = seed(&admin).await;
+    for lost_before_grant in [false, true] {
+        let attempt = Uuid::new_v4();
+        let begin = json!({"kind":"beginSend", "epoch":order["epoch"], "attemptId":attempt});
+        if !lost_before_grant {
+            assert_eq!(
+                post(&admin, &path, begin.clone(), StatusCode::OK).await["sendAllowed"],
+                true
+            );
+        }
+        let abort = json!({"kind":"abortSend", "epoch":order["epoch"], "attemptId":attempt});
+        for _ in 0..2 {
+            assert_eq!(
+                post(&admin, &path, abort.clone(), StatusCode::OK).await["order"]["status"],
+                "reserved"
+            );
+        }
+        assert_eq!(
+            post(&admin, &path, begin, StatusCode::OK).await["sendAllowed"],
+            false
+        );
+    }
+    send(&admin, &path, &order).await;
+}
+
+#[tokio::test]
+async fn release_received_before_the_grant_prevents_late_allocation() {
+    let admin = admin().await;
+    let (path, order) = seed(&admin).await;
+    send(&admin, &path, &order).await;
+    post(&admin, &path, json!({
+        "kind":"recordStatus", "epoch":order["epoch"], "orderId":EXTERNAL, "bufferStatus":"ACTIVE", "availableCount":2,
+    }), StatusCode::OK).await;
+    let attempt = Uuid::new_v4();
+    let release = json!({"kind":"releaseReceive", "epoch":order["epoch"], "orderId":EXTERNAL, "attemptId":attempt});
+    for _ in 0..2 {
+        let reply = post(&admin, &path, release.clone(), StatusCode::OK).await;
+        assert!(reply["order"]["receiveAttemptId"].is_null());
+    }
+    let late = json!({"kind":"beginReceive", "epoch":order["epoch"], "orderId":EXTERNAL, "attemptId":attempt, "quantity":1});
+    assert_eq!(
+        post(&admin, &path, late, StatusCode::OK).await["receiveAllowed"],
+        false
+    );
+    let next = json!({"kind":"beginReceive", "epoch":order["epoch"], "orderId":EXTERNAL, "attemptId":Uuid::new_v4(), "quantity":1});
+    assert_eq!(
+        post(&admin, &path, next, StatusCode::OK).await["receiveAllowed"],
+        true
+    );
+}
+
+#[tokio::test]
+async fn document_registry_prefers_the_earliest_deadline_across_fractional_seconds() {
+    let admin = admin().await;
+    let (path, order) = seed(&admin).await;
+    send(&admin, &path, &order).await;
+    post(&admin, &path, json!({
+        "kind":"recordStatus", "epoch":order["epoch"], "orderId":EXTERNAL, "bufferStatus":"ACTIVE", "availableCount":2,
+        "reportDueAt":"2026-10-21T21:00:00Z", "expiresAt":"2026-10-21T21:00:00.500Z",
+    }), StatusCode::OK).await;
+    let list = get(&admin, "/v1/office/chz-documents?type=order").await;
+    assert_eq!(list["rows"][0]["expiryKind"], "application");
+    assert_eq!(list["rows"][0]["expiresAt"], "2026-10-21T21:00:00Z");
+}

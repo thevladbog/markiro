@@ -1,4 +1,4 @@
-import { Alert, Button, Card, Checkbox, PageHeader, RowActions, Select } from "@markiro/ui";
+import { Alert, Button, Card, Checkbox, Input, PageHeader, RowActions, Select } from "@markiro/ui";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -8,12 +8,16 @@ import {
   type ChzConnection,
   type ChzEnvironment,
 } from "../../host/chz-aggregation.js";
+import { suzConnectionSchema } from "../../host/chz-documents.js";
 import "./chz.css";
 import { officeKeys, useOfficeQuery } from "../office-query.js";
 import { useOfficeSession } from "../office-session.js";
 import {
   chzErrorCode,
+  orderErrorText,
   readChzConnection,
+  readSuzSettings,
+  type SuzSettings,
   saveChzConnection,
   useChzConnectionKey,
 } from "./connection.js";
@@ -30,8 +34,16 @@ export function ChzSettingsPage() {
         usePowerOfAttorney: false,
       },
   );
+  const [suz, setSuz] = useState<SuzSettings>(() => readSuzSettings(settingsKey));
+  const orderSettings = suz[values.environment] ?? { omsId: "", omsConnection: "" };
+  const orderInput = {
+    omsId: orderSettings.omsId.trim(),
+    omsConnection: orderSettings.omsConnection.trim(),
+  };
+  const orderParsed = suzConnectionSchema.safeParse(orderInput);
+  const emptyOrderSettings = orderInput.omsId === "" && orderInput.omsConnection === "";
   const [certificates, setCertificates] = useState<ChzCertificate[]>();
-  const [busy, setBusy] = useState<"certificates" | "check">();
+  const [busy, setBusy] = useState<"certificates" | "check" | "checkSuz">();
   const [feedback, setFeedback] = useState<{ tone: "ok" | "error"; text: string }>();
   const inFlight = useRef(false);
   const organization = useOfficeQuery(officeKeys.org, (api, token) => api.getOrg(token));
@@ -56,7 +68,7 @@ export function ChzSettingsPage() {
     setFeedback(undefined);
   }
 
-  async function run(kind: "certificates" | "check") {
+  async function run(kind: "certificates" | "check" | "checkSuz") {
     if (inFlight.current) return;
     inFlight.current = true;
     setBusy(kind);
@@ -70,17 +82,24 @@ export function ChzSettingsPage() {
         setCertificates(usable);
         if (!usable.some((cert) => cert.thumbprint === values.thumbprint))
           change({ thumbprint: "" });
-      } else if (parsed.success) {
+      } else if (parsed.success && kind === "check") {
         const connection = parsed.data;
         await session.call((token) => session.api.chzCheckConnection(token, connection));
         setFeedback({ tone: "ok", text: t("office.chz.connectionVerified") });
+      } else if (parsed.success && orderParsed.success) {
+        const connection = { ...parsed.data, ...orderParsed.data };
+        await session.call((token) => session.api.checkChzOrderConnection(token, connection));
+        setFeedback({ tone: "ok", text: t("office.chz.suzVerified") });
       }
     } catch (error) {
       setFeedback({
         tone: "error",
-        text: t("office.chz.errors." + chzErrorCode(error), {
-          defaultValue: t("office.chz.errors.generic"),
-        }),
+        text:
+          kind === "checkSuz"
+            ? orderErrorText(t, error)
+            : t("office.chz.errors." + chzErrorCode(error), {
+                defaultValue: t("office.chz.errors.generic"),
+              }),
       });
     } finally {
       inFlight.current = false;
@@ -100,8 +119,12 @@ export function ChzSettingsPage() {
           onSubmit={(event) => {
             event.preventDefault();
             if (!parsed.success || busy !== undefined) return;
+            if (!emptyOrderSettings && !orderParsed.success) return;
             try {
-              saveChzConnection(settingsKey, parsed.data);
+              // Preserve the saved connection of the other contour even if its unsaved draft is incomplete.
+              const saved = readSuzSettings(settingsKey);
+              saved[values.environment] = orderParsed.success ? orderParsed.data : undefined;
+              saveChzConnection(settingsKey, parsed.data, saved);
               setFeedback({ tone: "ok", text: t("office.common.saved") });
             } catch {
               setFeedback({ tone: "error", text: t("office.chz.storageError") });
@@ -148,9 +171,49 @@ export function ChzSettingsPage() {
             disabled={busy !== undefined}
             onCheckedChange={(usePowerOfAttorney) => change({ usePowerOfAttorney })}
           />
+          <div className="standalone-form">
+            <h3>{t("office.chz.suzTitle")}</h3>
+            <p>{t("office.chz.suzHelp")}</p>
+            <Input
+              label={t("office.chz.suzId")}
+              value={orderSettings.omsId}
+              disabled={busy !== undefined}
+              onChange={(event) => {
+                const omsId = event.target.value;
+                setSuz((previous) => ({
+                  ...previous,
+                  [values.environment]: { ...orderSettings, omsId },
+                }));
+                setFeedback(undefined);
+              }}
+            />
+            <Input
+              label={t("office.chz.suzConnectionId")}
+              value={orderSettings.omsConnection}
+              disabled={busy !== undefined}
+              onChange={(event) => {
+                const omsConnection = event.target.value;
+                setSuz((previous) => ({
+                  ...previous,
+                  [values.environment]: { ...orderSettings, omsConnection },
+                }));
+                setFeedback(undefined);
+              }}
+            />
+            {!emptyOrderSettings && !orderParsed.success && (
+              <Alert tone="warn">{t("office.chz.suzInvalid")}</Alert>
+            )}
+          </div>
           {busy !== undefined && <div role="status">{t("office.chz.progress." + busy)}</div>}
           <RowActions>
-            <Button type="submit" disabled={!parsed.success || busy !== undefined}>
+            <Button
+              type="submit"
+              disabled={
+                !parsed.success ||
+                (!emptyOrderSettings && !orderParsed.success) ||
+                busy !== undefined
+              }
+            >
               {t("office.common.save")}
             </Button>
             <Button
@@ -160,6 +223,19 @@ export function ChzSettingsPage() {
               onClick={() => void run("check")}
             >
               {t("office.chz.checkConnection")}
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={
+                !parsed.success ||
+                !orderParsed.success ||
+                !organization.data?.inn ||
+                busy !== undefined
+              }
+              onClick={() => void run("checkSuz")}
+            >
+              {t("office.chz.suzCheck")}
             </Button>
           </RowActions>
         </form>

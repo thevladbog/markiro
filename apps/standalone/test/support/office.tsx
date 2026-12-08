@@ -36,6 +36,29 @@ function unexpected(name: keyof HostApi): Promise<never> {
  */
 export function fakeHostApi(overrides: Partial<FakeHostApi> = {}): FakeHostApi {
   return {
+    listChzDocuments: vi.fn<HostApi["listChzDocuments"]>(async () => ({
+      rows: [],
+      total: 0,
+      page: 1,
+      pageCount: 1,
+    })),
+    getChzAggregationDocument: vi.fn<HostApi["getChzAggregationDocument"]>(() =>
+      unexpected("getChzAggregationDocument"),
+    ),
+    getChzOrderOptions: vi.fn<HostApi["getChzOrderOptions"]>(() =>
+      unexpected("getChzOrderOptions"),
+    ),
+    createChzOrder: vi.fn<HostApi["createChzOrder"]>(() => unexpected("createChzOrder")),
+    cancelChzOrder: vi.fn<HostApi["cancelChzOrder"]>(() => unexpected("cancelChzOrder")),
+    getChzOrder: vi.fn<HostApi["getChzOrder"]>(() => unexpected("getChzOrder")),
+    getChzOrderHistory: vi.fn<HostApi["getChzOrderHistory"]>(async () => []),
+    checkChzOrderConnection: vi.fn<HostApi["checkChzOrderConnection"]>(() =>
+      unexpected("checkChzOrderConnection"),
+    ),
+    submitChzOrder: vi.fn<HostApi["submitChzOrder"]>(() => unexpected("submitChzOrder")),
+    refreshChzOrder: vi.fn<HostApi["refreshChzOrder"]>(() => unexpected("refreshChzOrder")),
+    receiveChzOrder: vi.fn<HostApi["receiveChzOrder"]>(() => unexpected("receiveChzOrder")),
+    exportChzOrder: vi.fn<HostApi["exportChzOrder"]>(() => unexpected("exportChzOrder")),
     getLoginBranding: vi.fn<HostApi["getLoginBranding"]>(async () => ({ logo: null })),
     getYandexBackups: vi.fn<HostApi["getYandexBackups"]>(async () => ({
       connectionGeneration: null,

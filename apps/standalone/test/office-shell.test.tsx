@@ -123,7 +123,15 @@ describe("the office top bar and menu (design 2026-10)", () => {
     const labels = within(nav)
       .getAllByRole("link")
       .map((link) => link.textContent);
-    const operations = ["Обзор", "Линии", "Смены", "Конфликты", "Товары", "Шаблоны"];
+    const operations = [
+      "Обзор",
+      "Линии",
+      "Смены",
+      "Конфликты",
+      "Документы ЧЗ",
+      "Товары",
+      "Шаблоны",
+    ];
     const settings = [
       "Профиль",
       "SSCC",
@@ -134,7 +142,8 @@ describe("the office top bar and menu (design 2026-10)", () => {
       "Информация",
     ];
     for (const label of [...operations, ...settings]) expect(labels).toContain(label);
-    expect(labels).toHaveLength(18);
+    expect(labels).toHaveLength(19);
+    expect(labels.indexOf("Документы ЧЗ")).toBe(labels.indexOf("Поиск кодов") + 1);
     const lastOperation = Math.max(...operations.map((label) => labels.indexOf(label)));
     const firstSetting = Math.min(...settings.map((label) => labels.indexOf(label)));
     expect(lastOperation).toBeLessThan(firstSetting);
@@ -157,6 +166,7 @@ describe("the office top bar and menu (design 2026-10)", () => {
     expect(within(nav).queryByRole("link", { name: "Пользователи" })).toBeNull();
     expect(within(nav).queryByRole("link", { name: "Устройства" })).toBeNull();
     expect(within(nav).queryByRole("link", { name: "Честный знак" })).toBeNull();
+    expect(within(nav).queryByRole("link", { name: "Документы ЧЗ" })).toBeNull();
     expect(within(nav).getByRole("link", { name: "Резервные копии" })).toBeTruthy();
   });
 

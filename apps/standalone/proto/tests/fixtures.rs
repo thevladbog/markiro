@@ -2536,3 +2536,23 @@ fn current_chz_aggregation_views_round_trip() {
         assert_eq!(serde_json::to_value(parsed).unwrap(), wire, "{name}");
     }
 }
+
+#[test]
+fn suz_order_wire_fixtures_round_trip() {
+    use markiro_proto::chz_orders::{CodesPage, Event, Options, Order, Reserve, Transition};
+    use serde::{de::DeserializeOwned, Serialize};
+
+    fn assert_wire<T: DeserializeOwned + Serialize>(wire: &serde_json::Value) {
+        let parsed: T = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(&serde_json::to_value(parsed).unwrap(), wire);
+    }
+
+    let wire = fixture("chz-orders.json");
+    assert_wire::<Options>(&wire["options"]);
+    assert_wire::<Reserve>(&wire["reserve"]);
+    assert_wire::<Order>(&wire["order"]);
+    assert_wire::<Transition>(&wire["transition"]);
+    assert_wire::<Event>(&wire["linkOrder"]);
+    assert_wire::<Event>(&wire["saveBlock"]);
+    assert_wire::<CodesPage>(&wire["codesPage"]);
+}

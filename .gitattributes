@@ -19,5 +19,6 @@ patches/deepmerge@4.3.1.patch -whitespace
 # fixtures stay byte-identical for every consumer as well.
 apps/standalone/host/migrations/*.sql text eol=lf
 apps/standalone/src-tauri/migrations/*.sql text eol=lf
+apps/standalone/src-tauri/migrations/chz-order-recovery/*.sql text eol=lf
 apps/standalone/proto/fixtures/*.json text eol=lf
 apps/standalone/src-tauri/tests/fixtures/*.json text eol=lf

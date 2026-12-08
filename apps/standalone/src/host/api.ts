@@ -10,6 +10,23 @@ import {
   type ChzLevel,
   type ShiftAggregation,
 } from "./chz-aggregation.js";
+import {
+  chzAggregationRecordSchema,
+  chzDocumentHistorySchema,
+  chzDocumentsPageSchema,
+  chzDocumentsPath,
+  chzOrderOptionsSchema,
+  chzOrderSchema,
+  chzOrders,
+  type ChzAggregationRecord,
+  type ChzDocumentFilters,
+  type ChzDocumentHistory,
+  type ChzDocumentsPage,
+  type ChzOrder,
+  type ChzOrderConnection,
+  type ChzOrderOptions,
+  type CreateChzOrder,
+} from "./chz-documents.js";
 import { officeShiftSetsSchema, type OfficeShiftSets } from "./protocol.js";
 import {
   officeSearchRequestSchema,
@@ -525,6 +542,33 @@ export interface HostApi {
     page: number,
   ) => Promise<ChzCodeCheckProblems>;
   runChzCodeCheck: typeof chz.runCodeCheck;
+  listChzDocuments: (token: string, filters?: ChzDocumentFilters) => Promise<ChzDocumentsPage>;
+  getChzAggregationDocument: (token: string, id: string) => Promise<ChzAggregationRecord>;
+  getChzOrderOptions: (token: string, productId: string) => Promise<ChzOrderOptions>;
+  createChzOrder: (token: string, input: CreateChzOrder) => Promise<ChzOrder>;
+  getChzOrder: (token: string, id: string) => Promise<ChzOrder>;
+  cancelChzOrder: (token: string, id: string) => Promise<ChzOrder>;
+  getChzOrderHistory: (token: string, id: string) => Promise<ChzDocumentHistory>;
+  checkChzOrderConnection: (token: string, connection: ChzOrderConnection) => Promise<null>;
+  submitChzOrder: (token: string, id: string, connection: ChzOrderConnection) => Promise<ChzOrder>;
+  refreshChzOrder: (
+    token: string,
+    id: string,
+    connection: ChzOrderConnection,
+    remoteOrderId?: string,
+  ) => Promise<ChzOrder>;
+  receiveChzOrder: (
+    token: string,
+    id: string,
+    connection: ChzOrderConnection,
+    recoveryOnly?: boolean,
+  ) => Promise<ChzOrder>;
+  exportChzOrder: (
+    token: string,
+    id: string,
+    format: "txt" | "csv",
+    full: boolean,
+  ) => ReturnType<typeof chzOrders.export>;
   getShiftAggregation: (
     token: string,
     id: string,
@@ -1451,6 +1495,44 @@ export function createHostApi(client: HostClient): HostApi {
         },
       ),
     runChzCodeCheck: chz.runCodeCheck,
+    listChzDocuments: (officeToken, filters) =>
+      client.request("GET", chzDocumentsPath(filters), {
+        officeToken,
+        schema: chzDocumentsPageSchema,
+      }),
+    getChzAggregationDocument: (officeToken, id) =>
+      client.request("GET", `/v1/office/chz-documents/aggregation/${id}`, {
+        officeToken,
+        schema: chzAggregationRecordSchema,
+      }),
+    getChzOrderOptions: (officeToken, productId) =>
+      client.request("GET", `/v1/office/chz-orders/options/${productId}`, {
+        officeToken,
+        schema: chzOrderOptionsSchema,
+      }),
+    createChzOrder: (officeToken, body) =>
+      client.request("POST", "/v1/office/chz-orders", {
+        officeToken,
+        body,
+        schema: chzOrderSchema,
+      }),
+    getChzOrder: (officeToken, id) =>
+      client.request("GET", `/v1/office/chz-orders/${id}`, { officeToken, schema: chzOrderSchema }),
+    cancelChzOrder: (officeToken, id) =>
+      client.request("DELETE", `/v1/office/chz-orders/${id}`, {
+        officeToken,
+        schema: chzOrderSchema,
+      }),
+    getChzOrderHistory: (officeToken, id) =>
+      client.request("GET", `/v1/office/chz-documents/orders/${id}/history`, {
+        officeToken,
+        schema: chzDocumentHistorySchema,
+      }),
+    checkChzOrderConnection: chzOrders.checkConnection,
+    submitChzOrder: chzOrders.submit,
+    refreshChzOrder: chzOrders.refresh,
+    receiveChzOrder: chzOrders.receive,
+    exportChzOrder: chzOrders.export,
     getShiftAggregation: (token, id, environment, level) =>
       client.request("GET", shiftAggregationPath(id, environment, level), {
         officeToken: token,

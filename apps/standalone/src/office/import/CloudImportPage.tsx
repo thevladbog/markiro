@@ -155,6 +155,9 @@ function failureText(t: TFunction, error: unknown): string {
     if (error.code === "conflict" && details.constraint === "chz_aggregation_pending") {
       return t("office.cloudImport.replacement.chzPending");
     }
+    if (error.code === "conflict" && details.constraint === "chz_order_pending") {
+      return t("office.cloudImport.replacement.chzOrderPending");
+    }
     if (error.code === "conflict" && details.constraint === "replacement_backup_failed") {
       return t("office.cloudImport.replacement.backupFailed");
     }
