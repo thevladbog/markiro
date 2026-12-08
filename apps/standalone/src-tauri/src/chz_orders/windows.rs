@@ -143,27 +143,30 @@ impl Office<'_> {
         request(self.device, self.token, "POST", &self.route, Some(&body)).await
     }
 
-    // A durable known result may outlive the LAN round-trip and this
-    // process. Never replay it against a different dataset or restore epoch.
+    // Pending host events may outlive the LAN round-trip and this process.
+    // Never replay them against a different dataset or restore epoch.
     async fn replay(&self, ledger: &mut Ledger, epoch: &str) -> Result<Option<Order>, Error> {
         let Some(pending) = ledger.get(self.id).await? else {
             return Ok(None);
         };
-        let result = if pending.epoch == epoch {
-            match pending.event() {
-                Some(event) => Some(
-                    self.event(&event)
-                        .await
-                        .map_err(|_| "chz_order_journal_pending")?
-                        .order,
-                ),
-                None => None,
+        if pending.epoch == epoch {
+            if let Some(event) = pending.event() {
+                return self
+                    .acknowledge(ledger, &event)
+                    .await
+                    .map(Some)
+                    .map_err(|_| "chz_order_journal_pending".into());
             }
-        } else {
-            None
-        };
+        }
         ledger.clear(self.id).await?;
-        Ok(result)
+        Ok(None)
+    }
+
+    async fn acknowledge(&self, ledger: &mut Ledger, event: &Event) -> Result<Order, Error> {
+        let receipt = self.event(event).await?;
+        // If disk cleanup fails, the host can acknowledge the same event again.
+        let _ = ledger.clear(self.id).await;
+        Ok(receipt.order)
     }
 
     pub(super) async fn submit(
@@ -224,32 +227,30 @@ impl Office<'_> {
             return Err("chz_order_unknown".into());
         }
 
-        // Mark uncertainty before the external call. A restart can then
-        // replay only the outcomes that prove no order was created.
-        pending.outcome = Outcome::Uncertain;
+        // Persist uncertainty before OMS can see the request. After a
+        // restart, replay records uncertainty without resending the order.
+        pending.outcome = Outcome::SendUncertain;
         ledger.write(self.id, &pending).await?;
         match suz.client.submit(&suz.session, body, signature).await {
             Submission::Accepted(order_id) => {
-                let accepted = || Event::SendAccepted {
-                    epoch: epoch.clone(),
+                pending.outcome = Outcome::Accepted { order_id };
+                // Even if local storage has failed, the host can still
+                // preserve an accepted order ID and acknowledge the receipt.
+                let _ = ledger.write(self.id, &pending).await;
+                let accepted = Event::SendAccepted {
+                    epoch,
                     attempt_id,
                     order_id,
                 };
-                let result = match self.event(&accepted()).await {
-                    Ok(receipt) => Ok(receipt.order),
-                    Err(_) => self
-                        .event(&accepted())
-                        .await
-                        .map(|receipt| receipt.order)
-                        .map_err(|_| Error::Unrecorded {
+                match self.acknowledge(&mut ledger, &accepted).await {
+                    Ok(order) => Ok(order),
+                    Err(_) => self.acknowledge(&mut ledger, &accepted).await.map_err(|_| {
+                        Error::Unrecorded {
                             code: "chz_order_unrecorded",
                             remote_order_id: order_id,
-                        }),
-                };
-                if result.is_ok() {
-                    let _ = ledger.clear(self.id).await;
+                        }
+                    }),
                 }
-                result
             }
             Submission::Rejected(code) => {
                 pending.outcome = Outcome::Rejected {
@@ -260,8 +261,7 @@ impl Office<'_> {
                 Err(code.into())
             }
             Submission::Unknown => {
-                let _ = ledger.clear(self.id).await;
-                let _ = self.event(&Event::SendUnknown { epoch, attempt_id }).await;
+                self.replay(&mut ledger, &epoch).await?;
                 Err("chz_order_unknown".into())
             }
         }
@@ -277,7 +277,10 @@ impl Office<'_> {
         let mut ledger = journal.open().await?;
         let mut order = self.order().await?;
         if let Some(result) = self.replay(&mut ledger, &order.epoch).await? {
-            return Ok(result);
+            if candidate.is_none() {
+                return Ok(result);
+            }
+            order = result;
         }
         if order.order_id.is_some() && candidate.is_some_and(|id| order.order_id != Some(id)) {
             return Err("chz_order_remote_mismatch".into());
@@ -430,7 +433,7 @@ impl Office<'_> {
             return Err("chz_order_receive_unknown".into());
         }
 
-        pending.outcome = Outcome::Uncertain;
+        pending.outcome = Outcome::ReceiveUncertain;
         ledger.write(self.id, &pending).await?;
         match suz
             .client

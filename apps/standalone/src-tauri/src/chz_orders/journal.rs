@@ -3,6 +3,7 @@ use std::{path::PathBuf, time::Duration};
 use markiro_proto::chz_orders::Event;
 use serde::{Deserialize, Serialize};
 use sqlx::{
+    migrate::Migrator,
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqliteSynchronous},
     Connection, SqliteConnection,
 };
@@ -12,6 +13,7 @@ use uuid::Uuid;
 use super::Error;
 
 const STORAGE: &str = "chz_order_journal_storage";
+static MIGRATOR: Migrator = sqlx::migrate!("./migrations/chz-order-recovery");
 
 pub(crate) struct Journal {
     path: PathBuf,
@@ -45,8 +47,7 @@ impl Journal {
         let mut connection = SqliteConnection::connect_with(&options)
             .await
             .map_err(|_| STORAGE)?;
-        sqlx::query("CREATE TABLE IF NOT EXISTS chz_recovery (order_id TEXT PRIMARY KEY NOT NULL, state TEXT NOT NULL)")
-            .execute(&mut connection).await.map_err(|_| STORAGE)?;
+        MIGRATOR.run(&mut connection).await.map_err(|_| STORAGE)?;
         Ok(Ledger(connection))
     }
 }
@@ -61,9 +62,18 @@ pub(super) struct Pending {
 #[derive(Deserialize, Serialize)]
 pub(super) enum Outcome {
     NoSend,
-    NoBlock { order_id: Uuid },
-    Rejected { reason: String },
-    Uncertain,
+    NoBlock {
+        order_id: Uuid,
+    },
+    Accepted {
+        order_id: Uuid,
+    },
+    Rejected {
+        reason: String,
+    },
+    SendUncertain,
+    #[serde(alias = "Uncertain")]
+    ReceiveUncertain,
 }
 
 impl Pending {
@@ -77,12 +87,18 @@ impl Pending {
                 attempt_id,
                 order_id: *order_id,
             }),
+            Outcome::Accepted { order_id } => Some(Event::SendAccepted {
+                epoch,
+                attempt_id,
+                order_id: *order_id,
+            }),
             Outcome::Rejected { reason } => Some(Event::SendRejected {
                 epoch,
                 attempt_id,
                 rejection_reason: Some(reason.clone()),
             }),
-            Outcome::Uncertain => None,
+            Outcome::SendUncertain => Some(Event::SendUnknown { epoch, attempt_id }),
+            Outcome::ReceiveUncertain => None,
         }
     }
 }
@@ -148,7 +164,7 @@ mod tests {
             Some(Event::AbortSend { attempt_id, .. }) if attempt_id == attempt
         ));
 
-        pending.outcome = Outcome::Uncertain;
+        pending.outcome = Outcome::ReceiveUncertain;
         assert!(ledger.write(order, &pending).await.is_ok());
         drop(ledger);
         let mut ledger = journal.open().await.ok().unwrap();
@@ -174,6 +190,81 @@ mod tests {
         ));
         assert!(ledger.clear(order).await.is_ok());
         assert!(matches!(ledger.get(order).await, Ok(None)));
+    }
+
+    #[tokio::test]
+    async fn replays_sent_and_uncertain_orders_after_reopening_the_journal() {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = Journal::new(dir.path().join("chz-order-recovery.sqlite"));
+        let accepted = Uuid::new_v4();
+        let uncertain = Uuid::new_v4();
+        let attempt = Uuid::new_v4();
+        let remote = Uuid::new_v4();
+        let mut ledger = journal.open().await.ok().unwrap();
+        for (id, outcome) in [
+            (
+                accepted,
+                serde_json::json!({"Accepted": {"order_id": remote}}),
+            ),
+            (uncertain, serde_json::json!("SendUncertain")),
+        ] {
+            let state =
+                serde_json::json!({"epoch": "-/-", "attempt_id": attempt, "outcome": outcome});
+            sqlx::query("INSERT INTO chz_recovery (order_id,state) VALUES (?,?)")
+                .bind(id.to_string())
+                .bind(state.to_string())
+                .execute(&mut ledger.0)
+                .await
+                .unwrap();
+        }
+        drop(ledger);
+
+        let mut ledger = journal.open().await.ok().unwrap();
+        assert!(matches!(
+            ledger.get(accepted).await.ok().flatten().and_then(|pending| pending.event()),
+            Some(Event::SendAccepted { attempt_id, order_id, .. }) if attempt_id == attempt && order_id == remote
+        ));
+        assert!(matches!(
+            ledger.get(uncertain).await.ok().flatten().and_then(|pending| pending.event()),
+            Some(Event::SendUnknown { attempt_id, .. }) if attempt_id == attempt
+        ));
+    }
+
+    #[tokio::test]
+    async fn migrates_a_journal_that_already_contains_pending_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chz-order-recovery.sqlite");
+        let options = SqliteConnectOptions::new()
+            .filename(&path)
+            .create_if_missing(true);
+        let mut connection = SqliteConnection::connect_with(&options).await.unwrap();
+        sqlx::raw_sql(include_str!(
+            "../../migrations/chz-order-recovery/0001_chz_recovery.sql"
+        ))
+        .execute(&mut connection)
+        .await
+        .unwrap();
+        let remote = Uuid::new_v4();
+        let mut legacy = Ledger(connection);
+        let pending = Pending {
+            epoch: "-/-".into(),
+            attempt_id: Uuid::new_v4(),
+            outcome: Outcome::NoSend,
+        };
+        assert!(legacy.write(remote, &pending).await.is_ok());
+        drop(legacy);
+
+        let journal = Journal::new(path);
+        let mut ledger = journal.open().await.ok().unwrap();
+        let version: i64 = sqlx::query_scalar("SELECT version FROM _sqlx_migrations WHERE success")
+            .fetch_one(&mut ledger.0)
+            .await
+            .unwrap();
+        assert_eq!(version, 1);
+        assert!(matches!(
+            ledger.get(remote).await.ok().flatten().and_then(|pending| pending.event()),
+            Some(Event::AbortSend { attempt_id, .. }) if attempt_id == pending.attempt_id
+        ));
     }
 
     #[test]
