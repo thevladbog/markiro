@@ -2556,3 +2556,21 @@ fn suz_order_wire_fixtures_round_trip() {
     assert_wire::<Event>(&wire["saveBlock"]);
     assert_wire::<CodesPage>(&wire["codesPage"]);
 }
+
+#[test]
+fn code_order_print_wire_round_trips() {
+    use markiro_proto::chz_orders::printing::{Confirm, History, PrintEvent, TransitionResult};
+    use serde::{de::DeserializeOwned, Serialize};
+
+    fn assert_wire<T: DeserializeOwned + Serialize>(wire: &serde_json::Value) {
+        let parsed: T = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(&serde_json::to_value(parsed).unwrap(), wire);
+    }
+
+    let wire = fixture("chz-order-print.json");
+    assert_wire::<PrintEvent>(&wire["begin"]);
+    assert_wire::<PrintEvent>(&wire["finish"]);
+    assert_wire::<Confirm>(&wire["confirmation"]);
+    assert_wire::<TransitionResult>(&wire["transition"]);
+    assert_wire::<History>(&wire["history"]);
+}

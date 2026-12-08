@@ -182,8 +182,21 @@ export function ChzOrderPrintHistory({
     search,
     ...(filter === "all" ? {} : { printed: filter === "printed" }),
   };
-  const query = useOfficeQuery([...printHistoryKey(order), "history", filters], (api, token) =>
-    api.getChzOrderPrintHistory(token, order.id, filters),
+  const query = useOfficeQuery(
+    [...printHistoryKey(order), "history", filters],
+    async (api, token) => {
+      await api.recoverChzOrderPrint(token, order.id, order.epoch).catch(() => undefined);
+      return api.getChzOrderPrintHistory(token, order.id, filters);
+    },
+    {
+      refetchInterval: (history) =>
+        history === undefined ||
+        history.jobs.some(
+          (job) => job.state === "preparing" || (job.state === "unknown" && job.spoolerId === null),
+        )
+          ? 8000
+          : false,
+    },
   );
   if (query.isError) return <LoadError error={query.error} onRetry={() => void query.refetch()} />;
   if (query.data === undefined) return <PageLoading />;

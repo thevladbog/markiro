@@ -295,6 +295,7 @@ pub struct LocalStatement {
 pub struct DatasetState {
     epochs: BTreeMap<String, String>,
     frozen: AtomicBool,
+    print_start: tokio::sync::Mutex<()>,
 }
 
 impl DatasetState {
@@ -308,6 +309,18 @@ impl DatasetState {
 
     pub fn is_frozen(&self) -> bool {
         self.frozen.load(Ordering::SeqCst)
+    }
+
+    /// Blocks only on the printer worker. Once frozen, no new start can acquire a lease.
+    pub(crate) fn print_start(&self) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+        let guard = self.print_start.blocking_lock();
+        (!self.is_frozen()).then_some(guard)
+    }
+
+    /// The freeze excludes new starts. Wait for any StartDoc already admitted
+    /// before replacing the dataset, without blocking the async runtime.
+    pub(crate) async fn wait_for_print_start(&self) {
+        drop(self.print_start.lock().await);
     }
 }
 
@@ -421,7 +434,7 @@ impl LocalDb {
                 .await?;
         let dataset = Arc::new(DatasetState {
             epochs: epochs.into_iter().collect(),
-            frozen: AtomicBool::new(false),
+            ..DatasetState::default()
         });
         Ok(Self {
             writer,
@@ -477,6 +490,7 @@ impl LocalDb {
         // Set before waiting for the writer. Transactions already waiting for it
         // recheck under BEGIN IMMEDIATE, so no old callback can repopulate rows.
         self.dataset.freeze();
+        self.dataset.wait_for_print_start().await;
         let mut tx = self
             .writer
             .begin_with("BEGIN IMMEDIATE")
@@ -1365,6 +1379,37 @@ fn decode<'r, T: sqlx::Decode<'r, Sqlite>>(
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn dataset_reconciliation_waits_for_a_granted_print_start() {
+        let dataset = Arc::new(DatasetState::default());
+        let (granted, entered) = tokio::sync::oneshot::channel();
+        let (release, finished) = tokio::sync::oneshot::channel();
+        let printing = tokio::task::spawn_blocking({
+            let dataset = dataset.clone();
+            move || {
+                let _guard = dataset
+                    .print_start()
+                    .expect("current dataset grants the start");
+                granted.send(()).unwrap();
+                finished.blocking_recv().unwrap();
+            }
+        });
+        entered.await.unwrap();
+        dataset.freeze();
+        let mut drain = Box::pin(dataset.wait_for_print_start());
+        assert!(tokio::time::timeout(Duration::from_millis(10), &mut drain)
+            .await
+            .is_err());
+        release.send(()).unwrap();
+        drain.await;
+        printing.await.unwrap();
+        assert!(
+            tokio::task::spawn_blocking(move || dataset.print_start().is_none())
+                .await
+                .unwrap()
+        );
+    }
+
     use super::*;
 
     /// sqlx records the checksum of each migration file's bytes: a CRLF

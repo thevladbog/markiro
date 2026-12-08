@@ -556,7 +556,18 @@ fn save_checked<W>(
 where
     W: FnOnce(&Path, &[(String, Vec<u8>)]) -> Result<(), OfficeFilesError>,
 {
-    let decoded = decode(files)?;
+    save_decoded(root, segments, decode(files)?, write)
+}
+
+fn save_decoded<W>(
+    root: &Path,
+    segments: &[String],
+    decoded: Vec<(String, Vec<u8>)>,
+    write: W,
+) -> Result<SavedFolder, OfficeFilesError>
+where
+    W: FnOnce(&Path, &[(String, Vec<u8>)]) -> Result<(), OfficeFilesError>,
+{
     let (last, parents) = segments
         .split_last()
         .ok_or(OfficeFilesError::InvalidRequest)?;
@@ -728,6 +739,34 @@ pub fn save_files_in(
     let mut saved = save_checked(base, rest, files, write_into)?;
     saved.segments.insert(0, EXPORTS_ROOT.to_owned());
     Ok(saved)
+}
+
+/// Saves the native renderer's document. The general IPC file allow-list stays unchanged.
+pub(crate) fn save_label_pdf(
+    state: &OfficeFilesState,
+    order: uuid::Uuid,
+    job: uuid::Uuid,
+    first: u32,
+    end: u64,
+    pdf: Vec<u8>,
+) -> Result<SavedFolder, OfficeFilesError> {
+    if pdf.len() > MAX_TOTAL_BYTES || !pdf.starts_with(b"%PDF-") {
+        return Err(OfficeFilesError::InvalidRequest);
+    }
+    let segments = [
+        EXPORTS_ROOT.to_owned(),
+        "Заказы кодов".to_owned(),
+        order.to_string(),
+        job.to_string(),
+    ];
+    let files = vec![(format!("Этикетки {first}-{end}.pdf"), pdf)];
+    if let Some(base) = state.exports_folder() {
+        let mut saved = save_decoded(&base, &segments[1..], files, write_into)?;
+        saved.segments.insert(0, EXPORTS_ROOT.to_owned());
+        Ok(saved)
+    } else {
+        save_decoded(&state.root()?, &segments, files, write_into)
+    }
 }
 
 /// [`existing_folder`] under the chosen exports folder.
@@ -1624,6 +1663,32 @@ mod tests {
         for name in ["x,C:\\Windows\\notepad.exe", "%ComSpec%", "a;b", "a&calc"] {
             assert!(!is_plain_name(name), "{name:?}");
         }
+    }
+
+    #[test]
+    fn native_label_pdfs_use_a_folder_per_job_under_the_exports_root() {
+        let documents = tempfile::tempdir().unwrap();
+        let office = OfficeFilesState::from_documents(Some(documents.path().into()));
+        let order = uuid::Uuid::new_v4();
+        let pdf = b"%PDF-1.4\n%%EOF".to_vec();
+        let mut last = String::new();
+        for n in 1..=100 {
+            let job = uuid::Uuid::new_v4();
+            let saved = save_label_pdf(&office, order, job, n, u64::from(n), pdf.clone()).unwrap();
+            assert_eq!(
+                saved.segments,
+                [
+                    EXPORTS_ROOT.to_owned(),
+                    "Заказы кодов".into(),
+                    order.to_string(),
+                    job.to_string()
+                ]
+            );
+            last = saved.path;
+        }
+        let path = Path::new(&last).join("Этикетки 100-100.pdf");
+        assert_eq!(fs::read(path).unwrap(), pdf);
+        assert!(!is_plain_file_name("uploaded.pdf"));
     }
 
     /// A file's name ends in an extension the office writes, in any case; a

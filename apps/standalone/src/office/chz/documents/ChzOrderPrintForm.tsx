@@ -148,11 +148,14 @@ export function ChzOrderPrintForm({
     queryFn: printersApi.listUsbPrinters,
     enabled: supported && !pdf,
   });
+  const firstQueue = queues.data?.[0]?.name;
+  useEffect(() => {
+    if (firstQueue !== undefined) setChosenQueue((current) => current ?? firstQueue);
+  }, [firstQueue]);
   const queueNames = queues.data?.map(({ name }) => name) ?? [];
-  const queue =
-    chosenQueue !== undefined && queueNames.includes(chosenQueue)
-      ? chosenQueue
-      : (queueNames[0] ?? "");
+  const queueUnavailable =
+    queues.isSuccess && chosenQueue !== undefined && !queueNames.includes(chosenQueue);
+  const queue = chosenQueue !== undefined && queueNames.includes(chosenQueue) ? chosenQueue : "";
   const resolution = useQuery({
     queryKey: ["local", "chz-print", "dpi", queue],
     queryFn: () => chzOrderPrint.dpi(queue),
@@ -329,6 +332,11 @@ export function ChzOrderPrintForm({
                   }}
                   disabled={busy || queueNames.length === 0}
                 />
+                {queueUnavailable && (
+                  <Alert tone="warn">
+                    {t("office.chzDocuments.print.queueUnavailable", { queue: chosenQueue })}
+                  </Alert>
+                )}
                 {dpi !== undefined && <p>{t("office.chzDocuments.print.driver", { dpi })}</p>}
                 {proof.isError && (
                   <Alert tone="error">

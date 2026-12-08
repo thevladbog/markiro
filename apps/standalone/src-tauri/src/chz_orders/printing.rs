@@ -1,16 +1,19 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
-use serde_json::{json, Value};
+use markiro_proto::chz_orders::printing::{PrintEvent, PrintResult, TransitionResult};
+use serde_json::Value;
 use std::io::Write;
+use tauri::Manager;
 
 use crate::{
-    office_files::{self, OfficeFile, EXPORTS_ROOT},
+    device::DeviceStatus,
+    office_files,
     printer::{
         driver::{self, Outcome},
         raster::{self, Raster},
     },
 };
 
-use super::*;
+use super::{journal::PrintReceipt, *};
 
 const LIMIT: usize = 500;
 const BASE64_LIMIT: usize = 32 * 1024 * 1024;
@@ -29,14 +32,9 @@ pub(crate) struct PrintRequest {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PrintReply {
-    state: &'static str,
+    state: PrintResult,
     error: Option<&'static str>,
     saved_folder: Option<SavedFolder>,
-}
-
-#[derive(Deserialize)]
-struct Grant {
-    allowed: bool,
 }
 
 #[tauri::command]
@@ -67,10 +65,54 @@ pub(crate) async fn chz_order_check_print_label(
     .map_err(Into::into)
 }
 
+fn scope(state: &DeviceState) -> Result<DeviceStatus, Error> {
+    state
+        .status()
+        .map_err(|error| error.code())?
+        .ok_or_else(|| "not_paired".into())
+}
+
+async fn send_receipt(
+    state: &DeviceState,
+    token: &str,
+    order: Uuid,
+    receipt: &PrintReceipt,
+) -> Result<(), Error> {
+    let finish = serde_json::to_value(PrintEvent::Finish {
+        id: receipt.job,
+        epoch: receipt.epoch.clone(),
+        state: receipt.state,
+        spooler_id: receipt.spooler_id,
+    })
+    .map_err(|_| "invalid_response")?;
+    let route = format!("{ORDER_ROUTE}/{order}/print");
+    request::<Value>(state, token, "POST", &route, Some(&finish)).await?;
+    Ok(())
+}
+
 #[tauri::command]
-pub(crate) async fn chz_order_print(
+pub(crate) async fn chz_order_recover_print(
+    state: tauri::State<'_, DeviceState>,
+    journal: tauri::State<'_, Journal>,
+    office_token: String,
+    order_id: Uuid,
+    epoch: String,
+) -> Result<(), Error> {
+    let scope = scope(&state)?;
+    let mut ledger = journal.open().await?;
+    for receipt in ledger.pending_prints(&scope, order_id, &epoch).await? {
+        send_receipt(&state, &office_token, order_id, &receipt).await?;
+        ledger.clear_print(&scope, order_id, &receipt).await?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn chz_order_print<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     state: tauri::State<'_, DeviceState>,
     files: tauri::State<'_, OfficeFilesState>,
+    journal: tauri::State<'_, Journal>,
     office_token: String,
     order_id: Uuid,
     input: PrintRequest,
@@ -108,96 +150,135 @@ pub(crate) async fn chz_order_print(
     })
     .await
     .map_err(|_| "chz_print_artifact")??;
+    let scope = scope(&state)?;
+    let mut ledger = journal.open().await?;
     let route = format!("{ORDER_ROUTE}/{order_id}/print");
-    let begin = json!({
-        "kind":"begin","id":input.id,"epoch":input.epoch,"first":input.first,
-        "quantity":quantity,"template":input.template,"queue":input.queue,
-    });
+    let begin = serde_json::to_value(PrintEvent::Begin {
+        id: input.id,
+        epoch: input.epoch.clone(),
+        first: input.first,
+        quantity: quantity as u32,
+        template: input.template,
+        queue: input.queue.clone(),
+    })
+    .map_err(|_| "invalid_response")?;
     let start_before = std::time::Instant::now() + std::time::Duration::from_secs(45);
-    let grant: Grant = request(&state, &office_token, "POST", &route, Some(&begin)).await?;
+    let grant: TransitionResult =
+        request(&state, &office_token, "POST", &route, Some(&begin)).await?;
     if !grant.allowed {
         return Err("chz_print_pending".into());
     }
 
+    let mut late = None;
     let (result, spooler_id, error, saved_folder) = match input.queue {
         Some(queue) => {
             let name = format!("Markiro:{}", input.id);
             let dataset = state.dataset();
-            let printing = tauri::async_runtime::spawn_blocking(move || {
-                if dataset.is_frozen() {
-                    return None;
-                }
-                Some(driver::print_label_batch(
-                    &queue,
-                    &name,
-                    &bytes,
-                    start_before,
-                ))
+            let mut printing = tauri::async_runtime::spawn_blocking(move || {
+                driver::print_label_batch(&queue, &name, &bytes, start_before, || {
+                    dataset.print_start()
+                })
             });
-            match tokio::time::timeout(std::time::Duration::from_secs(45), printing).await {
-                Ok(Ok(Some(Outcome::Success { receipt, .. }))) => {
-                    ("queued", Some(receipt.job_id), None, None)
+            match tokio::time::timeout(std::time::Duration::from_secs(45), &mut printing).await {
+                Ok(Ok(Outcome::Success { receipt, .. })) => {
+                    (PrintResult::Queued, Some(receipt.job_id), None, None)
                 }
-                Ok(Ok(Some(Outcome::Failed { error, .. }))) if error.phase == "before_start" => {
-                    ("failed", None, Some(error.code), None)
+                Ok(Ok(Outcome::Failed { error, .. })) if error.phase == "before_start" => {
+                    (PrintResult::Failed, None, Some(error.code), None)
                 }
-                Ok(Ok(Some(Outcome::Failed { error, .. }))) => (
-                    "unknown",
+                Ok(Ok(Outcome::Failed { error, .. })) => (
+                    PrintResult::Unknown,
                     error.receipt.map(|receipt| receipt.job_id),
                     Some("chz_print_unknown"),
                     None,
                 ),
-                Ok(Ok(None)) => ("failed", None, Some("chz_print_pending"), None),
-                _ => ("unknown", None, Some("chz_print_unknown"), None),
+                Ok(Err(_)) => (PrintResult::Unknown, None, Some("chz_print_unknown"), None),
+                Err(_) => {
+                    late = Some(printing);
+                    (PrintResult::Unknown, None, Some("chz_print_unknown"), None)
+                }
             }
         }
         None => {
-            let outcome = tauri::async_runtime::spawn_blocking(move || to_pdf(&bytes)).await;
-            match outcome {
-                Ok(Ok(bytes)) => {
-                    let end = u64::from(input.first) + quantity as u64 - 1;
-                    let result = office_files::save_office_files(
-                        files,
-                        vec![
-                            EXPORTS_ROOT.to_owned(),
-                            "Заказы кодов".into(),
-                            order_id.to_string(),
-                        ],
-                        vec![OfficeFile {
-                            name: format!("Этикетки {}-{end}.pdf", input.first),
-                            content_base64: STANDARD.encode(bytes),
-                        }],
-                    )
-                    .await;
-                    match result {
-                        Ok(folder) => ("saved", None, None, Some(folder)),
-                        Err(_) => ("failed", None, Some("chz_print_pdf_failed"), None),
-                    }
+            let first = input.first;
+            let end = u64::from(first) + quantity as u64 - 1;
+            let job = input.id;
+            let files = files.inner().clone();
+            let dataset = state.dataset();
+            let outcome = tauri::async_runtime::spawn_blocking(move || {
+                let pdf = to_pdf(&bytes).map_err(|_| "chz_print_artifact")?;
+                if dataset.is_frozen() {
+                    return Err("chz_print_pending");
                 }
-                _ => ("failed", None, Some("chz_print_artifact"), None),
+                office_files::save_label_pdf(&files, order_id, job, first, end, pdf)
+                    .map_err(|_| "chz_print_pdf_failed")
+            })
+            .await;
+            match outcome {
+                Ok(Ok(folder)) => (PrintResult::Saved, None, None, Some(folder)),
+                Ok(Err(code)) => (PrintResult::Failed, None, Some(code), None),
+                Err(_) => (
+                    PrintResult::Failed,
+                    None,
+                    Some("chz_print_pdf_failed"),
+                    None,
+                ),
             }
         }
     };
-    let finish = json!({
-        "kind":"finish", "id":input.id, "epoch":input.epoch, "state":result, "spoolerId":spooler_id,
-    });
-    // Both attempts carry the same receipt. Neither touches the printer or the file.
-    if request::<Value>(&state, &office_token, "POST", &route, Some(&finish))
+    let receipt = PrintReceipt {
+        job: input.id,
+        epoch: input.epoch,
+        state: result,
+        spooler_id,
+    };
+    // Persist before sending. The office replays only the outcome, never the output.
+    let stored = ledger.save_print(&scope, order_id, &receipt).await.is_ok();
+    let recorded = send_receipt(&state, &office_token, order_id, &receipt)
         .await
-        .is_err()
-        && request::<Value>(&state, &office_token, "POST", &route, Some(&finish))
+        .is_ok()
+        || send_receipt(&state, &office_token, order_id, &receipt)
             .await
-            .is_err()
-    {
-        return Ok(PrintReply {
-            state: result,
-            error: Some("chz_print_unrecorded"),
-            saved_folder,
+            .is_ok();
+    if recorded && stored {
+        let _ = ledger.clear_print(&scope, order_id, &receipt).await;
+    }
+    if let Some(late) = late {
+        tauri::async_runtime::spawn(async move {
+            let Ok(outcome) = late.await else { return };
+            let spooler_id = match outcome {
+                Outcome::Success { receipt, .. } => Some(receipt.job_id),
+                Outcome::Failed { error, .. } => error.receipt.map(|receipt| receipt.job_id),
+            };
+            let Some(spooler_id) = spooler_id else { return };
+            let late_receipt = PrintReceipt {
+                spooler_id: Some(spooler_id),
+                ..receipt
+            };
+            let journal = app.state::<Journal>();
+            let state = app.state::<DeviceState>();
+            let Ok(mut ledger) = journal.open().await else {
+                return;
+            };
+            if ledger
+                .save_print(&scope, order_id, &late_receipt)
+                .await
+                .is_ok()
+                && send_receipt(&state, &office_token, order_id, &late_receipt)
+                    .await
+                    .is_ok()
+            {
+                let _ = ledger.clear_print(&scope, order_id, &late_receipt).await;
+            }
         });
     }
     Ok(PrintReply {
         state: result,
-        error,
+        error: if recorded {
+            error
+        } else {
+            Some("chz_print_unrecorded")
+        },
         saved_folder,
     })
 }

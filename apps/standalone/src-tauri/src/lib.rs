@@ -82,6 +82,7 @@ impl<R: Runtime> LinkEvents for TauriLinkEvents<R> {
                 // DatasetState. Freeze both native command surfaces first.
                 process_dataset.freeze();
                 local_dataset.freeze();
+                process_dataset.wait_for_print_start().await;
             }
             if db
                 .reconcile_dataset(host_id, epoch)
@@ -400,6 +401,7 @@ pub fn invoke_handler<R: tauri::Runtime>(
         chz_orders::printing::chz_order_printer_dpi,
         chz_orders::printing::chz_order_check_print_label,
         chz_orders::printing::chz_order_print,
+        chz_orders::printing::chz_order_recover_print,
         device_select_line,
         device_refresh,
         device_forget,

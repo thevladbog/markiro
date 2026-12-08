@@ -74,6 +74,7 @@ export function fakeHostApi(overrides: Partial<FakeHostApi> = {}): FakeHostApi {
     confirmChzOrderPrint: vi.fn<HostApi["confirmChzOrderPrint"]>(() =>
       unexpected("confirmChzOrderPrint"),
     ),
+    recoverChzOrderPrint: vi.fn<HostApi["recoverChzOrderPrint"]>(async () => null),
     outputChzOrderPrint: vi.fn<HostApi["outputChzOrderPrint"]>(() =>
       unexpected("outputChzOrderPrint"),
     ),

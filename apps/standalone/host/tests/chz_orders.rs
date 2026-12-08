@@ -694,6 +694,52 @@ async fn print_ranges_are_retry_safe_and_keep_each_codes_first_confirmation() {
     assert_eq!(original["confirmedCount"], 1);
     assert!(original["nextFirst"].is_null());
     assert_eq!(history["codes"][0]["firstJobId"], remainder.to_string());
+    let delayed = Uuid::new_v4();
+    post(
+        &admin,
+        &print,
+        start(delayed, 1, 1, Some("Office queue")),
+        StatusCode::OK,
+    )
+    .await;
+    let finish = |spooler_id: Option<u32>| {
+        json!({
+            "kind":"finish", "id":delayed, "epoch":epoch, "state":"unknown", "spoolerId":spooler_id,
+        })
+    };
+    post(&admin, &print, finish(None), StatusCode::OK).await;
+    let enriched = post(&admin, &print, finish(Some(8)), StatusCode::OK).await;
+    assert_eq!(enriched["job"]["state"], "unknown");
+    assert_eq!(enriched["job"]["spoolerId"], 8);
+    assert_eq!(
+        post(&admin, &print, finish(None), StatusCode::OK).await["job"]["spoolerId"],
+        8
+    );
+    post(&admin, &print, finish(Some(9)), StatusCode::CONFLICT).await;
+
+    let manually_confirmed = Uuid::new_v4();
+    post(
+        &admin,
+        &print,
+        start(manually_confirmed, 2, 1, Some("Office queue")),
+        StatusCode::OK,
+    )
+    .await;
+    admin.app.clock.advance(time::Duration::seconds(91));
+    assert_eq!(
+        admin
+            .call("PUT", &print, Some(confirm(manually_confirmed, 2, 0)))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let late = post(&admin, &print, json!({
+        "kind":"finish", "id":manually_confirmed, "epoch":epoch, "state":"unknown", "spoolerId":10,
+    }), StatusCode::OK).await;
+    assert_eq!(late["job"]["state"], "confirmed");
+    assert_eq!(late["job"]["confirmedCount"], 0);
+    assert_eq!(late["job"]["spoolerId"], 10);
+
     let unauthorized = empty(with_device(request("GET", &print), &admin.key));
     assert_eq!(
         admin.app.send(unauthorized).await.0,
@@ -702,7 +748,9 @@ async fn print_ranges_are_retry_safe_and_keep_each_codes_first_confirmation() {
 
     let audit = audit_trail(&admin.app, "chz.order.print").await;
     assert_eq!(
-        audit.last(),
+        audit
+            .iter()
+            .find(|row| row.6["event"] == "confirm" && row.6["jobId"] == remainder.to_string()),
         Some(&admin.row(
             "chz.order.print",
             "chz_order",

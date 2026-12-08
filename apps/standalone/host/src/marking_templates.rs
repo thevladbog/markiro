@@ -29,11 +29,19 @@ pub(crate) async fn register(
     .map_err(|error| Error::Decode(Box::new(error)))?;
     let mut revision = revision;
     for template in templates {
-        let exists: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM label_templates WHERE id=? OR (purpose='product_duplicate' AND name=? AND stock=1))",
+        let matches: Vec<(bool, String)> = sqlx::query_as(
+            "SELECT id=?,spec FROM label_templates
+             WHERE id=? OR (purpose='product_duplicate' AND name=? AND stock=1)",
         )
-        .bind(&template.id).bind(&template.name).fetch_one(&mut *conn).await?;
-        if exists {
+        .bind(&template.id)
+        .bind(&template.id)
+        .bind(&template.name)
+        .fetch_all(&mut *conn)
+        .await?;
+        if matches.iter().any(|(same_id, spec)| {
+            *same_id
+                || serde_json::from_str::<Value>(spec).is_ok_and(|layout| layout == template.spec)
+        }) {
             continue;
         }
         let rev = match revision {
@@ -62,6 +70,45 @@ pub(crate) async fn register(
 mod tests {
     use super::*;
     use crate::db::{begin_write, open};
+
+    #[tokio::test]
+    async fn a_matching_stock_name_does_not_hide_the_correct_layout() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = open(&dir.path().join("host.db")).await.unwrap();
+        let mut tx = begin_write(&db).await.unwrap();
+        sqlx::query("UPDATE site SET initialized_at='2026-12-08T12:00:00Z' WHERE id=1")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let templates: Vec<Template> = serde_json::from_str(include_str!(
+            "../../proto/fixtures/chz-marking-templates.json"
+        ))
+        .unwrap();
+        for (index, template) in templates.iter().enumerate() {
+            let spec = if index == 0 {
+                serde_json::json!({"widthMm":58,"heightMm":40})
+            } else {
+                template.spec.clone()
+            };
+            sqlx::query(
+                "INSERT INTO label_templates (id,name,purpose,enabled,spec,stock,rev) VALUES
+                (?,?,'product_duplicate',1,?,1,1)",
+            )
+            .bind(format!("legacy-{index}"))
+            .bind(&template.name)
+            .bind(spec.to_string())
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        }
+        register(&mut tx, None).await.unwrap();
+        register(&mut tx, None).await.unwrap();
+        let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM label_templates ORDER BY id")
+            .fetch_all(&mut *tx)
+            .await
+            .unwrap();
+        assert_eq!(ids, [templates[0].id.as_str(), "legacy-0", "legacy-1"]);
+    }
 
     #[tokio::test]
     async fn registers_two_templates_once_after_initialization() {

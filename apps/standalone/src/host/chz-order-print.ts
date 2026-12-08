@@ -66,10 +66,30 @@ export function printHistoryPath(orderId: string, filters: PrintHistoryFilters =
   return `/v1/office/chz-orders/${orderId}/print${query ? `?${query}` : ""}`;
 }
 
-export interface ConfirmPrint extends PrintRange {
-  id: string;
-  epoch: string;
-}
+const printIdentity = { id: z.uuid(), epoch: z.string() };
+const printResultState = z.enum(["queued", "unknown", "failed", "saved"]);
+export const confirmPrintSchema = z.strictObject({
+  ...printIdentity,
+  first: int.positive(),
+  quantity: int.max(MAX_PRINT_CODES),
+});
+export type ConfirmPrint = z.infer<typeof confirmPrintSchema>;
+export const printEventSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    ...printIdentity,
+    kind: z.literal("begin"),
+    first: int.positive(),
+    quantity: int.positive().max(MAX_PRINT_CODES),
+    template: printTemplateSchema,
+    queue: z.string().nullable(),
+  }),
+  z.strictObject({
+    ...printIdentity,
+    kind: z.literal("finish"),
+    state: printResultState,
+    spoolerId: int.positive().nullable(),
+  }),
+]);
 
 interface NativePrintRequest extends Omit<ConfirmPrint, "quantity"> {
   queue: string | null;
@@ -78,12 +98,14 @@ interface NativePrintRequest extends Omit<ConfirmPrint, "quantity"> {
 }
 
 const printResult = z.object({
-  state: z.enum(["queued", "unknown", "failed", "saved"]),
+  state: printResultState,
   error: z.string().nullable(),
   savedFolder: savedFolderSchema.nullable(),
 });
 export type PrintResult = z.infer<typeof printResult>;
 export const chzOrderPrint = {
+  recover: (officeToken: string, orderId: string, epoch: string) =>
+    chzCommand("chz_order_recover_print", { officeToken, orderId, epoch }, z.null()),
   dpi: (queue: string) =>
     chzCommand("chz_order_printer_dpi", { queue }, z.union([z.literal(203), z.literal(300)])),
   checkLabel: (queue: string, payload: string) =>

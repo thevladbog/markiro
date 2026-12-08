@@ -1,6 +1,7 @@
 use std::{path::PathBuf, time::Duration};
 
-use markiro_proto::chz_orders::Event;
+use crate::device::DeviceStatus;
+use markiro_proto::chz_orders::{printing::PrintResult, Event};
 use serde::{Deserialize, Serialize};
 use sqlx::{
     migrate::Migrator,
@@ -278,5 +279,174 @@ mod tests {
         let journal = Journal::new(PathBuf::from("unused"));
         let _operation = journal.acquire().ok().unwrap();
         assert!(journal.acquire().is_err());
+    }
+}
+
+/// Only the delivery outcome survives a restart. No tokens, queue names,
+/// rendered bytes or codes enter the receipt.
+#[derive(Clone, Deserialize, Serialize)]
+pub(super) struct PrintReceipt {
+    pub job: Uuid,
+    pub epoch: String,
+    pub state: PrintResult,
+    pub spooler_id: Option<u32>,
+}
+
+impl Ledger {
+    pub(super) async fn save_print(
+        &mut self,
+        scope: &DeviceStatus,
+        order: Uuid,
+        receipt: &PrintReceipt,
+    ) -> Result<(), Error> {
+        sqlx::query(
+            "INSERT INTO chz_print_receipts (host_id,device_id,order_id,job_id,epoch,receipt)
+             VALUES (?,?,?,?,?,?)
+             ON CONFLICT(host_id,device_id,order_id,job_id,epoch) DO UPDATE SET receipt=excluded.receipt",
+        )
+        .bind(&scope.host_id)
+        .bind(&scope.device_id)
+        .bind(order.to_string())
+        .bind(receipt.job.to_string())
+        .bind(&receipt.epoch)
+        .bind(serde_json::to_string(receipt).map_err(|_| STORAGE)?)
+        .execute(&mut self.0)
+        .await
+        .map_err(|_| STORAGE)?;
+        Ok(())
+    }
+
+    pub(super) async fn pending_prints(
+        &mut self,
+        scope: &DeviceStatus,
+        order: Uuid,
+        epoch: &str,
+    ) -> Result<Vec<PrintReceipt>, Error> {
+        let rows: Vec<String> = sqlx::query_scalar(
+            "SELECT receipt FROM chz_print_receipts
+             WHERE host_id=? AND device_id=? AND order_id=? AND epoch=?
+             ORDER BY job_id LIMIT 20",
+        )
+        .bind(&scope.host_id)
+        .bind(&scope.device_id)
+        .bind(order.to_string())
+        .bind(epoch)
+        .fetch_all(&mut self.0)
+        .await
+        .map_err(|_| STORAGE)?;
+        rows.iter()
+            .map(|wire| serde_json::from_str(wire).map_err(|_| STORAGE.into()))
+            .collect()
+    }
+
+    /// The replay may have read the initial receipt before a late spooler
+    /// result replaced it. Clear the acknowledged payload only.
+    pub(super) async fn clear_print(
+        &mut self,
+        scope: &DeviceStatus,
+        order: Uuid,
+        receipt: &PrintReceipt,
+    ) -> Result<(), Error> {
+        sqlx::query(
+            "DELETE FROM chz_print_receipts
+             WHERE host_id=? AND device_id=? AND order_id=? AND job_id=? AND epoch=? AND receipt=?",
+        )
+        .bind(&scope.host_id)
+        .bind(&scope.device_id)
+        .bind(order.to_string())
+        .bind(receipt.job.to_string())
+        .bind(&receipt.epoch)
+        .bind(serde_json::to_string(receipt).map_err(|_| STORAGE)?)
+        .execute(&mut self.0)
+        .await
+        .map_err(|_| STORAGE)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod print_tests {
+    use super::*;
+    use markiro_proto::DeviceKind;
+
+    #[tokio::test]
+    async fn print_receipts_survive_restart_and_only_the_acknowledged_version_is_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = Journal::new(dir.path().join("chz-order-recovery.sqlite"));
+        let order = Uuid::new_v4();
+        let scope = DeviceStatus {
+            host_address: String::new(),
+            fingerprint: String::new(),
+            host_id: "host".into(),
+            device_id: "device".into(),
+            kind: DeviceKind::Station,
+            line_id: None,
+            device_name: None,
+        };
+        let saved = PrintReceipt {
+            job: Uuid::new_v4(),
+            epoch: "epoch".into(),
+            state: PrintResult::Saved,
+            spooler_id: None,
+        };
+        let mut ledger = journal.open().await.ok().unwrap();
+        ledger.save_print(&scope, order, &saved).await.ok().unwrap();
+        drop(ledger);
+        let mut ledger = journal.open().await.ok().unwrap();
+        assert!(ledger
+            .pending_prints(&scope, order, "replaced")
+            .await
+            .ok()
+            .unwrap()
+            .is_empty());
+        let pending = ledger
+            .pending_prints(&scope, order, "epoch")
+            .await
+            .ok()
+            .unwrap();
+        assert!(
+            matches!(pending.as_slice(), [receipt] if receipt.job == saved.job && matches!(receipt.state, PrintResult::Saved))
+        );
+        ledger
+            .clear_print(&scope, order, &saved)
+            .await
+            .ok()
+            .unwrap();
+
+        let initial = PrintReceipt {
+            state: PrintResult::Unknown,
+            ..saved
+        };
+        let late = PrintReceipt {
+            spooler_id: Some(12),
+            ..initial.clone()
+        };
+        ledger
+            .save_print(&scope, order, &initial)
+            .await
+            .ok()
+            .unwrap();
+        ledger.save_print(&scope, order, &late).await.ok().unwrap();
+        ledger
+            .clear_print(&scope, order, &initial)
+            .await
+            .ok()
+            .unwrap();
+        assert_eq!(
+            ledger
+                .pending_prints(&scope, order, "epoch")
+                .await
+                .ok()
+                .unwrap()[0]
+                .spooler_id,
+            Some(12)
+        );
+        ledger.clear_print(&scope, order, &late).await.ok().unwrap();
+        assert!(ledger
+            .pending_prints(&scope, order, "epoch")
+            .await
+            .ok()
+            .unwrap()
+            .is_empty());
     }
 }

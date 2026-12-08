@@ -9,6 +9,7 @@ import { officeProductSchema } from "../src/host/protocol.js";
 import type { ChzDocumentRow, ChzOrder } from "../src/host/chz-documents.js";
 import { ChzDocumentsPage } from "../src/office/chz/documents/ChzDocumentsPage.js";
 import { ChzOrderPage } from "../src/office/chz/documents/ChzOrderPage.js";
+import { ChzOrderPrintForm } from "../src/office/chz/documents/ChzOrderPrintForm.js";
 import { NewChzOrderPage } from "../src/office/chz/documents/NewChzOrderPage.js";
 import { saveChzConnection } from "../src/office/chz/connection.js";
 import { createOfficeQueryClient } from "../src/office/office-query.js";
@@ -492,4 +493,43 @@ it("records the physical subrange selected by the operator", async () => {
       quantity: 14,
     }),
   );
+});
+
+it("requires an explicit replacement when the original Windows queue is missing", async () => {
+  const invoke = vi.fn(async (command: string, _args?: unknown) => {
+    if (command === "supports_windows_printing") return true;
+    if (command === "list_usb_printers") return [{ name: "Backup queue", port: "USB002" }];
+    if (command === "chz_order_printer_dpi") return 203;
+    return null;
+  });
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+  try {
+    render(
+      <QueryClientProvider client={createOfficeQueryClient()}>
+        <OfficeSessionProvider value={fakeOfficeSession({ api: fakeHostApi() })}>
+          <ChzOrderPrintForm
+            order={receivedOrder}
+            preset={{ first: 1, quantity: 1, queue: "Office queue" }}
+            onClose={vi.fn()}
+            onResult={vi.fn()}
+          />
+        </OfficeSessionProvider>
+      </QueryClientProvider>,
+    );
+    await screen.findByText("Принтер «Office queue» недоступен. Выберите другой.");
+    expect(screen.getByRole("button", { name: "Отправить на печать" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    expect(invoke.mock.calls.some(([command]) => command === "chz_order_printer_dpi")).toBe(false);
+    fireEvent.click(screen.getByRole("combobox", { name: "Принтер Windows" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Backup queue" }));
+    await waitFor(() => {
+      expect(
+        invoke.mock.calls.find(([command]) => command === "chz_order_printer_dpi")?.[1],
+      ).toEqual({ queue: "Backup queue" });
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

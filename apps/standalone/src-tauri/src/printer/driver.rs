@@ -465,11 +465,12 @@ fn print_logged(
 
 /// Sends a set of label pages as one spooler job. All pages are checked
 /// against the device before StartDocW.
-pub fn print_label_batch(
+pub fn print_label_batch<Guard>(
     queue: &str,
     name: &str,
     bytes: &[Vec<u8>],
     start_before: std::time::Instant,
+    guard: impl FnOnce() -> Option<Guard>,
 ) -> Outcome {
     let result = (|| {
         if !valid_name(queue) || !markiro_document(name) {
@@ -495,14 +496,17 @@ pub fn print_label_batch(
             if pages.iter().any(|page| !device.label_fits(page)) {
                 return Err(Failure::before("geometry_mismatch"));
             }
-            if std::time::Instant::now() >= start_before {
-                return Err(Failure::before("driver_failure"));
-            }
-            submit_pages(&mut device, pages.iter(), queue, name, log)
+            submit_pages(&mut device, pages.iter(), queue, name, log, || {
+                let guard = guard().ok_or_else(|| Failure::before("chz_print_pending"))?;
+                if std::time::Instant::now() >= start_before {
+                    return Err(Failure::before("driver_failure"));
+                }
+                Ok(guard)
+            })
         }
         #[cfg(not(windows))]
         {
-            let _ = start_before;
+            let _ = (start_before, guard);
             Err(Failure::before("unsupported_platform"))
         }
     })();
@@ -590,18 +594,23 @@ fn submit(
     name: &str,
     log: &mut dyn FnMut(String),
 ) -> Result<Receipt, Failure> {
-    submit_pages(api, std::iter::once(page), queue, name, log)
+    submit_pages(api, std::iter::once(page), queue, name, log, || Ok(()))
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
-fn submit_pages<'a, 'bytes: 'a>(
+fn submit_pages<'a, 'bytes: 'a, Guard>(
     api: &mut impl WindowsPrintApi,
     pages: impl IntoIterator<Item = &'a Raster<'bytes>>,
     queue: &str,
     name: &str,
     log: &mut dyn FnMut(String),
+    before_start: impl FnOnce() -> Result<Guard, Failure>,
 ) -> Result<Receipt, Failure> {
-    let job_id = api.begin(name).map_err(|step| {
+    let job_id = {
+        let _guard = before_start()?;
+        api.begin(name)
+    }
+    .map_err(|step| {
         log(step_line(&step, None));
         Failure {
             code: "driver_failure",
@@ -1210,7 +1219,10 @@ mod tests {
     fn one_windows_job_submits_each_label_as_a_distinct_page() {
         let mut f = Fake::default();
         let pages = [page(), page(), page()];
-        let receipt = submit_pages(&mut f, pages.iter(), "Queue", DOCUMENT, &mut |_| {}).unwrap();
+        let receipt = submit_pages(&mut f, pages.iter(), "Queue", DOCUMENT, &mut |_| {}, || {
+            Ok(())
+        })
+        .unwrap();
         assert_eq!(receipt.job_id, 42);
         assert_eq!(
             f.calls,

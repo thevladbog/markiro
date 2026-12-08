@@ -1,32 +1,43 @@
 //! Office output is reserved before crossing into the Windows spooler.
 //! Confirmation records physical output as reported by an office user.
-use serde::Serialize;
+use markiro_proto::chz_orders::printing::{
+    Code, Confirm, History, HistoryQuery, Job, PrintEvent, PrintResult, TransitionResult,
+};
+use sqlx::{sqlite::SqliteRow, FromRow, Row};
 
 use super::*;
 
 const LIMIT: u32 = 500;
 const HISTORY_PAGE: u32 = 50;
 
-#[derive(Clone, Debug, Serialize, sqlx::FromRow)]
-#[serde(rename_all = "camelCase")]
-struct Job {
-    id: String,
-    #[serde(skip)]
+struct JobRow {
+    job: Job,
     epoch: String,
-    #[serde(skip)]
     device_id: String,
-    first: u32,
-    quantity: u32,
-    template: String,
-    queue: Option<String>,
-    state: String,
-    spooler_id: Option<u32>,
-    created_at: String,
-    updated_at: String,
-    actor: String,
-    confirmed_count: u32,
-    next_first: Option<u32>,
-    next_quantity: Option<u32>,
+}
+
+impl FromRow<'_, SqliteRow> for JobRow {
+    fn from_row(row: &SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            epoch: row.try_get("epoch")?,
+            device_id: row.try_get("device_id")?,
+            job: Job {
+                id: row.try_get("id")?,
+                first: row.try_get("first")?,
+                quantity: row.try_get("quantity")?,
+                template: row.try_get("template")?,
+                queue: row.try_get("queue")?,
+                state: row.try_get("state")?,
+                spooler_id: row.try_get("spooler_id")?,
+                created_at: row.try_get("created_at")?,
+                updated_at: row.try_get("updated_at")?,
+                actor: row.try_get("actor")?,
+                confirmed_count: row.try_get("confirmed_count")?,
+                next_first: row.try_get("next_first")?,
+                next_quantity: row.try_get("next_quantity")?,
+            },
+        })
+    }
 }
 
 const JOBS: &str = "SELECT candidate.*,
@@ -47,42 +58,6 @@ const JOBS: &str = "SELECT candidate.*,
         j.rowid AS insertion_order
       FROM chz_order_print_jobs j
   ) candidate";
-
-#[derive(Serialize, sqlx::FromRow)]
-#[serde(rename_all = "camelCase")]
-struct Code {
-    n: u32,
-    cis: String,
-    first_printed_at: Option<String>,
-    first_job_id: Option<String>,
-    actor: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct HistoryQuery {
-    #[serde(default)]
-    offset: u32,
-    #[serde(default)]
-    job_offset: u32,
-    #[serde(default)]
-    search: String,
-    printed: Option<bool>,
-    first: Option<u32>,
-    quantity: Option<u32>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct History {
-    codes: Vec<Code>,
-    jobs: Vec<Job>,
-    confirmed_count: u32,
-    range_confirmed_count: u32,
-    first_printed_at: Option<String>,
-    more_codes: bool,
-    more_jobs: bool,
-}
 
 fn bounds(first: u32, quantity: u32) -> Result<u32, ApiError> {
     if first == 0 || !(1..=LIMIT).contains(&quantity) {
@@ -120,7 +95,7 @@ pub async fn history(
         .fetch_one(&mut *tx).await.map_err(ApiError::internal)?,
         _ => 0,
     };
-    let mut codes: Vec<Code> = sqlx::query_as(
+    let mut codes: Vec<Code> = sqlx::query(
         "SELECT c.n,c.cis,p.confirmed_at first_printed_at,p.job_id first_job_id,p.actor
            FROM chz_order_codes c LEFT JOIN chz_order_printed_codes p
                 ON p.is_first=1 AND p.order_local_id=c.order_local_id AND p.n=c.n
@@ -136,10 +111,19 @@ pub async fn history(
     .bind(query.printed)
     .bind(HISTORY_PAGE + 1)
     .bind(query.offset)
+    .try_map(|row: SqliteRow| {
+        Ok(Code {
+            n: row.try_get("n")?,
+            cis: row.try_get("cis")?,
+            first_printed_at: row.try_get("first_printed_at")?,
+            first_job_id: row.try_get("first_job_id")?,
+            actor: row.try_get("actor")?,
+        })
+    })
     .fetch_all(&mut *tx)
     .await
     .map_err(ApiError::internal)?;
-    let mut jobs: Vec<Job> = sqlx::query_as(&format!(
+    let mut jobs: Vec<JobRow> = sqlx::query_as(&format!(
         "{JOBS} WHERE candidate.order_local_id=? ORDER BY candidate.created_at DESC,candidate.insertion_order DESC LIMIT ? OFFSET ?",
     ))
     .bind(&id)
@@ -154,7 +138,7 @@ pub async fn history(
     jobs.truncate(HISTORY_PAGE as usize);
     Ok(Json(History {
         codes,
-        jobs,
+        jobs: jobs.into_iter().map(|row| row.job).collect(),
         confirmed_count,
         range_confirmed_count,
         first_printed_at,
@@ -163,57 +147,11 @@ pub async fn history(
     }))
 }
 
-#[derive(Deserialize)]
-#[serde(
-    tag = "kind",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase",
-    deny_unknown_fields
-)]
-pub enum PrintEvent {
-    Begin {
-        id: Uuid,
-        epoch: String,
-        first: u32,
-        quantity: u32,
-        template: String,
-        queue: Option<String>,
-    },
-    Finish {
-        id: Uuid,
-        epoch: String,
-        state: PrintResult,
-        spooler_id: Option<u32>,
-    },
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum PrintResult {
-    Queued,
-    Unknown,
-    Failed,
-    Saved,
-}
-
-impl PrintResult {
-    fn state(&self) -> &'static str {
-        match self {
-            Self::Queued => "queued",
-            Self::Unknown => "unknown",
-            Self::Failed => "failed",
-            Self::Saved => "saved",
-        }
-    }
-}
-
-#[derive(Serialize)]
-pub struct TransitionResult {
-    allowed: bool,
-    job: Job,
-}
-
-async fn job(conn: &mut SqliteConnection, order: &str, id: &str) -> Result<Option<Job>, ApiError> {
+async fn job(
+    conn: &mut SqliteConnection,
+    order: &str,
+    id: &str,
+) -> Result<Option<JobRow>, ApiError> {
     sqlx::query_as(&format!(
         "{JOBS} WHERE candidate.order_local_id=? AND candidate.id=?"
     ))
@@ -294,10 +232,10 @@ pub async fn transition(
             }
             let id = id.to_string();
             if let Some(previous) = job(&mut tx, &order_id, &id).await? {
-                if previous.first != first
-                    || previous.quantity != quantity
-                    || previous.template != template
-                    || previous.queue != queue
+                if previous.job.first != first
+                    || previous.job.quantity != quantity
+                    || previous.job.template != template
+                    || previous.job.queue != queue
                     || previous.epoch != epoch
                     || previous.device_id != context.device_id
                 {
@@ -305,7 +243,7 @@ pub async fn transition(
                 }
                 return Ok(Json(TransitionResult {
                     allowed: false,
-                    job: previous,
+                    job: previous.job,
                 }));
             }
             if queue.is_some() {
@@ -346,16 +284,16 @@ pub async fn transition(
             }
             let valid = match state {
                 PrintResult::Queued => {
-                    previous.queue.is_some() && spooler_id.is_some_and(|id| id > 0)
+                    previous.job.queue.is_some() && spooler_id.is_some_and(|id| id > 0)
                 }
-                PrintResult::Unknown => previous.queue.is_some() && spooler_id != Some(0),
-                PrintResult::Saved => previous.queue.is_none() && spooler_id.is_none(),
+                PrintResult::Unknown => previous.job.queue.is_some() && spooler_id != Some(0),
+                PrintResult::Saved => previous.job.queue.is_none() && spooler_id.is_none(),
                 PrintResult::Failed => spooler_id.is_none(),
             };
             if !valid {
                 return Err(ApiError::validation("state", "invalid print receipt"));
             }
-            if previous.state == "preparing" {
+            if previous.job.state == "preparing" {
                 sqlx::query(
                     "UPDATE chz_order_print_jobs SET state=?,spooler_id=?,updated_at=? WHERE id=?",
                 )
@@ -368,10 +306,33 @@ pub async fn transition(
                 .map_err(ApiError::internal)?;
                 audit_print(&mut tx, &context, &order_id, &at,
                     if matches!(state, PrintResult::Unknown | PrintResult::Failed) { Outcome::Failed } else { Outcome::Ok },
-                    json!({"event":state.state(),"jobId":id,"first":previous.first,"quantity":previous.quantity,"spoolerId":spooler_id})
+                    json!({"event":state.state(),"jobId":id,"first":previous.job.first,"quantity":previous.job.quantity,"spoolerId":spooler_id})
                 ).await?;
-            } else if previous.state != "confirmed"
-                && (previous.state != state.state() || previous.spooler_id != spooler_id)
+            } else if matches!(state, PrintResult::Unknown)
+                && spooler_id.is_some()
+                && previous.job.spooler_id.is_none()
+                && matches!(previous.job.state.as_str(), "unknown" | "confirmed")
+            {
+                sqlx::query("UPDATE chz_order_print_jobs SET spooler_id=? WHERE id=?")
+                    .bind(spooler_id)
+                    .bind(&id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(ApiError::internal)?;
+                audit_print(
+                    &mut tx,
+                    &context,
+                    &order_id,
+                    &at,
+                    Outcome::Ok,
+                    json!({"event":"spoolerId","jobId":id,"spoolerId":spooler_id}),
+                )
+                .await?;
+            } else if previous.job.state != "confirmed"
+                && (previous.job.state != state.state() || previous.job.spooler_id != spooler_id)
+                && !(matches!(state, PrintResult::Unknown)
+                    && previous.job.state == "unknown"
+                    && spooler_id.is_none())
             {
                 return Err(conflict("chz_print_job"));
             }
@@ -382,16 +343,10 @@ pub async fn transition(
         .await?
         .ok_or_else(|| ApiError::not_found("no such print job"))?;
     tx.commit().await.map_err(ApiError::internal)?;
-    Ok(Json(TransitionResult { allowed, job }))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Confirm {
-    id: Uuid,
-    epoch: String,
-    first: u32,
-    quantity: u32,
+    Ok(Json(TransitionResult {
+        allowed,
+        job: job.job,
+    }))
 }
 
 pub async fn confirm(
@@ -413,16 +368,16 @@ pub async fn confirm(
     let previous = job(&mut tx, &order_id, &id)
         .await?
         .ok_or_else(|| ApiError::not_found("no such print job"))?;
-    if previous.queue.is_none() || previous.state == "failed" {
+    if previous.job.queue.is_none() || previous.job.state == "failed" {
         return Err(conflict("chz_print_job"));
     }
     let now = state.clock.now();
     // A grant can still be in flight or the driver can still be opening the
     // queue. Give native submission time to settle before manual recovery.
     if previous.epoch == request.epoch
-        && matches!(previous.state.as_str(), "preparing" | "unknown")
-        && previous.spooler_id.is_none()
-        && now - parse_timestamp(&previous.created_at).map_err(ApiError::internal)?
+        && matches!(previous.job.state.as_str(), "preparing" | "unknown")
+        && previous.job.spooler_id.is_none()
+        && now - parse_timestamp(&previous.job.created_at).map_err(ApiError::internal)?
             < time::Duration::seconds(90)
     {
         return Err(conflict("chz_print_in_progress"));
@@ -433,7 +388,7 @@ pub async fn confirm(
     } else {
         bounds(request.first, request.quantity)?
     };
-    if request.first < previous.first || last > previous.first + previous.quantity - 1 {
+    if request.first < previous.job.first || last > previous.job.first + previous.job.quantity - 1 {
         return Err(ApiError::validation(
             "range",
             "range is outside the print job",
@@ -450,7 +405,7 @@ pub async fn confirm(
     )
     .bind(&id).bind(&at).bind(&context.user.name).bind(&order_id).bind(request.first).bind(last).bind(request.quantity)
     .execute(&mut *tx).await.map_err(ApiError::internal)?.rows_affected();
-    if inserted > 0 || previous.state != "confirmed" {
+    if inserted > 0 || previous.job.state != "confirmed" {
         sqlx::query("UPDATE chz_order_print_jobs SET state='confirmed',updated_at=? WHERE id=?")
             .bind(&at)
             .bind(&id)
@@ -466,6 +421,6 @@ pub async fn confirm(
     tx.commit().await.map_err(ApiError::internal)?;
     Ok(Json(TransitionResult {
         allowed: false,
-        job,
+        job: job.job,
     }))
 }

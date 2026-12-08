@@ -589,6 +589,7 @@ export interface HostApi {
   ) => Promise<PrintHistory>;
   getChzOrderPrintCodes: (token: string, id: string, range: PrintRange) => Promise<PrintCode[]>;
   confirmChzOrderPrint: (token: string, id: string, body: ConfirmPrint) => Promise<PrintJob>;
+  recoverChzOrderPrint: typeof chzOrderPrint.recover;
   outputChzOrderPrint: typeof chzOrderPrint.output;
   getShiftAggregation: (
     token: string,
@@ -1575,6 +1576,7 @@ export function createHostApi(client: HostClient): HostApi {
       });
       return result.job;
     },
+    recoverChzOrderPrint: chzOrderPrint.recover,
     outputChzOrderPrint: chzOrderPrint.output,
     getShiftAggregation: (token, id, environment, level) =>
       client.request("GET", shiftAggregationPath(id, environment, level), {
