@@ -388,8 +388,8 @@ async fn issued_sscc_ranges_and_shift_number_floors_survive_the_business_wipe() 
 #[tokio::test]
 async fn replacement_removes_real_floor_facts_and_reassigns_preserved_devices_by_line_name() {
     use support::app::{
-        accepted, box_id, close_from_office, fact, instant, ok_scan, open_floor, receipts,
-        record_id, shift_setup,
+        accepted, box_closed, box_id, close_from_office, fact, instant, issue_block, ok_scan,
+        open_floor, receipts, record_id, shift_setup,
     };
     let mut a = admin().await;
     backups(&mut a);
@@ -405,19 +405,82 @@ async fn replacement_removes_real_floor_facts_and_reassigns_preserved_devices_by
         receipts(&a.app, &a.key, &[scan.clone()]).await,
         vec![accepted(&record_id(1))]
     );
+    let block = issue_block(&a.app, &a.key, &uuid::Uuid::new_v4().to_string()).await;
+    let close = fact(
+        &record_id(2),
+        "box_closed",
+        &floor.shift,
+        box_closed(
+            &box_id(1),
+            &block,
+            1500,
+            &[1],
+            &instant(1, 0),
+            &instant(2, 0),
+        ),
+    );
+    assert_eq!(
+        receipts(&a.app, &a.key, &[close]).await,
+        vec![accepted(&record_id(2))]
+    );
     close_from_office(&a, &floor.shift, "Партия завершена").await;
     let route = format!(
         "/v1/office/shifts/{}/chz-aggregation/sandbox/boxes",
         floor.shift
     );
-    let (status, profile) = a.call("GET", &route, None).await;
+    let (status, profile) = a.call("GET", &format!("{route}?preview=true"), None).await;
     assert_eq!(status, StatusCode::OK, "{profile}");
     let attempt = uuid::Uuid::new_v4();
-    let (status, view) = a.call("POST", &route, Some(json!({
-        "event": "claim", "attemptId": attempt, "productGroup": profile["productGroup"],
-        "participantInn": profile["participantInn"], "digest": "a".repeat(64), "aggregateCount": 1,
-    }))).await;
+    let (status, view) = a
+        .call(
+            "POST",
+            &route,
+            Some(json!({
+                "event": "reserve", "attemptId": attempt, "productGroup": profile["productGroup"],
+                "participantInn": profile["participantInn"], "digest": profile["preview"]["digest"],
+            })),
+        )
+        .await;
     assert_eq!(status, StatusCode::OK, "{view}");
+    let before = host_revision(&a.app).await;
+    let (status, refused) = a
+        .call(
+            "POST",
+            "/v1/office/import",
+            Some(replacement(false, before)),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(
+        refused["error"]["details"]["constraint"],
+        "chz_aggregation_pending"
+    );
+    assert!(!a.app.dir().join("backups/pre-import").exists());
+    for event in ["begin_post", "unknown"] {
+        let (status, view) = a
+            .call(
+                "POST",
+                &route,
+                Some(json!({
+                    "event": event, "attemptId": attempt
+                })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{view}");
+    }
+    let (status, refused) = a
+        .call(
+            "POST",
+            "/v1/office/import",
+            Some(replacement(false, before)),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(
+        refused["error"]["details"]["constraint"],
+        "chz_aggregation_pending"
+    );
+    assert!(!a.app.dir().join("backups/pre-import").exists());
     let (status, view) = a
         .call(
             "POST",

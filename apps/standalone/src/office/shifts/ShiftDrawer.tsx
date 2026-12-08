@@ -38,6 +38,7 @@ import { formTimeZone } from "../forms/render-form.js";
 import { taskFormInputs } from "../forms/task-inputs.js";
 import { DemoBadge } from "../demo/DemoBadge.js";
 import { isDemoShift } from "../demo/demo.js";
+import { ChzCodeCheckBadge } from "../chz/ChzCodeCheckBadge.js";
 import { officeKeys, useOfficeQuery } from "../office-query.js";
 import { PagedTable } from "../paging/PagedTable.js";
 import { LoadError, PageLoading } from "../page-state.js";
@@ -260,7 +261,7 @@ export function ShiftDrawer({ id, onClose }: ShiftDrawerProps) {
         title={title}
         closeLabel={t("office.shiftCard.close")}
         onClose={requestClose}
-        busy={editing && editStatus.sending}
+        busy={dialog === "chz" || (editing && editStatus.sending)}
         footer={footer}
         headerActions={headerActions}
         titleExtra={titleExtra}
@@ -446,6 +447,7 @@ export function ShiftDrawer({ id, onClose }: ShiftDrawerProps) {
     title,
     <div className="office-stack">
       <ShiftStatusLine shift={current} demo={demo} showPhase={false} />
+      {current.status === "closed" && !demo && <ChzCodeCheckBadge shift={current} />}
 
       {notice && (
         <Alert tone="ok" id={noticeId} tabIndex={-1}>

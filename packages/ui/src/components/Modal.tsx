@@ -98,6 +98,8 @@ export function Modal({
       if (event.target instanceof Element && event.target.closest("[data-mk-nested-overlay]")) {
         return;
       }
+      event.preventDefault();
+      event.stopPropagation();
       onClose?.();
       return;
     }

@@ -151,3 +151,45 @@ async fn a_database_that_already_has_0012_takes_0011_late() {
             .unwrap();
     assert_eq!(settings, (None, 0));
 }
+
+#[tokio::test]
+async fn host_backfills_checks_once_for_a_copy_restored_by_an_older_build() {
+    use support::app::{admin, plan_shift, shift_body, shift_setup};
+
+    let admin = admin().await;
+    let setup = shift_setup(&admin).await;
+    let shift = plan_shift(&admin, shift_body(&setup)).await;
+    let id = shift["id"].as_str().unwrap();
+    // An older restore has set the epoch, and 0066 has only added the marker.
+    sqlx::query(
+        "UPDATE site SET restore_epoch = 'older-restore', chz_restore_backfill_pending = 1",
+    )
+    .execute(&admin.app.state.pool)
+    .await
+    .unwrap();
+    let path = admin.app.dir().join("host.db");
+    admin.app.state.pool.close().await;
+    let pool = markiro_host::db::open(&path).await.unwrap();
+    let initial: Vec<String> = sqlx::query_scalar(
+        "SELECT environment FROM chz_restore_checks WHERE shift_id = ? ORDER BY environment",
+    )
+    .bind(id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(initial, ["production", "sandbox"]);
+    sqlx::query("DELETE FROM chz_restore_checks WHERE shift_id = ? AND environment = 'sandbox'")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    let pool = markiro_host::db::open(&path).await.unwrap();
+    let remaining: Vec<String> =
+        sqlx::query_scalar("SELECT environment FROM chz_restore_checks WHERE shift_id = ?")
+            .bind(id)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(remaining, ["production"]);
+}

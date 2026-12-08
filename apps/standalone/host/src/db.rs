@@ -35,6 +35,7 @@ pub async fn open(path: &Path) -> Result<SqlitePool, sqlx::Error> {
         .connect_with(options(path).create_if_missing(true))
         .await?;
     MIGRATOR.run(&pool).await?;
+    backfill_chz_restore_checks(&pool).await?;
     Ok(pool)
 }
 
@@ -65,10 +66,60 @@ pub async fn open_upgrading(
         pool.close().await;
         return Err(crate::upgrade::OpenError::Database(error.into()));
     }
+    if let Err(error) = backfill_chz_restore_checks(&pool).await {
+        pool.close().await;
+        return Err(crate::upgrade::OpenError::Database(error));
+    }
     if let Some(prepared) = &prepared {
         crate::upgrade::record_done(&pool, prepared, pre).await;
     }
     Ok(pool)
+}
+
+/// The backup recovery columns can take migration 0011 out of order. Seed
+/// holds for databases already restored by older builds after all SQL migrations.
+async fn backfill_chz_restore_checks(pool: &SqlitePool) -> Result<(), sqlx::Error> {
+    let pending: bool =
+        sqlx::query_scalar("SELECT chz_restore_backfill_pending FROM site WHERE id = 1")
+            .fetch_one(pool)
+            .await?;
+    if !pending {
+        return Ok(());
+    }
+    let mut tx = begin_write(pool).await?;
+    let restored: Option<bool> = sqlx::query_scalar(
+        "UPDATE site SET chz_restore_backfill_pending = 0
+         WHERE id = 1 AND chz_restore_backfill_pending = 1 RETURNING restore_epoch IS NOT NULL",
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    if restored == Some(true) {
+        mark_chz_after_restore(&mut tx).await?;
+    }
+    tx.commit().await
+}
+
+pub(crate) async fn mark_chz_after_restore(conn: &mut SqliteConnection) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE chz_code_check_sources SET generation = generation + 1")
+        .execute(&mut *conn)
+        .await?;
+    // A copy may have been taken before the office started the external POST.
+    sqlx::query("UPDATE chz_aggregation_reports SET post_started = 1 WHERE state = 'sending'")
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query("DELETE FROM chz_restore_checks")
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query(
+        "INSERT INTO chz_restore_checks (shift_id, environment, level)
+         SELECT s.id, e.environment, l.level FROM shifts s
+         CROSS JOIN (SELECT 'sandbox' AS environment UNION ALL SELECT 'production') e
+         CROSS JOIN (SELECT 'boxes' AS level UNION ALL SELECT 'pallets') l
+         WHERE s.mode = 'aggregation' AND (l.level = 'boxes' OR s.pallets_enabled = 1)",
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
 }
 
 /// The first-run wizard has completed (`site.initialized_at` is set).

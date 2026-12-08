@@ -2521,3 +2521,18 @@ fn a_lines_limit_round_trips_and_an_older_host_means_one() {
         (Some("line_stations_in_use"), Some(3))
     );
 }
+
+#[test]
+fn current_chz_aggregation_views_round_trip() {
+    use markiro_proto::chz_aggregation::ShiftAggregation;
+
+    let fixtures: std::collections::BTreeMap<String, serde_json::Value> =
+        serde_json::from_str(include_str!("../fixtures/chz-aggregation-current.json")).unwrap();
+    for (name, wire) in fixtures {
+        let parsed: ShiftAggregation = serde_json::from_value(wire.clone()).unwrap();
+        if let Some(preview) = &parsed.preview {
+            assert_eq!(preview.document.digest().unwrap(), preview.digest, "{name}");
+        }
+        assert_eq!(serde_json::to_value(parsed).unwrap(), wire, "{name}");
+    }
+}

@@ -121,7 +121,7 @@ describe("office shifts: changing a shift", () => {
     vi.useRealTimers();
   });
 
-  it("offers a planned shift's open and delete, an active one's figures, plan, close and export, and a closed one's figures and export alone, to both roles", async () => {
+  it("offers the available actions for planned, active and closed shifts to both roles", async () => {
     // Icon buttons carry the first action of a row, the «Ещё» menu the rest (design 2026-10).
     const menuOf = (number: string) => {
       fireEvent.click(
@@ -136,7 +136,7 @@ describe("office shifts: changing a shift", () => {
     const buttonsOf = (number: string) =>
       within(shiftRow(number))
         .getAllByRole("button")
-        .map((button) => button.getAttribute("aria-label"));
+        .map((button) => button.getAttribute("aria-label") ?? button.textContent);
     for (const user of [undefined, TECHNOLOGIST]) {
       const view = await openShifts(shiftsSession(undefined, user));
       expect(buttonsOf("OCT26-005")).toEqual(["Открыть смену OCT26-005", "Действия: OCT26-005"]);
@@ -148,8 +148,9 @@ describe("office shifts: changing a shift", () => {
         ["Выгрузка смены OCT26-004", null],
         ["Закрыть смену OCT26-004", "true"],
       ]);
-      // A closed shift only reads: its figures and its export (plan ЧЗ).
+      // A closed shift shows its ЧЗ status beside the figures and export controls.
       expect(buttonsOf(CLOSED.number)).toEqual([
+        "ЧЗ · не проверено",
         "Итоги смены OCT26-001/S",
         "Действия: OCT26-001/S",
       ]);

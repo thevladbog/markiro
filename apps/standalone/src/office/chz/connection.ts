@@ -28,7 +28,10 @@ export function saveChzConnection(key: string, value: ChzConnection): void {
 }
 
 export function chzErrorCode(error: unknown): string {
-  if (error instanceof HostError && error.field === "expectedLateDataAt") return "stale_source";
+  if (error instanceof HostError && error.code === "conflict") {
+    const constraint = error.details.constraint;
+    if (typeof constraint === "string") return constraint;
+  }
   if (error instanceof ChzError || error instanceof HostError || error instanceof DomainError) {
     return error.code;
   }

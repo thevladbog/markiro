@@ -41,14 +41,14 @@ impl Level {
     }
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Aggregation {
     pub participant_id: String,
     pub aggregation_units: Vec<Unit>,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Unit {
     pub unit_serial_number: String,
@@ -78,6 +78,10 @@ impl Aggregation {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShiftAggregation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<Preview>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub restore_check_required: bool,
     pub participant_inn: String,
     pub product_group: String,
     pub report: Option<Report>,
@@ -87,7 +91,20 @@ pub struct ShiftAggregation {
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct Preview {
+    pub document: Aggregation,
+    pub digest: String,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Report {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_release: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub released: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub needs_document_body: bool,
     pub attempt_id: Uuid,
     pub state: String,
     pub document_id: Option<String>,
@@ -107,6 +124,12 @@ pub struct Report {
     deny_unknown_fields
 )]
 pub enum Event {
+    Reserve {
+        attempt_id: Uuid,
+        participant_inn: String,
+        product_group: String,
+        digest: String,
+    },
     Claim {
         attempt_id: Uuid,
         participant_inn: String,
@@ -114,6 +137,23 @@ pub enum Event {
         digest: String,
         aggregate_count: u32,
         expected_late_data_at: Option<String>,
+    },
+    BeginPost {
+        attempt_id: Uuid,
+    },
+    Release {
+        attempt_id: Uuid,
+    },
+    ConfirmNoDocument {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        attempt_id: Option<Uuid>,
+    },
+    VerifyDocument {
+        attempt_id: Option<Uuid>,
+        document_id: String,
+        status: String,
+        product_group: String,
+        document: Aggregation,
     },
     Sent {
         attempt_id: Uuid,
@@ -131,6 +171,10 @@ pub enum Event {
         document_id: String,
         status: String,
     },
+}
+
+pub fn supported_product_group(group: &str) -> bool {
+    !group.is_empty() && !matches!(group, "tobacco" | "otp" | "ncp")
 }
 
 pub fn valid_document_id(id: &str) -> bool {

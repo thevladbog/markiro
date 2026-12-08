@@ -1,0 +1,60 @@
+{
+  "preview": {
+    "participantInn": "7707083893",
+    "productGroup": "milk",
+    "report": null,
+    "boxesProcessed": false,
+    "lateDataAt": null,
+    "preview": {
+      "document": {
+        "participantId": "7707083893",
+        "aggregationUnits": [
+          {
+            "unitSerialNumber": "00046800899000256099",
+            "unitSerialNumberType": "BOX",
+            "aggregationType": "AGGREGATION",
+            "sntins": ["010460068200001321test"]
+          }
+        ]
+      },
+      "digest": "47dd2f08fe55068a7b3c561a2bb64be0e7f2c032c53ec0261db8bf9ba221f264"
+    }
+  },
+  "reservation": {
+    "participantInn": "7707083893",
+    "productGroup": "milk",
+    "report": {
+      "attemptId": "e750b26b-e72e-4e31-9b25-2b3030ef63d8",
+      "state": "sending",
+      "documentId": null,
+      "status": null,
+      "updatedAt": "2026-10-10T12:00:00Z",
+      "aggregateCount": 1,
+      "participantInn": "7707083893",
+      "productGroup": "milk",
+      "digest": "47dd2f08fe55068a7b3c561a2bb64be0e7f2c032c53ec0261db8bf9ba221f264",
+      "canRelease": true
+    },
+    "boxesProcessed": false,
+    "lateDataAt": null
+  },
+  "restored": {
+    "participantInn": "7707083893",
+    "productGroup": "milk",
+    "report": {
+      "attemptId": "e750b26b-e72e-4e31-9b25-2b3030ef63d8",
+      "state": "submitted",
+      "documentId": "TEST_DOCUMENT",
+      "status": "CHECKED_OK",
+      "updatedAt": "2026-10-10T12:00:00Z",
+      "aggregateCount": 1,
+      "participantInn": "7707083893",
+      "productGroup": "milk",
+      "digest": "47dd2f08fe55068a7b3c561a2bb64be0e7f2c032c53ec0261db8bf9ba221f264",
+      "needsDocumentBody": true
+    },
+    "boxesProcessed": false,
+    "lateDataAt": null,
+    "restoreCheckRequired": true
+  }
+}

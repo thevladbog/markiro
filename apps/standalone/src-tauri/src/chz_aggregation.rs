@@ -95,7 +95,7 @@ pub(crate) async fn chz_submit(
     thumbprint: String,
     use_power_of_attorney: bool,
     document: Aggregation,
-    expected_late_data_at: Option<String>,
+    expected_product_group: String,
 ) -> Result<ResultView, Error> {
     #[cfg(windows)]
     {
@@ -105,7 +105,7 @@ pub(crate) async fn chz_submit(
                 thumbprint,
                 use_power_of_attorney,
                 document,
-                expected_late_data_at,
+                expected_product_group,
             )
             .await
     }
@@ -120,7 +120,7 @@ pub(crate) async fn chz_submit(
             thumbprint,
             use_power_of_attorney,
             document,
-            expected_late_data_at,
+            expected_product_group,
         );
         Err("windows_required".into())
     }
@@ -161,16 +161,184 @@ pub(crate) async fn chz_refresh(
     }
 }
 
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn chz_run_code_check(
+    state: tauri::State<'_, DeviceState>,
+    office_token: String,
+    shift_id: Option<Uuid>,
+    environment: Environment,
+    thumbprint: String,
+    use_power_of_attorney: bool,
+) -> Result<bool, Error> {
+    #[cfg(windows)]
+    {
+        windows::run_code_check(
+            &state,
+            &office_token,
+            shift_id,
+            environment,
+            &thumbprint,
+            use_power_of_attorney,
+        )
+        .await
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (
+            state,
+            office_token,
+            shift_id,
+            environment,
+            thumbprint,
+            use_power_of_attorney,
+        );
+        Err("windows_required".into())
+    }
+}
+
 #[cfg(any(test, windows))]
 mod api;
+
+#[cfg(any(test, windows))]
+fn document_requires_body(view: &markiro_proto::chz_aggregation::ShiftAggregation) -> bool {
+    view.restore_check_required
+        || view
+            .report
+            .as_ref()
+            .is_none_or(|report| report.document_id.is_none() || report.needs_document_body)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn refresh_reads_the_linked_document_body_when_restored() {
+        let mut wire: serde_json::Value =
+            serde_json::from_str(include_str!("../../proto/fixtures/chz-aggregation.json"))
+                .unwrap();
+        wire["report"]["state"] = json!("submitted");
+        wire["report"]["documentId"] = json!("CHZ_123");
+        let ordinary = serde_json::from_value(wire.clone()).unwrap();
+        assert!(!document_requires_body(&ordinary));
+
+        wire["restoreCheckRequired"] = json!(true);
+        let restored = serde_json::from_value(wire).unwrap();
+        assert!(document_requires_body(&restored));
+    }
+}
 
 #[cfg(windows)]
 mod windows {
     use super::*;
-    use markiro_proto::chz_aggregation::{valid_document_id, valid_inn, Event, ShiftAggregation};
+    use markiro_proto::chz_aggregation::{
+        supported_product_group, valid_document_id, valid_inn, Event, ShiftAggregation,
+    };
     use signer_core::{signer::Signer, signer_capi::CapiSigner, SignerError};
 
     use super::api::{ChzClient, Submission};
+
+    use markiro_proto::chz_code_checks::{Claim, ClaimRequest, Code, Update};
+
+    async fn post<T: Serialize>(
+        device: &DeviceState,
+        token: &str,
+        path: &str,
+        command: &T,
+    ) -> Result<HostResponse, Error> {
+        let value = serde_json::to_value(command).map_err(|_| "invalid_report")?;
+        let response = device
+            .request_within("POST", path, Some(&value), Some(token), None)
+            .await
+            .map_err(|error| error.code())?;
+        if (200..300).contains(&response.status) {
+            Ok(response)
+        } else {
+            Err(Error::Host { host: response })
+        }
+    }
+
+    pub(super) async fn run_code_check(
+        device: &DeviceState,
+        office_token: &str,
+        shift_id: Option<Uuid>,
+        environment: Environment,
+        thumbprint: &str,
+        poa: bool,
+    ) -> Result<bool, Error> {
+        static CHECK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let Ok(_check) = CHECK.try_lock() else {
+            return Ok(false);
+        };
+        let started = post(
+            device,
+            office_token,
+            "/v1/office/chz-code-checks/claim",
+            &ClaimRequest {
+                environment,
+                shift_id,
+            },
+        )
+        .await?;
+        let claim: Option<Claim> =
+            serde_json::from_value(started.body.unwrap_or(serde_json::Value::Null))
+                .map_err(|_| "invalid_response")?;
+        let Some(claim) = claim else {
+            return Ok(false);
+        };
+        let route = format!("/v1/office/chz-code-checks/{}", claim.attempt_id);
+        let execute = async {
+            if claim.total > 0 {
+                let client = ChzClient::new(environment).map_err(|_| "chz_unreachable")?;
+                let token = client
+                    .authenticate_for_check(
+                        &claim.participant_inn,
+                        poa,
+                        thumbprint,
+                        shift_id.is_none(),
+                    )
+                    .await
+                    .map_err(signing_error)?;
+                let mut after = None;
+                let mut remaining = claim.total as usize;
+                while remaining > 0 {
+                    let path = match &after {
+                        Some(hash) => format!("{route}/codes?after={hash}"),
+                        None => format!("{route}/codes"),
+                    };
+                    let codes: Vec<Code> = office_get(device, office_token, &path).await?;
+                    if codes.is_empty() || codes.len() > remaining {
+                        return Err("invalid_response".into());
+                    }
+                    let rows = client
+                        .inspect_codes(&token.token, &claim.product_group, &codes)
+                        .await?;
+                    post(device, office_token, &route, &Update::Batch { rows }).await?;
+                    remaining -= codes.len();
+                    after = codes.last().map(|code| code.hash.clone());
+                }
+            }
+            post(device, office_token, &route, &Update::Finish {}).await?;
+            Ok::<_, Error>(true)
+        };
+        match execute.await {
+            Ok(done) => Ok(done),
+            Err(error) => {
+                let reason = match &error {
+                    Error::Local { code } => *code,
+                    Error::Host { .. } => "host_unreachable",
+                }
+                .to_owned();
+                // A failed attempt remains retryable on the host. A source
+                // change already invalidates it and needs no failure record.
+                let _ = post(device, office_token, &route, &Update::Fail { reason }).await;
+                Err(error)
+            }
+        }
+    }
 
     pub(super) struct Office<'a> {
         device: &'a DeviceState,
@@ -316,18 +484,21 @@ mod windows {
             thumbprint: String,
             use_power_of_attorney: bool,
             document: Aggregation,
-            expected_late_data_at: Option<String>,
+            expected_product_group: String,
         ) -> Result<ResultView, Error> {
             let view = self.read(None).await?;
-            if view.late_data_at != expected_late_data_at {
-                return Err("stale_source".into());
+            if view.product_group != expected_product_group {
+                return Err("chz_stale_source".into());
+            }
+            if view.restore_check_required {
+                return Err("chz_restore_check".into());
             }
             if view.report.is_some_and(|report| report.state != "rejected") {
                 return Err("attempt_exists".into());
             }
             if document.participant_id != view.participant_inn
                 || !valid_inn(&view.participant_inn)
-                || view.product_group.is_empty()
+                || !supported_product_group(&view.product_group)
                 || document.aggregation_units.is_empty()
             {
                 return Err("invalid_report".into());
@@ -335,8 +506,6 @@ mod windows {
 
             let bytes = serde_json::to_vec(&document).map_err(|_| "invalid_report")?;
             let digest = document.digest().map_err(|_| "invalid_report")?;
-            let aggregate_count =
-                u32::try_from(document.aggregation_units.len()).map_err(|_| "invalid_report")?;
             let client = ChzClient::new(self.environment).map_err(|_| "chz_unreachable")?;
             check_certificate(&thumbprint).await?;
             let token = client
@@ -352,18 +521,17 @@ mod windows {
             .map_err(|_| "signing_failed")?
             .map_err(signing_error)?;
 
-            // Commit the guard before the only outbound POST. A break after
-            // this point requires reconciliation, including a lost host reply.
+            // The reservation is releasable until the host commits BeginPost.
+            // A missing BeginPost reply never grants permission to send.
             let attempt_id = Uuid::new_v4();
-            self.read(Some(Event::Claim {
+            self.read(Some(Event::Reserve {
                 attempt_id,
                 participant_inn: view.participant_inn,
                 product_group: view.product_group.clone(),
                 digest,
-                aggregate_count,
-                expected_late_data_at,
             }))
             .await?;
+            self.read(Some(Event::BeginPost { attempt_id })).await?;
 
             let (event, http_status, errors) = match client
                 .submit(&token.token, &view.product_group, &bytes, &signature)
@@ -413,45 +581,72 @@ mod windows {
             use_power_of_attorney: bool,
             document_id: Option<String>,
         ) -> Result<ResultView, Error> {
-            let report = self.read(None).await?.report.ok_or("no_report")?;
-            if report.state == "rejected" {
+            let view = self.read(None).await?;
+            let need_body = document_requires_body(&view);
+            let report = view.report.filter(|report| report.state != "rejected");
+            if !view.restore_check_required
+                && report.as_ref().is_none_or(|report| report.can_release)
+            {
                 return Err("no_report".into());
             }
-            let recovery = report.document_id.is_none();
-            let id = report
-                .document_id
-                .or(document_id)
+            let stored_id = report
+                .as_ref()
+                .and_then(|report| report.document_id.as_deref());
+            let id = stored_id
+                .or(document_id.as_deref())
                 .filter(|value| valid_document_id(value))
                 .ok_or("invalid_document_id")?;
+            let (inn, group) = report
+                .as_ref()
+                .map_or((&view.participant_inn, &view.product_group), |report| {
+                    (&report.participant_inn, &report.product_group)
+                });
+            if !valid_inn(inn) || group.is_empty() {
+                return Err("invalid_report".into());
+            }
             let client = ChzClient::new(self.environment).map_err(|_| "chz_unreachable")?;
             let token = client
-                .authenticate(&report.participant_inn, use_power_of_attorney, &thumbprint)
+                .authenticate(inn, use_power_of_attorney, &thumbprint)
                 .await
                 .map_err(signing_error)?;
             let remote = client
-                .document(&token.token, &report.product_group, &id, recovery)
+                .document(&token.token, group, id, need_body)
                 .await
                 .map_err(Error::from)?;
 
             if remote.number != id
                 || remote.kind != "AGGREGATION_DOCUMENT"
-                || remote.sender_inn != report.participant_inn
-                || (recovery
-                    && remote
-                        .body
-                        .and_then(|body| serde_json::from_value::<Aggregation>(body).ok())
-                        .and_then(|body| body.digest().ok())
-                        .as_deref()
-                        != Some(report.digest.as_str()))
+                || remote.sender_inn != *inn
             {
                 return Err("document_mismatch".into());
             }
-            self.read(Some(Event::Status {
-                attempt_id: report.attempt_id,
-                document_id: id,
-                status: remote.status,
-            }))
-            .await?;
+            let event = if need_body {
+                let document = remote
+                    .body
+                    .and_then(|body| serde_json::from_value::<Aggregation>(body).ok())
+                    .ok_or("document_mismatch")?;
+                if document.participant_id != *inn
+                    || report.as_ref().is_some_and(|report| {
+                        document.digest().ok().as_deref() != Some(report.digest.as_str())
+                    })
+                {
+                    return Err("document_mismatch".into());
+                }
+                Event::VerifyDocument {
+                    attempt_id: report.as_ref().map(|report| report.attempt_id),
+                    document_id: id.to_owned(),
+                    status: remote.status,
+                    product_group: group.to_owned(),
+                    document,
+                }
+            } else {
+                Event::Status {
+                    attempt_id: report.as_ref().ok_or("no_report")?.attempt_id,
+                    document_id: id.to_owned(),
+                    status: remote.status,
+                }
+            };
+            self.read(Some(event)).await?;
             Ok(ResultView {
                 http_status: None,
                 errors: remote.errors,

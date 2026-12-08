@@ -161,13 +161,15 @@ describe("office shifts: the list", () => {
     };
     await openShifts(shiftsSession([CLOSED, byOffice, newerCode]));
     expect(cells("OCT26-001/S")[STATUS]).toBe(
-      "✓ЗакрытаАгрегация!Данные после закрытияПричина расхождения: Остановка оборудования",
+      "✓ЗакрытаАгрегация!Данные после закрытияЧЗ · не провереноПричина расхождения: Остановка оборудования",
     );
     expect(cells("OCT26-002")[STATUS]).toBe(
-      "✓ЗакрытаАгрегацияЗакрыта в офисе: Станция линии 2 вышла из строя",
+      "✓ЗакрытаАгрегацияЧЗ · не провереноЗакрыта в офисе: Станция линии 2 вышла из строя",
     );
     // A code a newer host adds is shown as it is.
-    expect(cells("OCT26-003/S")[STATUS]).toBe("✓ЗакрытаАгрегацияПричина расхождения: power_cut");
+    expect(cells("OCT26-003/S")[STATUS]).toBe(
+      "✓ЗакрытаАгрегацияЧЗ · не провереноПричина расхождения: power_cut",
+    );
   });
 
   it("marks a planned shift a station will not open: an archived or draft product, a template off or not of the product's group", async () => {

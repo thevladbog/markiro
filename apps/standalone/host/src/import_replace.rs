@@ -49,6 +49,10 @@ pub const BUSINESS_TABLES: &[&str] = &[
     "fact_receipts",
     "device_event_receipts",
     "demo_removed_shifts",
+    "chz_code_check_results",
+    "chz_code_checks",
+    "chz_code_check_sources",
+    "chz_restore_checks",
     "chz_aggregation_reports",
     "shifts",
     "sscc_blocks",
@@ -100,6 +104,22 @@ pub fn validate(request: &CloudImportRequest) -> Result<(), ApiError> {
         return Err(ApiError::validation(
             "replacement.expectedRevision",
             "check the replacement first",
+        ));
+    }
+    Ok(())
+}
+
+pub async fn require_chz_settled(conn: &mut SqliteConnection) -> Result<(), ApiError> {
+    let unresolved: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM chz_aggregation_reports WHERE state IN ('sending', 'unknown'))",
+    )
+    .fetch_one(conn)
+    .await
+    .map_err(ApiError::internal)?;
+    if unresolved {
+        return Err(ApiError::conflict(
+            "chz_aggregation_pending",
+            "release or reconcile the pending True API attempts before replacement",
         ));
     }
     Ok(())

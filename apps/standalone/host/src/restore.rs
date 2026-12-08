@@ -2674,6 +2674,7 @@ async fn raise_in(
         .bind(&at)
         .execute(&mut *tx)
         .await?;
+    crate::db::mark_chz_after_restore(tx).await?;
     let file = copy
         .path
         .file_name()

@@ -5,6 +5,7 @@ import { Outlet, useLocation, useNavigate } from "react-router";
 import { Alert, ConfirmDialog } from "@markiro/ui";
 
 import { ProfileDialog } from "./avatar/ProfileDialog.js";
+import { useChzCodeCheckWorker } from "./chz/code-checks.js";
 import { ChangePasswordDialog } from "./ChangePasswordDialog.js";
 import { DirtyGuardProvider, useDirtyRegistry } from "./dirty-guard.js";
 import { UpdateBanner } from "./banners/UpdateBanner.js";
@@ -24,6 +25,7 @@ import { listenOfficeScans, officeScanBlocked } from "./search/office-scan.js";
 /** Office layout: the menu, the top bar, the banners, the page. */
 export function OfficeShell() {
   useKitScope();
+  useChzCodeCheckWorker();
   const { t } = useTranslation();
   const session = useOfficeSession();
   const [passwordOpen, setPasswordOpen] = useState(false);

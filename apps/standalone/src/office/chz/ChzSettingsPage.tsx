@@ -3,7 +3,6 @@ import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
-  chz,
   chzConnectionSchema,
   type ChzCertificate,
   type ChzConnection,
@@ -64,7 +63,7 @@ export function ChzSettingsPage() {
     setFeedback(undefined);
     try {
       if (kind === "certificates") {
-        const list = await session.call(chz.certificates);
+        const list = await session.call((token) => session.api.chzCertificates(token));
         const usable = list.filter(
           (cert) => cert.hasPrivateKey && Date.parse(cert.notAfter) > Date.now(),
         );
@@ -73,7 +72,7 @@ export function ChzSettingsPage() {
           change({ thumbprint: "" });
       } else if (parsed.success) {
         const connection = parsed.data;
-        await session.call((token) => chz.checkConnection(token, connection));
+        await session.call((token) => session.api.chzCheckConnection(token, connection));
         setFeedback({ tone: "ok", text: t("office.chz.connectionVerified") });
       }
     } catch (error) {

@@ -18,8 +18,10 @@ import {
 } from "@markiro/ui";
 
 import type { ShiftPeriod } from "../../host/api.js";
+import { CHZ_SUMMARY_BATCH_SIZE } from "../../host/chz-aggregation.js";
 import type { OfficeShift, ShiftMode, ShiftStatus } from "../../host/protocol.js";
 import { shiftProductTitle } from "../../lib/shift-product.js";
+import { ChzCodeCheckBadge } from "../chz/ChzCodeCheckBadge.js";
 import { useCan } from "../access.js";
 import { searchableSelect } from "../select-search.js";
 import { useTemplates } from "../catalog-queries.js";
@@ -251,6 +253,14 @@ export function ShiftsPage() {
           product: (shift) =>
             shiftProductTitle(products.data?.find((each) => each.id === shift.productId)),
         });
+  const chzBatches = new Map<string, string[]>();
+  const checkable = found.filter(
+    (shift) => shift.status === "closed" && !isDemoShift(shift, products.data),
+  );
+  for (let start = 0; start < checkable.length; start += CHZ_SUMMARY_BATCH_SIZE) {
+    const ids = checkable.slice(start, start + CHZ_SUMMARY_BATCH_SIZE).map((shift) => shift.id);
+    for (const id of ids) chzBatches.set(id, ids);
+  }
   // The host adds every shift owing a close reason whatever the period (spec §12.9): it is listed
   // and filtered like any, but the totals stay the period's and a note says why it is there.
   const hostToday = civilToday("UTC");
@@ -419,6 +429,9 @@ export function ShiftsPage() {
             )}
             {shift.lateDataAt !== null && (
               <StatusChip phase="attention" label={t("office.shifts.lateData")} />
+            )}
+            {chzBatches.has(shift.id) && (
+              <ChzCodeCheckBadge shift={shift} batch={chzBatches.get(shift.id)} />
             )}
             <ShiftMarks shift={shift} />
             {shift.closeReasonText !== null && (

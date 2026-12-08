@@ -383,6 +383,7 @@ pub fn invoke_handler<R: tauri::Runtime>(
         host_claim,
         host_request,
         chz_aggregation::chz_certificates,
+        chz_aggregation::chz_run_code_check,
         chz_aggregation::chz_check_connection,
         chz_aggregation::chz_submit,
         chz_aggregation::chz_refresh,

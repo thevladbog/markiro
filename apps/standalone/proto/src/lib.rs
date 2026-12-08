@@ -58,6 +58,7 @@ pub const DEFAULT_PORT: u16 = 45710;
 
 /// Stable error codes of [`ErrorDetail::code`]; clients show text by code.
 pub mod chz_aggregation;
+pub mod chz_code_checks;
 pub mod codes {
     pub const NOT_FOUND: &str = "not_found";
     pub const METHOD_NOT_ALLOWED: &str = "method_not_allowed";

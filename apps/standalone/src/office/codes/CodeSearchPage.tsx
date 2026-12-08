@@ -1,7 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 
 import {
   Button,
@@ -13,6 +13,10 @@ import {
   type TableColumn,
 } from "@markiro/ui";
 
+import { chzEnvironmentSchema, type ChzEnvironment } from "../../host/chz-aggregation.js";
+import { chzProblemsHref } from "../chz/code-checks.js";
+import { readChzConnection, useChzConnectionKey } from "../chz/connection.js";
+import { ChzCodeProblems } from "./ChzCodeProblems.js";
 import { HostError } from "../../host/client.js";
 import type { HostApi } from "../../host/api.js";
 import { CODE_PAGE_SIZE, CODE_SEARCH_CAP } from "../../host/code-search.js";
@@ -135,8 +139,8 @@ function paramsOf(
   from: string,
   to: string,
   page: number,
-  all = false,
-  source: CodeRegistrySource = "all",
+  all: boolean,
+  source: CodeRegistrySource,
 ): URLSearchParams {
   const params = new URLSearchParams();
   if (source !== "all") params.set("source", source);
@@ -201,6 +205,40 @@ async function readRegistryCard(
  * share the search, with explicit provenance and original source timezones.
  */
 export function CodeSearchPage() {
+  const [params, setParams] = useSearchParams();
+  const shiftId = params.get("shiftId");
+  const environment = chzEnvironmentSchema.safeParse(params.get("environment"));
+  if (
+    params.get("chz") === "problems" &&
+    shiftId !== null &&
+    environment.success &&
+    /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu.test(shiftId)
+  ) {
+    const requestedPage = Number(params.get("page") ?? 1);
+    const page =
+      Number.isSafeInteger(requestedPage) && requestedPage > 0
+        ? Math.min(requestedPage, 0xffff_ffff)
+        : 1;
+    return (
+      <ChzCodeProblems
+        shiftId={shiftId}
+        number={params.get("shift") ?? shiftId}
+        environment={environment.data}
+        page={page}
+        onPage={(next) =>
+          setParams((previous) => {
+            const updated = new URLSearchParams(previous);
+            updated.set("page", String(next));
+            return updated;
+          })
+        }
+      />
+    );
+  }
+  return <RegistrySearch urlEnvironment={environment.data} />;
+}
+
+function RegistrySearch({ urlEnvironment }: { urlEnvironment: ChzEnvironment | undefined }) {
   const { t } = useTranslation();
   const [params, setParams] = useSearchParams();
   const asked = askedOf(params);
@@ -259,7 +297,37 @@ export function CodeSearchPage() {
     enabled: zoneReady && query !== null && codeHash === null,
   });
   const page = window.first;
+  const settingsKey = useChzConnectionKey();
+  const chzEnvironment =
+    urlEnvironment ?? readChzConnection(settingsKey)?.environment ?? "production";
+  const shiftNumber = asked.input.kind === "shift" ? asked.input.number : null;
+  const linkedShiftId = params.get("shiftId");
+  const selectedShiftId =
+    shiftNumber === null
+      ? null
+      : (linkedShiftId ??
+        activeShifts.data?.find(
+          (shift) => shift.number === shiftNumber && shift.status === "closed",
+        )?.id ??
+        page.data?.items.find(({ source }) => source === "local")?.item.shiftId ??
+        null);
   const periodError = from !== "" && to !== "" && to < from;
+
+  const updateSearch = (
+    input: SearchInput,
+    from: string,
+    to: string,
+    page: number,
+    all: boolean,
+    source: CodeRegistrySource,
+  ) => {
+    const next = paramsOf(input, from, to, page, all, source);
+    if (urlEnvironment !== undefined) next.set("environment", urlEnvironment);
+    if (linkedShiftId !== null && input.kind === "shift" && input.number === shiftNumber) {
+      next.set("shiftId", linkedShiftId);
+    }
+    setParams(next);
+  };
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -273,7 +341,7 @@ export function CodeSearchPage() {
     // No criterion and no days: every day, on purpose (the host wants one of them).
     const everything = input.kind === "empty" && from === "" && to === "";
     setEdit(null);
-    setParams(paramsOf(input, from, to, 1, everything, asked.source));
+    updateSearch(input, from, to, 1, everything, asked.source);
   };
   const choosePreset = (preset: PeriodPreset) => {
     const input = classifySearchInput(text);
@@ -284,7 +352,7 @@ export function CodeSearchPage() {
     setInputError(false);
     const period = presetPeriod(preset, today);
     setEdit(null);
-    setParams(paramsOf(input, period.from, period.to, 1, preset === "all", asked.source));
+    updateSearch(input, period.from, period.to, 1, preset === "all", asked.source);
   };
   const reset = () => {
     setText("");
@@ -437,11 +505,11 @@ export function CodeSearchPage() {
           pageCount={window.pageCount}
           hasNext={shown < window.pageCount}
           onPage={(next) =>
-            setParams(paramsOf(asked.input, asked.from, asked.to, next, asked.all, asked.source))
+            updateSearch(asked.input, asked.from, asked.to, next, asked.all, asked.source)
           }
           onPageSize={(size) => {
             setPageSize(size);
-            setParams(paramsOf(asked.input, asked.from, asked.to, 1, asked.all, asked.source));
+            updateSearch(asked.input, asked.from, asked.to, 1, asked.all, asked.source);
           }}
         />
       </div>
@@ -482,11 +550,18 @@ export function CodeSearchPage() {
                   }))}
                   onChange={(source) => {
                     setSelected(null);
-                    setParams(paramsOf(asked.input, asked.from, asked.to, 1, asked.all, source));
+                    updateSearch(asked.input, asked.from, asked.to, 1, asked.all, source);
                   }}
                 />
               </FilterGroup>
             </FilterRow>
+            {shiftNumber !== null && selectedShiftId !== null && (
+              <FilterRow>
+                <Link to={chzProblemsHref(selectedShiftId, shiftNumber, chzEnvironment)}>
+                  {t("office.chz.codeCheck.filter")}
+                </Link>
+              </FilterRow>
+            )}
             <FilterRow>
               <Input
                 mono

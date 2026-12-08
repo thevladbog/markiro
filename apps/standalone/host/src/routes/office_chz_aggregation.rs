@@ -1,8 +1,15 @@
-use axum::{extract::State, Json};
-use markiro_proto::chz_aggregation::{
-    valid_document_id, valid_inn, Environment, Event, Level, Report, ShiftAggregation,
+use std::collections::HashSet;
+
+use axum::{
+    extract::{Query, State},
+    Json,
 };
-use serde_json::json;
+use markiro_proto::chz_aggregation::{
+    supported_product_group, valid_document_id, Aggregation, Environment, Event, Level, Preview,
+    Report, ShiftAggregation,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
 use sqlx::SqliteConnection;
 use uuid::Uuid;
 
@@ -13,16 +20,31 @@ use crate::db::begin_write;
 use crate::error::{ApiError, ApiJson, ApiPath};
 use crate::server::AppState;
 
+// A recovered True API document can be up to 30 MB. Allow the LAN JSON envelope.
+pub const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
+
 type Key = (Uuid, Environment, Level);
+type Change = (Option<Uuid>, &'static str, Outcome, Value);
+
+#[derive(Deserialize)]
+pub struct Options {
+    #[serde(default)]
+    preview: bool,
+}
 
 pub async fn get(
     State(state): State<AppState>,
     context: OfficeContext,
     ApiPath(key): ApiPath<Key>,
+    Query(options): Query<Options>,
 ) -> Result<Json<ShiftAggregation>, ApiError> {
     context.require_admin()?;
     let mut tx = state.pool.begin().await.map_err(ApiError::internal)?;
-    Ok(Json(read_shift(&mut tx, key).await?))
+    let mut view = read_shift(&mut tx, key).await?;
+    if options.preview {
+        view.preview = Some(prepare(&mut tx, key, &view.product_group, true).await?);
+    }
+    Ok(Json(view))
 }
 
 async fn read_shift(conn: &mut SqliteConnection, key: Key) -> Result<ShiftAggregation, ApiError> {
@@ -67,20 +89,31 @@ async fn read_shift(conn: &mut SqliteConnection, key: Key) -> Result<ShiftAggreg
         ));
     }
     let report = latest(conn, &shift, environment, level).await?;
-    let participant_inn = shift_row.inn.unwrap_or_default();
+    let participant_inn = shift_row.inn.unwrap_or_default().trim().to_owned();
     let product_group = shift_row.product_group.unwrap_or_default();
-    let boxes_processed = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM chz_aggregation_reports \
-         WHERE shift_id = ? AND environment = ? AND level = 'boxes' AND status = 'CHECKED_OK' \
-         AND participant_inn = ? AND product_group = ?)",
+    let restore_check_required = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM chz_restore_checks WHERE shift_id = ? AND environment = ? AND level = ?)",
     )
     .bind(&shift)
     .bind(environment.as_str())
-    .bind(&participant_inn)
-    .bind(&product_group)
-    .fetch_one(conn)
+    .bind(level.as_str())
+    .fetch_one(&mut *conn)
     .await
     .map_err(ApiError::internal)?;
+    let boxes_processed = if matches!(level, Level::Pallets) {
+        match box_coverage(conn, key, &participant_inn, &product_group).await? {
+            Some(covered) => match super::office_exports::read(conn, &shift, |_| async {}).await? {
+                Some(rows) => super::office_chz_document::build(&rows, level)
+                    .is_ok_and(|document| pallet_members_covered(&document, &covered)),
+                None => false,
+            },
+            None => false,
+        }
+    } else {
+        report
+            .as_ref()
+            .is_some_and(|report| report.status.as_deref() == Some("CHECKED_OK"))
+    };
 
     Ok(ShiftAggregation {
         participant_inn,
@@ -88,7 +121,83 @@ async fn read_shift(conn: &mut SqliteConnection, key: Key) -> Result<ShiftAggreg
         report,
         boxes_processed,
         late_data_at: shift_row.late_data_at,
+        restore_check_required,
+        preview: None,
     })
+}
+
+async fn box_coverage(
+    conn: &mut SqliteConnection,
+    (shift, environment, _): Key,
+    participant: &str,
+    group: &str,
+) -> Result<Option<HashSet<String>>, ApiError> {
+    let coverage: Option<String> = sqlx::query_scalar(
+        "SELECT box_ssccs FROM chz_aggregation_reports
+         WHERE shift_id = ? AND environment = ? AND level = 'boxes' AND status = 'CHECKED_OK'
+         AND participant_inn = ? AND product_group = ? AND box_ssccs IS NOT NULL",
+    )
+    .bind(shift.to_string())
+    .bind(environment.as_str())
+    .bind(participant)
+    .bind(group)
+    .fetch_optional(conn)
+    .await
+    .map_err(ApiError::internal)?;
+    coverage
+        .map(|json| serde_json::from_str(&json).map_err(ApiError::internal))
+        .transpose()
+}
+
+fn pallet_members_covered(document: &Aggregation, covered: &HashSet<String>) -> bool {
+    document
+        .aggregation_units
+        .iter()
+        .flat_map(|unit| &unit.sntins)
+        .all(|sscc| covered.contains(sscc))
+}
+
+async fn prepare(
+    conn: &mut SqliteConnection,
+    key: Key,
+    group: &str,
+    require_coverage: bool,
+) -> Result<Preview, ApiError> {
+    if !supported_product_group(group) {
+        return Err(ApiError::conflict(
+            "unsupported_chz_group",
+            "product group is missing or unsupported",
+        ));
+    }
+    let rows = super::office_exports::read(conn, &key.0.to_string(), |_| async {})
+        .await?
+        .ok_or_else(|| ApiError::not_found("no such shift"))?;
+    let document = super::office_chz_document::build(&rows, key.2)?;
+    if require_coverage && matches!(key.2, Level::Pallets) {
+        let covered = box_coverage(conn, key, &document.participant_id, group).await?;
+        if !covered.is_some_and(|covered| pallet_members_covered(&document, &covered)) {
+            return Err(ApiError::conflict(
+                "chz_aggregation_boxes",
+                "pallet members must be covered by the processed box report",
+            ));
+        }
+    }
+    let digest = document.digest().map_err(ApiError::internal)?;
+    Ok(Preview { document, digest })
+}
+
+fn box_serials(level: Level, document: &Aggregation) -> Result<Option<String>, ApiError> {
+    if matches!(level, Level::Pallets) {
+        return Ok(None);
+    }
+    let serials: Vec<_> = document
+        .aggregation_units
+        .iter()
+        .map(|unit| &unit.unit_serial_number)
+        .collect();
+    Ok(Some(
+        serde_json::to_string(&serials).map_err(ApiError::internal)?,
+    ))
 }
 
 #[derive(sqlx::FromRow)]
@@ -102,6 +211,8 @@ struct ReportRow {
     participant_inn: String,
     product_group: String,
     digest: String,
+    post_started: bool,
+    missing_box_ssccs: bool,
 }
 
 async fn latest(
@@ -112,7 +223,8 @@ async fn latest(
 ) -> Result<Option<Report>, ApiError> {
     let row = sqlx::query_as::<_, ReportRow>(
         "SELECT attempt_id, state, document_id, status, updated_at, aggregate_count, \
-         participant_inn, product_group, digest FROM chz_aggregation_reports \
+         participant_inn, product_group, digest, post_started, \
+         box_ssccs IS NULL AND level = 'boxes' AS missing_box_ssccs FROM chz_aggregation_reports \
          WHERE shift_id = ? AND environment = ? AND level = ? \
          ORDER BY state <> 'rejected' DESC, updated_at DESC, rowid DESC LIMIT 1",
     )
@@ -125,6 +237,9 @@ async fn latest(
     row.map(|row| {
         Ok(Report {
             attempt_id: Uuid::parse_str(&row.attempt_id).map_err(ApiError::internal)?,
+            can_release: row.state == "sending" && !row.post_started,
+            released: row.state == "rejected" && !row.post_started,
+            needs_document_body: row.missing_box_ssccs,
             state: row.state,
             document_id: row.document_id,
             status: row.status,
@@ -138,6 +253,93 @@ async fn latest(
     .transpose()
 }
 
+fn conflict(code: &str) -> ApiError {
+    ApiError::conflict(code, "the current report state does not allow this action")
+}
+
+fn attempt(current: &ShiftAggregation, id: Uuid) -> Result<&Report, ApiError> {
+    current
+        .report
+        .as_ref()
+        .filter(|report| report.attempt_id == id)
+        .ok_or_else(|| conflict("chz_aggregation"))
+}
+
+fn validate_result(document_id: &str, status: Option<&str>) -> Result<(), ApiError> {
+    if !valid_document_id(document_id)
+        || status.is_some_and(|value| {
+            value.is_empty()
+                || value.len() > 64
+                || !value.bytes().all(|c| c.is_ascii_uppercase() || c == b'_')
+        })
+    {
+        return Err(ApiError::validation(
+            "document",
+            "invalid document id or status",
+        ));
+    }
+    Ok(())
+}
+
+async fn finish_restore_check(conn: &mut SqliteConnection, key: Key) -> Result<(), ApiError> {
+    sqlx::query(
+        "DELETE FROM chz_restore_checks WHERE shift_id = ? AND environment = ? AND level = ?",
+    )
+    .bind(key.0.to_string())
+    .bind(key.1.as_str())
+    .bind(key.2.as_str())
+    .execute(conn)
+    .await
+    .map_err(ApiError::internal)?;
+    Ok(())
+}
+
+async fn allow_post(conn: &mut SqliteConnection, view: &ShiftAggregation) -> Result<(), ApiError> {
+    let held: bool =
+        sqlx::query_scalar("SELECT facts_held_since IS NOT NULL FROM site WHERE id = 1")
+            .fetch_one(conn)
+            .await
+            .map_err(ApiError::internal)?;
+    if held || view.restore_check_required {
+        return Err(conflict("chz_restore_check"));
+    }
+    Ok(())
+}
+
+async fn insert_report(
+    conn: &mut SqliteConnection,
+    key: Key,
+    id: Uuid,
+    current: &ShiftAggregation,
+    preview: &Preview,
+    at: &str,
+    post_started: bool,
+) -> Result<(), ApiError> {
+    sqlx::query(
+        "INSERT INTO chz_aggregation_reports
+         (attempt_id, shift_id, environment, level, participant_inn, product_group, digest,
+          aggregate_count, state, updated_at, post_started, box_ssccs)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'sending', ?, ?, ?)",
+    )
+    .bind(id.to_string())
+    .bind(key.0.to_string())
+    .bind(key.1.as_str())
+    .bind(key.2.as_str())
+    .bind(&current.participant_inn)
+    .bind(&current.product_group)
+    .bind(&preview.digest)
+    .bind(i64::try_from(preview.document.aggregation_units.len()).map_err(ApiError::internal)?)
+    .bind(at)
+    .bind(post_started)
+    .bind(box_serials(key.2, &preview.document)?)
+    .execute(conn)
+    .await
+    .map_err(|e| {
+        ApiError::conflict_on_unique_violation(e, "chz_aggregation", "an attempt already exists")
+    })?;
+    Ok(())
+}
+
 pub async fn record(
     State(state): State<AppState>,
     context: OfficeContext,
@@ -148,107 +350,200 @@ pub async fn record(
     let mut tx = begin_write(&state.pool).await.map_err(ApiError::internal)?;
     context.require_admin_in(&mut tx).await?;
 
-    let (shift, environment, level) = key;
-    let shift_id = shift.to_string();
     let current = read_shift(&mut tx, key).await?;
-    let now = format_timestamp(state.clock.now());
-    let (attempt, action, result, detail) = match event {
-        Event::Claim {
+    let at = format_timestamp(state.clock.now());
+    let change: Change = match event {
+        Event::Reserve {
             attempt_id,
-            participant_inn,
-            product_group,
-            digest,
-            aggregate_count,
-            expected_late_data_at,
+            ref participant_inn,
+            ref product_group,
+            ref digest,
+        }
+        | Event::Claim {
+            attempt_id,
+            ref participant_inn,
+            ref product_group,
+            ref digest,
+            ..
         } => {
-            if current.late_data_at != expected_late_data_at {
-                return Err(ApiError::validation(
-                    "expectedLateDataAt",
-                    "late shift facts arrived",
-                ));
-            }
+            allow_post(&mut tx, &current).await?;
             if current
                 .report
+                .as_ref()
                 .is_some_and(|report| report.state != "rejected")
             {
-                return Err(ApiError::conflict(
-                    "chz_aggregation",
-                    "an attempt already exists",
-                ));
+                return Err(conflict("chz_aggregation"));
             }
-            if !valid_inn(&participant_inn) || participant_inn != current.participant_inn {
-                return Err(ApiError::validation(
-                    "participantInn",
-                    "organization INN changed or missing",
-                ));
-            }
-            if product_group.is_empty() || product_group != current.product_group {
-                return Err(ApiError::validation(
-                    "productGroup",
-                    "product group changed or missing",
-                ));
-            }
-            if matches!(level, Level::Pallets) && !current.boxes_processed {
-                return Err(ApiError::conflict(
-                    "chz_aggregation_boxes",
-                    "box report must be processed first",
-                ));
-            }
-            if digest.len() != 64
-                || !digest
-                    .bytes()
-                    .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
-                || aggregate_count == 0
+            let preview = prepare(&mut tx, key, &current.product_group, true).await?;
+            if &preview.digest != digest
+                || &current.product_group != product_group
+                || &current.participant_inn != participant_inn
             {
-                return Err(ApiError::validation(
-                    "aggregation",
-                    "invalid digest or aggregate count",
-                ));
+                return Err(conflict("chz_stale_source"));
             }
-            // A restored copy can predate an already submitted document.
-            let held: bool =
-                sqlx::query_scalar("SELECT facts_held_since IS NOT NULL FROM site WHERE id = 1")
-                    .fetch_one(&mut *tx)
+            // The previous office build treats a successful claim as the
+            // permission to POST. Persist that permission in this transaction.
+            let state = if let Event::Claim {
+                aggregate_count,
+                ref expected_late_data_at,
+                ..
+            } = event
+            {
+                if u32::try_from(preview.document.aggregation_units.len()).ok()
+                    != Some(aggregate_count)
+                    || &current.late_data_at != expected_late_data_at
+                {
+                    return Err(conflict("chz_stale_source"));
+                }
+                "sending"
+            } else {
+                "reserved"
+            };
+            insert_report(
+                &mut tx,
+                key,
+                attempt_id,
+                &current,
+                &preview,
+                &at,
+                state == "sending",
+            )
+            .await?;
+            (
+                Some(attempt_id),
+                state,
+                Outcome::Ok,
+                json!({
+                    "aggregateCount": preview.document.aggregation_units.len()
+                }),
+            )
+        }
+        Event::BeginPost { attempt_id } => {
+            allow_post(&mut tx, &current).await?;
+            let report = attempt(&current, attempt_id)?;
+            // Replaying BeginPost must never grant a second permission to POST.
+            if !report.can_release {
+                return Err(conflict("chz_aggregation"));
+            }
+            let preview = prepare(&mut tx, key, &current.product_group, true).await?;
+            if preview.digest != report.digest || current.product_group != report.product_group {
+                return Err(conflict("chz_stale_source"));
+            }
+            sqlx::query("UPDATE chz_aggregation_reports SET post_started = 1, updated_at = ? WHERE attempt_id = ?")
+                .bind(&at).bind(attempt_id.to_string()).execute(&mut *tx).await.map_err(ApiError::internal)?;
+            (Some(attempt_id), "sending", Outcome::Ok, json!({}))
+        }
+        Event::Release { attempt_id } => {
+            let report = attempt(&current, attempt_id)?;
+            if report.released {
+                return Ok(Json(current));
+            }
+            if !report.can_release || current.restore_check_required {
+                return Err(conflict("chz_aggregation"));
+            }
+            sqlx::query("UPDATE chz_aggregation_reports SET state = 'rejected', updated_at = ? WHERE attempt_id = ?")
+                .bind(&at).bind(attempt_id.to_string()).execute(&mut *tx).await.map_err(ApiError::internal)?;
+            (Some(attempt_id), "released", Outcome::Ok, json!({}))
+        }
+        Event::ConfirmNoDocument { attempt_id } => {
+            if !current.restore_check_required {
+                return Err(conflict("chz_restore_check"));
+            }
+            match (attempt_id, current.report.as_ref()) {
+                (Some(id), Some(report))
+                    if report.attempt_id == id
+                        && matches!(report.state.as_str(), "sending" | "unknown")
+                        && report.document_id.is_none() =>
+                {
+                    sqlx::query(
+                        "UPDATE chz_aggregation_reports SET state = 'rejected', updated_at = ? WHERE attempt_id = ?",
+                    )
+                    .bind(&at)
+                    .bind(id.to_string())
+                    .execute(&mut *tx)
                     .await
                     .map_err(ApiError::internal)?;
-            if held {
-                return Err(ApiError::conflict(
-                    "chz_aggregation",
-                    "review the restored host before submitting",
-                ));
+                }
+                (None, None) => {}
+                (None, Some(report)) if report.state == "rejected" => {}
+                _ => return Err(conflict("chz_restore_check")),
             }
-            sqlx::query(
-                "INSERT INTO chz_aggregation_reports (attempt_id, shift_id, environment, level, \
-                 participant_inn, product_group, digest, aggregate_count, state, updated_at) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'sending', ?)",
-            )
-            .bind(attempt_id.to_string())
-            .bind(&shift_id)
-            .bind(environment.as_str())
-            .bind(level.as_str())
-            .bind(participant_inn)
-            .bind(product_group)
-            .bind(digest)
-            .bind(aggregate_count)
-            .bind(&now)
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| {
-                ApiError::conflict_on_unique_violation(
-                    e,
-                    "chz_aggregation",
-                    "an attempt already exists",
-                )
-            })?;
+            finish_restore_check(&mut tx, key).await?;
             (
                 attempt_id,
-                "sending",
+                "restore_no_document_confirmed",
                 Outcome::Ok,
-                json!({ "aggregateCount": aggregate_count }),
+                json!({}),
+            )
+        }
+        Event::VerifyDocument {
+            attempt_id,
+            document_id,
+            status,
+            product_group,
+            document,
+        } => {
+            validate_result(&document_id, Some(&status))?;
+            let digest = document.digest().map_err(ApiError::internal)?;
+            let id = if let Some(id) = attempt_id {
+                let report = attempt(&current, id)?;
+                if (report.can_release && !current.restore_check_required)
+                    || report.state == "rejected"
+                    || report.digest != digest
+                    || report.participant_inn != document.participant_id
+                    || report.product_group != product_group
+                    || report
+                        .document_id
+                        .as_ref()
+                        .is_some_and(|stored| *stored != document_id)
+                    || (terminal(report.status.as_deref())
+                        && report.status.as_deref() != Some(&status))
+                {
+                    return Err(conflict("chz_document_mismatch"));
+                }
+                if report.state == "submitted"
+                    && report.document_id.as_deref() == Some(&document_id)
+                    && report.status.as_deref() == Some(&status)
+                    && !report.needs_document_body
+                    && !current.restore_check_required
+                {
+                    return Ok(Json(current));
+                }
+                id
+            } else {
+                if !current.restore_check_required
+                    || current
+                        .report
+                        .as_ref()
+                        .is_some_and(|r| r.state != "rejected")
+                {
+                    return Err(conflict("chz_restore_check"));
+                }
+                let preview = prepare(&mut tx, key, &current.product_group, false).await?;
+                if preview.digest != digest || current.product_group != product_group {
+                    return Err(conflict("chz_document_mismatch"));
+                }
+                let id = Uuid::new_v4();
+                insert_report(&mut tx, key, id, &current, &preview, &at, true).await?;
+                id
+            };
+            sqlx::query(
+                "UPDATE chz_aggregation_reports SET state = 'submitted', document_id = ?, status = ?,
+                 box_ssccs = ?, post_started = 1, updated_at = ? WHERE attempt_id = ?",
+            )
+            .bind(&document_id).bind(&status).bind(box_serials(key.2, &document)?).bind(&at)
+            .bind(id.to_string()).execute(&mut *tx).await
+            .map_err(|e| ApiError::conflict_on_unique_violation(e, "chz_aggregation_document", "document is already linked"))?;
+            finish_restore_check(&mut tx, key).await?;
+            (
+                Some(id),
+                "document_verified",
+                Outcome::Ok,
+                json!({ "documentId": document_id, "status": status }),
             )
         }
         other => {
-            let (attempt_id, new_state, document_id, status, result, detail) = match other {
+            let (id, new_state, document_id, status, result, detail) = match other {
                 Event::Sent {
                     attempt_id,
                     document_id,
@@ -293,83 +588,75 @@ pub async fn record(
                 ),
                 _ => return Err(ApiError::validation("event", "invalid report outcome")),
             };
-            let report = current
-                .report
-                .filter(|r| r.attempt_id == attempt_id)
-                .ok_or_else(|| ApiError::conflict("chz_aggregation", "attempt has changed"))?;
-            if document_id
-                .as_deref()
-                .is_some_and(|id| !valid_document_id(id))
-                || status.as_ref().is_some_and(|v| {
-                    v.is_empty()
-                        || v.len() > 64
-                        || !v.bytes().all(|c| c.is_ascii_uppercase() || c == b'_')
-                })
+            if let Some(document_id) = &document_id {
+                validate_result(document_id, status.as_deref())?;
+            }
+            let report = attempt(&current, id)?;
+            if report.can_release {
+                return Err(conflict("chz_aggregation"));
+            }
+            if status.is_some()
+                && (report.document_id != document_id
+                    || report.needs_document_body
+                    || current.restore_check_required)
             {
-                return Err(ApiError::validation(
-                    "document",
-                    "invalid document id or status",
+                return Err(ApiError::conflict(
+                    "chz_document_verification_required",
+                    "upgrade the office application to verify the report body",
                 ));
             }
             if report.state == new_state
                 && report.document_id == document_id
                 && report.status == status
             {
-                return Ok(Json(read_shift(&mut tx, key).await?));
+                return Ok(Json(current));
             }
             let allowed = match (report.state.as_str(), new_state) {
                 ("sending", _) | ("unknown", "submitted") => true,
                 ("submitted", "submitted") => {
                     status.is_some()
                         && report.document_id == document_id
-                        && !matches!(
-                            report.status.as_deref(),
-                            Some("CHECKED_OK" | "CHECKED_NOT_OK" | "PARSE_ERROR")
-                        )
+                        && !terminal(report.status.as_deref())
                 }
                 _ => false,
             };
             if !allowed {
-                return Err(ApiError::conflict(
-                    "chz_aggregation",
-                    "invalid report transition",
-                ));
+                return Err(conflict("chz_aggregation"));
             }
             sqlx::query(
-                "UPDATE chz_aggregation_reports SET state = ?, document_id = ?, status = ?, updated_at = ? \
+                "UPDATE chz_aggregation_reports SET state = ?, document_id = ?, status = ?, updated_at = ?
                  WHERE attempt_id = ?",
             )
-            .bind(new_state)
-            .bind(&document_id)
-            .bind(&status)
-            .bind(&now)
-            .bind(attempt_id.to_string())
+            .bind(new_state).bind(&document_id).bind(&status).bind(&at).bind(id.to_string())
             .execute(&mut *tx).await
             .map_err(|e| ApiError::conflict_on_unique_violation(e, "chz_aggregation_document", "document is already linked"))?;
             let mut detail = detail;
             detail["documentId"] = json!(document_id);
             detail["status"] = json!(status);
-            (attempt_id, new_state, result, detail)
+            (Some(id), new_state, result, detail)
         }
     };
+    let (id, action, result, detail) = change;
     audit::record(
         &mut tx,
-        &now,
+        &at,
         Entry {
             actor: context.actor(),
             action: actions::CHZ_AGGREGATION,
             target_type: Some("shift"),
-            target_id: Some(&shift_id),
+            target_id: Some(&key.0.to_string()),
             outcome: result,
-            details: json!({
-                "attemptId": attempt, "environment": environment, "level": level,
-                "state": action, "result": detail,
-            }),
+            details: json!({ "attemptId": id, "environment": key.1, "level": key.2, "state": action, "result": detail }),
         },
-    )
-    .await
-    .map_err(ApiError::internal)?;
+    ).await.map_err(ApiError::internal)?;
     let view = read_shift(&mut tx, key).await?;
     tx.commit().await.map_err(ApiError::internal)?;
     Ok(Json(view))
+}
+
+fn terminal(status: Option<&str>) -> bool {
+    matches!(
+        status,
+        Some("CHECKED_OK" | "CHECKED_NOT_OK" | "PARSE_ERROR")
+    )
 }
