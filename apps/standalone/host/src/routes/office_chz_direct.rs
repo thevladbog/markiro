@@ -412,7 +412,7 @@ pub async fn update(
             .await
             .map_err(ApiError::internal)?;
     let (status, number, errors) = match update {
-        Update::BeginPost if attempt.status == "reserved" => {
+        Update::BeginPost {} if attempt.status == "reserved" => {
             let (kind, digest): (String, String) = sqlx::query_as(
                 "SELECT source_kind,source_digest FROM chz_direct_attempts WHERE id=?",
             )
@@ -442,14 +442,14 @@ pub async fn update(
                 .map_err(ApiError::internal)?;
             ("sending".to_owned(), None, Vec::new())
         }
-        Update::AbortUnsent | Update::Interrupted if attempt.status == "reserved" => {
+        Update::AbortUnsent {} | Update::Interrupted {} if attempt.status == "reserved" => {
             ("cancelled".to_owned(), None, Vec::new())
         }
-        Update::AbortUnsent if attempt.status == "cancelled" => return Ok(Json(attempt)),
-        Update::Interrupted if attempt.status == "sending" => {
+        Update::AbortUnsent {} if attempt.status == "cancelled" => return Ok(Json(attempt)),
+        Update::Interrupted {} if attempt.status == "sending" => {
             ("unknown".to_owned(), None, Vec::new())
         }
-        Update::Interrupted => return Ok(Json(attempt)),
+        Update::Interrupted {} => return Ok(Json(attempt)),
         Update::Recovered {
             number,
             digest,
@@ -476,8 +476,10 @@ pub async fn update(
         Update::Rejected { reason } if attempt.status == "sending" => {
             ("rejected".to_owned(), None, vec![reason])
         }
-        Update::Unknown if attempt.status == "sending" => ("unknown".to_owned(), None, Vec::new()),
-        Update::ConfirmedAbsent
+        Update::Unknown {} if attempt.status == "sending" => {
+            ("unknown".to_owned(), None, Vec::new())
+        }
+        Update::ConfirmedAbsent {}
             if attempt.external_id.is_none()
                 && (attempt.status == "unknown"
                     || (attempt.status == "reserved"
@@ -496,7 +498,7 @@ pub async fn update(
             }
             (status, attempt.external_id.clone(), errors)
         }
-        Update::Unknown if attempt.status == "unknown" => return Ok(Json(attempt)),
+        Update::Unknown {} if attempt.status == "unknown" => return Ok(Json(attempt)),
         Update::Rejected { reason }
             if attempt.status == "rejected" && attempt.errors.first() == Some(&reason) =>
         {

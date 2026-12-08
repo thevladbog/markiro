@@ -124,9 +124,9 @@ pub struct Reserve {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Update {
-    BeginPost,
-    AbortUnsent,
-    Interrupted,
+    BeginPost {},
+    AbortUnsent {},
+    Interrupted {},
     Submitted {
         number: String,
     },
@@ -139,8 +139,8 @@ pub enum Update {
     Rejected {
         reason: String,
     },
-    Unknown,
-    ConfirmedAbsent,
+    Unknown {},
+    ConfirmedAbsent {},
     Observed {
         status: String,
         errors: Vec<String>,

@@ -269,7 +269,7 @@ mod windows {
                     id,
                     &DirectReceipt {
                         source_epoch: source.epoch.clone(),
-                        update: Update::Interrupted,
+                        update: Update::Interrupted {},
                     },
                 )
                 .await
@@ -277,12 +277,12 @@ mod windows {
         }
         .await;
         if let Err(error) = checked {
-            let _ = update_attempt(device, office_token, id, &Update::AbortUnsent).await;
+            let _ = update_attempt(device, office_token, id, &Update::AbortUnsent {}).await;
             return Err(error);
         }
         // Once the host grants this transition the office can reconcile it, but
         // cannot cancel a possibly in-flight write by ageing the timestamp.
-        update_attempt(device, office_token, id, &Update::BeginPost).await?;
+        update_attempt(device, office_token, id, &Update::BeginPost {}).await?;
 
         let update = if let Some((suz, _)) = suz {
             match suz.apply(bytes, header).await {
@@ -292,7 +292,7 @@ mod windows {
                 Err(reason) => Update::Rejected {
                     reason: reason.into(),
                 },
-                Ok(None) => Update::Unknown,
+                Ok(None) => Update::Unknown {},
             }
         } else {
             match client
@@ -309,7 +309,7 @@ mod windows {
                 Submission::Rejected { status, message } => Update::Rejected {
                     reason: message.unwrap_or_else(|| format!("HTTP {status}")),
                 },
-                Submission::Unknown => Update::Unknown,
+                Submission::Unknown => Update::Unknown {},
             }
         };
         let persisted = ledger
@@ -377,7 +377,7 @@ mod windows {
             return Err("chz_order_remote_mismatch".into());
         }
         if attempt.external_id.is_some()
-            && matches!(receipt.update, Update::Interrupted | Update::Unknown)
+            && matches!(receipt.update, Update::Interrupted {} | Update::Unknown {})
         {
             let _ = ledger.clear_direct(id).await;
             return Ok(attempt);
@@ -406,7 +406,7 @@ mod windows {
         if reconciled.external_id.is_some() {
             return Ok(reconciled);
         }
-        update_attempt(device, office_token, id, &Update::ConfirmedAbsent).await
+        update_attempt(device, office_token, id, &Update::ConfirmedAbsent {}).await
     }
 
     #[allow(clippy::too_many_arguments)]
