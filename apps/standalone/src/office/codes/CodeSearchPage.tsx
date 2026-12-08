@@ -1,7 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 
 import {
   Button,
@@ -13,6 +13,10 @@ import {
   type TableColumn,
 } from "@markiro/ui";
 
+import { chzEnvironmentSchema } from "../../host/chz-aggregation.js";
+import { chzProblemsHref } from "../chz/code-checks.js";
+import { readChzConnection, useChzConnectionKey } from "../chz/connection.js";
+import { ChzCodeProblems } from "./ChzCodeProblems.js";
 import { HostError } from "../../host/client.js";
 import type { HostApi } from "../../host/api.js";
 import { CODE_PAGE_SIZE, CODE_SEARCH_CAP } from "../../host/code-search.js";
@@ -201,6 +205,40 @@ async function readRegistryCard(
  * share the search, with explicit provenance and original source timezones.
  */
 export function CodeSearchPage() {
+  const [params, setParams] = useSearchParams();
+  const shiftId = params.get("shiftId");
+  const environment = chzEnvironmentSchema.safeParse(params.get("environment"));
+  if (
+    params.get("chz") === "problems" &&
+    shiftId !== null &&
+    environment.success &&
+    /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu.test(shiftId)
+  ) {
+    const requestedPage = Number(params.get("page") ?? 1);
+    const page =
+      Number.isSafeInteger(requestedPage) && requestedPage > 0
+        ? Math.min(requestedPage, 0xffff_ffff)
+        : 1;
+    return (
+      <ChzCodeProblems
+        shiftId={shiftId}
+        number={params.get("shift") ?? shiftId}
+        environment={environment.data}
+        page={page}
+        onPage={(next) =>
+          setParams((previous) => {
+            const updated = new URLSearchParams(previous);
+            updated.set("page", String(next));
+            return updated;
+          })
+        }
+      />
+    );
+  }
+  return <RegistrySearch />;
+}
+
+function RegistrySearch() {
   const { t } = useTranslation();
   const [params, setParams] = useSearchParams();
   const asked = askedOf(params);
@@ -259,6 +297,18 @@ export function CodeSearchPage() {
     enabled: zoneReady && query !== null && codeHash === null,
   });
   const page = window.first;
+  const settingsKey = useChzConnectionKey();
+  const chzEnvironment = readChzConnection(settingsKey)?.environment ?? "production";
+  const shiftNumber = asked.input.kind === "shift" ? inputText(asked.input) : null;
+  const selectedShiftId =
+    shiftNumber === null
+      ? null
+      : (params.get("shiftId") ??
+        activeShifts.data?.find(
+          (shift) => shift.number === shiftNumber && shift.status === "closed",
+        )?.id ??
+        page.data?.items.find(({ source }) => source === "local")?.item.shiftId ??
+        null);
   const periodError = from !== "" && to !== "" && to < from;
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
@@ -487,6 +537,13 @@ export function CodeSearchPage() {
                 />
               </FilterGroup>
             </FilterRow>
+            {shiftNumber !== null && selectedShiftId !== null && (
+              <FilterRow>
+                <Link to={chzProblemsHref(selectedShiftId, shiftNumber, chzEnvironment)}>
+                  {t("office.chz.codeCheck.filter")}
+                </Link>
+              </FilterRow>
+            )}
             <FilterRow>
               <Input
                 mono

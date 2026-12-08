@@ -184,6 +184,11 @@ export function fakeHostApi(overrides: Partial<FakeHostApi> = {}): FakeHostApi {
     setShiftCloseReason: vi.fn<HostApi["setShiftCloseReason"]>(() =>
       unexpected("setShiftCloseReason"),
     ),
+    getChzCodeCheckSummaries: vi.fn<HostApi["getChzCodeCheckSummaries"]>(async () => ({})),
+    getChzCodeCheckProblems: vi.fn<HostApi["getChzCodeCheckProblems"]>(() =>
+      unexpected("getChzCodeCheckProblems"),
+    ),
+    runChzCodeCheck: vi.fn<HostApi["runChzCodeCheck"]>(() => unexpected("runChzCodeCheck")),
     getShiftAggregation: vi.fn<HostApi["getShiftAggregation"]>(() =>
       unexpected("getShiftAggregation"),
     ),

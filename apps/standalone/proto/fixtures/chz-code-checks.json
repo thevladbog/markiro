@@ -1,0 +1,37 @@
+{
+  "summary": {
+    "state": "problems",
+    "total": 3,
+    "problems": 1,
+    "unverified": 1,
+    "finishedAt": "2026-12-08T12:00:00Z",
+    "failure": null
+  },
+  "problems": {
+    "total": 1,
+    "rows": [
+      {
+        "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "cis": "010460068200001321S000001",
+        "status": "WRITTEN_OFF",
+        "expiresAt": "2032-01-02T03:04:05.001000000Z",
+        "reason": "circulation"
+      }
+    ]
+  },
+  "claimRequest": {
+    "environment": "sandbox",
+    "shiftId": null
+  },
+  "batch": {
+    "event": "batch",
+    "rows": [
+      {
+        "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "status": "WRITTEN_OFF",
+        "expiresAt": "2032-01-02T03:04:05.001Z",
+        "notFound": false
+      }
+    ]
+  }
+}

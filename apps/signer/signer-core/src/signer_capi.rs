@@ -41,11 +41,17 @@ pub fn filetime_to_rfc3339(low: u32, high: u32) -> String {
     crate::trueapi::format_rfc3339_public(unix.saturating_sub(11_644_473_600))
 }
 
-pub struct CapiSigner;
+pub struct CapiSigner {
+    silent: bool,
+}
 
 impl CapiSigner {
     pub fn new() -> Self {
-        Self
+        Self { silent: false }
+    }
+
+    pub fn silent() -> Self {
+        Self { silent: true }
     }
 }
 
@@ -94,7 +100,7 @@ impl CapiSigner {
             }
         };
 
-        let result = unsafe { sign_with_context(context, payload, detached) };
+        let result = unsafe { sign_with_context(context, payload, detached, self.silent) };
         unsafe {
             CertFreeCertificateContext(context);
             CertCloseStore(store, 0);
@@ -243,6 +249,7 @@ unsafe fn sign_with_context(
     context: *mut CERT_CONTEXT,
     payload: &[u8],
     detached: bool,
+    silent: bool,
 ) -> Result<Vec<u8>, SignerError> {
     let info = (*context).pCertInfo;
     if info.is_null() {
@@ -276,7 +283,11 @@ unsafe fn sign_with_context(
         rgAuthAttr: ptr::null_mut(),
         cUnauthAttr: 0,
         rgUnauthAttr: ptr::null_mut(),
-        dwFlags: 0,
+        dwFlags: if silent {
+            windows_sys::Win32::Security::Cryptography::CRYPT_MESSAGE_SILENT_KEYSET_FLAG
+        } else {
+            0
+        },
         dwInnerContentType: 0,
     };
 

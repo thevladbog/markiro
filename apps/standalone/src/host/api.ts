@@ -2,6 +2,10 @@ import {
   chz,
   ChzError,
   shiftAggregationSchema,
+  chzCodeCheckProblemsSchema,
+  chzCodeCheckSummariesSchema,
+  type ChzCodeCheckProblems,
+  type ChzCodeCheckSummary,
   type ChzEnvironment,
   type ChzLevel,
   type ShiftAggregation,
@@ -509,6 +513,18 @@ export interface HostApi {
    * (plan ЧЗ); every office role. A planned shift answers with empty lists.
    */
   getShiftExportSource: (token: string, id: string) => Promise<ShiftExportRows>;
+  getChzCodeCheckSummaries: (
+    token: string,
+    ids: readonly string[],
+    environment: ChzEnvironment,
+  ) => Promise<Record<string, ChzCodeCheckSummary>>;
+  getChzCodeCheckProblems: (
+    token: string,
+    id: string,
+    environment: ChzEnvironment,
+    page: number,
+  ) => Promise<ChzCodeCheckProblems>;
+  runChzCodeCheck: typeof chz.runCodeCheck;
   getShiftAggregation: (
     token: string,
     id: string,
@@ -1415,6 +1431,25 @@ export function createHostApi(client: HostClient): HostApi {
         officeToken: token,
         schema: officeShiftSchema,
       }),
+    getChzCodeCheckSummaries: (token, ids, environment) =>
+      client.request(
+        "GET",
+        `/v1/office/chz-code-checks/${environment}/summaries?ids=${encodeURIComponent(ids.join(","))}`,
+        {
+          officeToken: token,
+          schema: chzCodeCheckSummariesSchema,
+        },
+      ),
+    getChzCodeCheckProblems: (token, id, environment, page) =>
+      client.request(
+        "GET",
+        `/v1/office/shifts/${id}/chz-code-check/${environment}/problems?page=${page}`,
+        {
+          officeToken: token,
+          schema: chzCodeCheckProblemsSchema,
+        },
+      ),
+    runChzCodeCheck: chz.runCodeCheck,
     getShiftAggregation: (token, id, environment, level) =>
       client.request("GET", shiftAggregationPath(id, environment, level), {
         officeToken: token,

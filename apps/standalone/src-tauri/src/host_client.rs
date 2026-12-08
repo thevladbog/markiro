@@ -602,6 +602,16 @@ mod tests {
     }
 
     #[test]
+    fn code_check_summaries_fit_the_transport_url_limit() {
+        let ids = (1..=10)
+            .map(|number| format!("01046000-0000-4000-8000-{number:012}"))
+            .collect::<Vec<_>>()
+            .join("%2C");
+        let path = format!("/v1/office/chz-code-checks/production/summaries?ids={ids}");
+        assert_eq!(validate_path(&path), Ok(()));
+    }
+
+    #[test]
     fn only_host_api_paths_pass() {
         for path in [
             "/v1/device",

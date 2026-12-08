@@ -76,16 +76,73 @@ impl ChzClient {
         use_power_of_attorney: bool,
         thumbprint: &str,
     ) -> Result<TrueApiToken, SignerError> {
+        self.authenticate_for_check(inn, use_power_of_attorney, thumbprint, false)
+            .await
+    }
+
+    #[cfg(windows)]
+    pub async fn authenticate_for_check(
+        &self,
+        inn: &str,
+        use_power_of_attorney: bool,
+        thumbprint: &str,
+        silent: bool,
+    ) -> Result<TrueApiToken, SignerError> {
         let base = format!("{}/api/v3/true-api", self.origin);
+        let signer = if silent {
+            CapiSigner::silent()
+        } else {
+            CapiSigner::new()
+        };
         signer_core::trueapi::obtain_token(
             &self.http,
             &base,
             use_power_of_attorney.then_some(inn),
             TokenFormat::Uuid,
             thumbprint,
-            &CapiSigner::new(),
+            &signer,
         )
         .await
+    }
+
+    pub async fn inspect_codes(
+        &self,
+        token: &str,
+        group: &str,
+        batch: &[markiro_proto::chz_code_checks::Code],
+    ) -> Result<Vec<markiro_proto::chz_code_checks::Observation>, &'static str> {
+        let payload = batch.iter().map(|code| &code.cis).collect::<Vec<_>>();
+        let response = self
+            .http
+            .post(format!("{}/api/v3/true-api/cises/info", self.origin))
+            .bearer_auth(token)
+            .query(&[("pg", group)])
+            .json(&payload)
+            .send()
+            .await
+            .map_err(|_| "chz_unreachable")?;
+        let status = response.status().as_u16();
+        match status {
+            200 | 404 => (),
+            401 | 403 => return Err("authentication_refused"),
+            429 => return Err("chz_rate_limit"),
+            _ => return Err("chz_unreachable"),
+        }
+        let rows: CodeResponses = response.json().await.map_err(|_| "chz_invalid_response")?;
+        let rows = match rows {
+            CodeResponses::List(rows) => rows,
+            CodeResponses::One(row) => vec![row],
+        };
+        // A 404 for an unknown CI has a structured result with the requested
+        // CI. A generic HTTP 404 says nothing about an individual code.
+        if status == 404
+            && !rows
+                .iter()
+                .any(|row| row.cis_info.is_some() && row.error_number() == Some(404))
+        {
+            return Err("chz_invalid_response");
+        }
+        observations(batch, rows)
     }
 
     pub async fn submit(&self, token: &str, pg: &str, bytes: &[u8], signature: &str) -> Submission {
@@ -175,6 +232,106 @@ impl ChzClient {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum CodeResponses {
+    List(Vec<CodeResponse>),
+    One(CodeResponse),
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CodeResponse {
+    cis_info: Option<CodeInfo>,
+    error_code: Option<Value>,
+}
+
+impl CodeResponse {
+    fn error_number(&self) -> Option<i64> {
+        self.error_code
+            .as_ref()
+            .and_then(|code| code.as_i64().or_else(|| code.as_str()?.parse().ok()))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CodeInfo {
+    requested_cis: Option<String>,
+    cis: Option<String>,
+    status: Option<String>,
+    expiration_date: Option<String>,
+    expirations: Option<Vec<StorageExpiration>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StorageExpiration {
+    expiration_storage_date: Option<String>,
+}
+
+impl CodeInfo {
+    fn expiration(self) -> Option<String> {
+        self.expiration_date.or_else(|| {
+            let entries = self.expirations?;
+            let first = entries.first()?.expiration_storage_date.as_ref()?;
+            // Different storage conditions cannot be inferred from a scan.
+            entries
+                .iter()
+                .all(|entry| entry.expiration_storage_date.as_ref() == Some(first))
+                .then(|| first.clone())
+        })
+    }
+}
+
+fn observations(
+    requested: &[markiro_proto::chz_code_checks::Code],
+    rows: Vec<CodeResponse>,
+) -> Result<Vec<markiro_proto::chz_code_checks::Observation>, &'static str> {
+    use markiro_proto::chz_code_checks::Observation;
+    use std::collections::HashMap;
+    let mut by_cis: HashMap<String, Option<(CodeInfo, bool)>> = HashMap::new();
+    for row in rows {
+        let number = row.error_number();
+        if matches!(number, Some(401 | 403)) {
+            return Err("authentication_refused");
+        }
+        if number == Some(429) {
+            return Err("chz_rate_limit");
+        }
+        let Some(info) = row.cis_info else {
+            continue;
+        };
+        let Some(cis) = info.requested_cis.as_ref().or(info.cis.as_ref()).cloned() else {
+            continue;
+        };
+        let found = match row.error_code {
+            None => Some((info, false)),
+            Some(_) if number == Some(404) => Some((info, true)),
+            _ => None,
+        };
+        by_cis
+            .entry(cis)
+            .and_modify(|previous| *previous = None)
+            .or_insert(found);
+    }
+    Ok(requested
+        .iter()
+        .map(|code| {
+            let outcome = by_cis.remove(&code.cis).flatten();
+            let (status, expires_at, not_found) = outcome
+                .map(|(mut info, not_found)| (info.status.take(), info.expiration(), not_found))
+                .unwrap_or_default();
+            Observation {
+                hash: code.hash.clone(),
+                status,
+                expires_at,
+                not_found,
+            }
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -184,6 +341,82 @@ mod tests {
     };
 
     use super::*;
+
+    #[tokio::test]
+    async fn matches_code_information_even_when_results_arrive_out_of_order() {
+        use markiro_proto::chz_code_checks::Code;
+        let server = MockServer::start().await;
+        let code = |suffix: &str| Code {
+            hash: suffix.to_owned(),
+            cis: format!("010460068200001321{suffix}"),
+        };
+        let batch = [
+            code("found"),
+            code("absent"),
+            code("unavailable"),
+            code("storage"),
+        ];
+        Mock::given(method("POST"))
+            .and(path("/api/v3/true-api/cises/info"))
+            .and(header("Authorization", "Bearer synthetic"))
+            .and(query_param("pg", "milk"))
+            .and(body_json(json!(batch
+                .iter()
+                .map(|one| &one.cis)
+                .collect::<Vec<_>>())))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+                { "cisInfo": { "requestedCis": batch[1].cis }, "errorCode": "404" },
+                { "cisInfo": { "requestedCis": batch[3].cis, "status": "APPLIED", "expirations": [
+                    { "expirationStorageDate": "2032-01-02T03:04:05.000Z" },
+                    { "expirationStorageDate": "2032-02-02T03:04:05.000Z" }
+                ] } },
+                { "cisInfo": { "requestedCis": batch[0].cis, "status": "APPLIED",
+                    "expirationDate": "2031-01-02T03:04:05.000Z" } }
+            ])))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let client = ChzClient::at_origin(&server.uri()).unwrap();
+        let results = client
+            .inspect_codes("synthetic", "milk", &batch)
+            .await
+            .unwrap();
+        assert_eq!(results[0].hash, "found");
+        assert_eq!(results[0].status.as_deref(), Some("APPLIED"));
+        assert_eq!(
+            results[0].expires_at.as_deref(),
+            Some("2031-01-02T03:04:05.000Z")
+        );
+        assert!(results[1].not_found);
+        assert_eq!(results[2].status, None);
+        assert!(!results[2].not_found);
+        assert_eq!(results[3].status.as_deref(), Some("APPLIED"));
+        assert_eq!(results[3].expires_at, None);
+    }
+
+    #[tokio::test]
+    async fn accepts_a_structured_http_404_for_the_requested_code() {
+        use markiro_proto::chz_code_checks::Code;
+        let server = MockServer::start().await;
+        let batch = [Code {
+            hash: "test".into(),
+            cis: "010460068200001321test".into(),
+        }];
+        Mock::given(method("POST"))
+            .and(path("/api/v3/true-api/cises/info"))
+            .respond_with(ResponseTemplate::new(404).set_body_json(json!({
+                "cisInfo": { "requestedCis": batch[0].cis }, "errorCode": "404"
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let client = ChzClient::at_origin(&server.uri()).unwrap();
+        let results = client
+            .inspect_codes("synthetic", "milk", &batch)
+            .await
+            .unwrap();
+        assert!(results[0].not_found);
+    }
 
     #[tokio::test]
     async fn sends_the_original_document_bytes_in_the_create_envelope() {

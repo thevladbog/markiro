@@ -161,6 +161,42 @@ pub(crate) async fn chz_refresh(
     }
 }
 
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn chz_run_code_check(
+    state: tauri::State<'_, DeviceState>,
+    office_token: String,
+    shift_id: Option<Uuid>,
+    environment: Environment,
+    thumbprint: String,
+    use_power_of_attorney: bool,
+) -> Result<bool, Error> {
+    #[cfg(windows)]
+    {
+        windows::run_code_check(
+            &state,
+            &office_token,
+            shift_id,
+            environment,
+            &thumbprint,
+            use_power_of_attorney,
+        )
+        .await
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (
+            state,
+            office_token,
+            shift_id,
+            environment,
+            thumbprint,
+            use_power_of_attorney,
+        );
+        Err("windows_required".into())
+    }
+}
+
 #[cfg(any(test, windows))]
 mod api;
 
@@ -173,6 +209,105 @@ mod windows {
     use signer_core::{signer::Signer, signer_capi::CapiSigner, SignerError};
 
     use super::api::{ChzClient, Submission};
+
+    use markiro_proto::chz_code_checks::{Claim, ClaimRequest, Code, Update};
+
+    async fn post<T: Serialize>(
+        device: &DeviceState,
+        token: &str,
+        path: &str,
+        command: &T,
+    ) -> Result<HostResponse, Error> {
+        let value = serde_json::to_value(command).map_err(|_| "invalid_report")?;
+        let response = device
+            .request_within("POST", path, Some(&value), Some(token), None)
+            .await
+            .map_err(|error| error.code())?;
+        if (200..300).contains(&response.status) {
+            Ok(response)
+        } else {
+            Err(Error::Host { host: response })
+        }
+    }
+
+    pub(super) async fn run_code_check(
+        device: &DeviceState,
+        office_token: &str,
+        shift_id: Option<Uuid>,
+        environment: Environment,
+        thumbprint: &str,
+        poa: bool,
+    ) -> Result<bool, Error> {
+        static CHECK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let Ok(_check) = CHECK.try_lock() else {
+            return Ok(false);
+        };
+        let started = post(
+            device,
+            office_token,
+            "/v1/office/chz-code-checks/claim",
+            &ClaimRequest {
+                environment,
+                shift_id,
+            },
+        )
+        .await?;
+        let claim: Option<Claim> =
+            serde_json::from_value(started.body.unwrap_or(serde_json::Value::Null))
+                .map_err(|_| "invalid_response")?;
+        let Some(claim) = claim else {
+            return Ok(false);
+        };
+        let route = format!("/v1/office/chz-code-checks/{}", claim.attempt_id);
+        let execute = async {
+            if claim.total > 0 {
+                let client = ChzClient::new(environment).map_err(|_| "chz_unreachable")?;
+                let token = client
+                    .authenticate_for_check(
+                        &claim.participant_inn,
+                        poa,
+                        thumbprint,
+                        shift_id.is_none(),
+                    )
+                    .await
+                    .map_err(signing_error)?;
+                let mut after = None;
+                let mut remaining = claim.total as usize;
+                while remaining > 0 {
+                    let path = match &after {
+                        Some(hash) => format!("{route}/codes?after={hash}"),
+                        None => format!("{route}/codes"),
+                    };
+                    let codes: Vec<Code> = office_get(device, office_token, &path).await?;
+                    if codes.is_empty() || codes.len() > remaining {
+                        return Err("invalid_response".into());
+                    }
+                    let rows = client
+                        .inspect_codes(&token.token, &claim.product_group, &codes)
+                        .await?;
+                    post(device, office_token, &route, &Update::Batch { rows }).await?;
+                    remaining -= codes.len();
+                    after = codes.last().map(|code| code.hash.clone());
+                }
+            }
+            post(device, office_token, &route, &Update::Finish).await?;
+            Ok::<_, Error>(true)
+        };
+        match execute.await {
+            Ok(done) => Ok(done),
+            Err(error) => {
+                let reason = match &error {
+                    Error::Local { code } => *code,
+                    Error::Host { .. } => "host_unreachable",
+                }
+                .to_owned();
+                // A failed attempt remains retryable on the host. A source
+                // change already invalidates it and needs no failure record.
+                let _ = post(device, office_token, &route, &Update::Fail { reason }).await;
+                Err(error)
+            }
+        }
+    }
 
     pub(super) struct Office<'a> {
         device: &'a DeviceState,

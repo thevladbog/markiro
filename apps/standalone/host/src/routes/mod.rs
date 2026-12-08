@@ -5,6 +5,7 @@ pub mod backups;
 pub mod bootstrap;
 pub mod box_registry;
 pub mod changes;
+pub mod chz_code_checks;
 pub mod cloud_history;
 pub mod cloud_import;
 pub mod cloud_shifts;

@@ -100,6 +100,9 @@ async fn backfill_chz_restore_checks(pool: &SqlitePool) -> Result<(), sqlx::Erro
 }
 
 pub(crate) async fn mark_chz_after_restore(conn: &mut SqliteConnection) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE chz_code_check_sources SET generation = generation + 1")
+        .execute(&mut *conn)
+        .await?;
     // A copy may have been taken before the office started the external POST.
     sqlx::query("UPDATE chz_aggregation_reports SET post_started = 1 WHERE state = 'sending'")
         .execute(&mut *conn)

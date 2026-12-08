@@ -697,6 +697,30 @@ fn protected_routes() -> Router<AppState> {
             post(crate::routes::office_conflicts::review_conflict),
         )
         .route(
+            "/v1/office/shifts/{id}/chz-code-check/{environment}",
+            get(crate::routes::chz_code_checks::summary),
+        )
+        .route(
+            "/v1/office/shifts/{id}/chz-code-check/{environment}/problems",
+            get(crate::routes::chz_code_checks::problems),
+        )
+        .route(
+            "/v1/office/chz-code-checks/{environment}/summaries",
+            get(crate::routes::chz_code_checks::summaries),
+        )
+        .route(
+            "/v1/office/chz-code-checks/claim",
+            post(crate::routes::chz_code_checks::claim),
+        )
+        .route(
+            "/v1/office/chz-code-checks/{attempt}",
+            post(crate::routes::chz_code_checks::update),
+        )
+        .route(
+            "/v1/office/chz-code-checks/{attempt}/codes",
+            get(crate::routes::chz_code_checks::codes),
+        )
+        .route(
             "/v1/office/shifts/{id}/chz-aggregation/{environment}/{level}",
             get(crate::routes::office_chz_aggregation::get)
                 .post(crate::routes::office_chz_aggregation::record)

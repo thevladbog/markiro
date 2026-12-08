@@ -54,6 +54,46 @@ export const shiftAggregationSchema = z.object({
 
 export type ShiftAggregation = z.infer<typeof shiftAggregationSchema>;
 
+const count = z.number().int().nonnegative();
+export const chzCodeCheckSummariesSchema = z.record(
+  z.uuid(),
+  z.object({
+    state: z.enum([
+      "unchecked",
+      "queued",
+      "running",
+      "failed",
+      "incomplete",
+      "empty",
+      "problems",
+      "passed",
+    ]),
+    total: count,
+    problems: count,
+    unverified: count,
+    finishedAt: z.string().nullable(),
+    failure: z.string().nullable(),
+  }),
+);
+export type ChzCodeCheckSummary = z.infer<typeof chzCodeCheckSummariesSchema>[string];
+
+// Ten UUIDs and encoded separators fit the native host client's 512-byte URL limit.
+export const CHZ_SUMMARY_BATCH_SIZE = 10;
+export const CHZ_PROBLEMS_PAGE_SIZE = 50;
+export const chzCodeCheckProblemsSchema = z.object({
+  total: count,
+  rows: z.array(
+    z.object({
+      hash: z.string().regex(/^[0-9a-f]{64}$/u),
+      cis: z.string(),
+      status: z.string().nullable(),
+      expiresAt: z.string().nullable(),
+      reason: z.enum(["expired", "circulation", "expired_and_circulation", "not_found"]),
+    }),
+  ),
+});
+export type ChzCodeCheckProblems = z.infer<typeof chzCodeCheckProblemsSchema>;
+
 const certificatesSchema = z.array(
   z.object({
     thumbprint: z.string(),
@@ -123,6 +163,8 @@ async function command<T>(
 }
 
 export const chz = {
+  runCodeCheck: (officeToken: string, connection: ChzConnection, shiftId: string | null) =>
+    command("chz_run_code_check", { officeToken, ...connection, shiftId }, z.boolean()),
   certificates: (officeToken: string) =>
     command("chz_certificates", { officeToken }, certificatesSchema),
   checkConnection: (officeToken: string, connection: ChzConnection) =>
