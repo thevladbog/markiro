@@ -815,6 +815,28 @@ async fn external_document_sync_preserves_status_and_deduplicates_by_contour() {
     let fixture: Value =
         serde_json::from_str(include_str!("../../proto/fixtures/chz-remote-details.json")).unwrap();
     assert_eq!(record, fixture);
+
+    let mut production = payload;
+    production["environment"] = json!("production");
+    production["documents"][0]["status"] = json!("CHECKED_OK");
+    production["documents"][0]["errors"] = json!([]);
+    assert_eq!(
+        assert_post(&admin, sync, production, StatusCode::OK).await,
+        1
+    );
+    let list_path = "/v1/office/chz-documents?type=production&environment";
+    for (contour, expected) in [("sandbox", "rejected"), ("production", "registered")] {
+        let (status, list) = admin
+            .call("GET", &format!("{list_path}={contour}"), None)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{list}");
+        assert_eq!(list["total"], 1);
+        assert_eq!(list["rows"][0]["externalId"], "test-document.xml");
+        assert_eq!(list["rows"][0]["state"], expected);
+        if contour == "production" {
+            assert_ne!(list["rows"][0]["id"], doc["id"]);
+        }
+    }
 }
 
 #[tokio::test]
