@@ -305,7 +305,8 @@ pub(crate) async fn register_labels(
     revision: Option<i64>,
 ) -> Result<(), Error> {
     let rev = update_stock_labels(conn, revision).await?;
-    add_label_variants(conn, rev).await
+    add_label_variants(conn, rev).await?;
+    crate::marking_templates::register(conn, revision).await
 }
 
 /// Called before the host starts serving, including after a restored database is opened.

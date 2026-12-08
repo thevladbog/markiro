@@ -795,7 +795,7 @@ async fn the_delete_removes_every_trace_of_the_demo_data_in_one_revision() {
     assert_eq!(count(&admin.app, "SELECT COUNT(*) FROM lines").await, 2);
     assert_eq!(
         count(&admin.app, "SELECT COUNT(*) FROM label_templates").await,
-        2
+        4
     );
     assert_eq!(
         count(

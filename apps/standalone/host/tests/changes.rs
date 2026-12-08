@@ -76,7 +76,7 @@ async fn a_fresh_host_has_an_empty_feed() {
 }
 
 #[tokio::test]
-async fn after_the_wizard_the_feed_holds_the_organization_the_site_and_the_lines() {
+async fn after_the_wizard_the_feed_holds_the_templates_the_organization_the_site_and_the_lines() {
     let app = TestApp::new().await;
     let (_, key) = pair_device(&app, "station").await;
     bootstrap(&app, &key).await;
@@ -92,13 +92,26 @@ async fn after_the_wizard_the_feed_holds_the_organization_the_site_and_the_lines
 
     let (status, body) = changes(&app, &key, "?since=0").await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let mut expected: Vec<Value> = lines
+    let stock: Vec<Value> = serde_json::from_str(include_str!(
+        "../../proto/fixtures/chz-marking-templates.json"
+    ))
+    .unwrap();
+    let mut expected: Vec<Value> = stock
         .iter()
-        .map(|(id, name)| {
-            json!({ "entity": "lines", "id": id, "rev": 1, "deleted": false, "data": { "name": name, "archived": false } })
+        .map(|template| {
+            json!({
+                "entity": "label_templates", "id": template["id"], "rev": 1, "deleted": false,
+                "data": {
+                    "name": template["name"], "purpose": "product_duplicate", "enabled": true,
+                    "chzProductGroupCodes": null, "stock": true, "spec": template["spec"]
+                }
+            })
         })
         .collect();
-    // A wizard without stock templates leaves the three defaults unset.
+    expected.extend(lines.iter().map(|(id, name)| {
+        json!({ "entity": "lines", "id": id, "rev": 1, "deleted": false, "data": { "name": name, "archived": false } })
+    }));
+    // The automatic marking templates do not set any organization default.
     expected.push(json!({
         "entity": "org_profile", "id": "1", "rev": 1, "deleted": false,
         "data": {
@@ -142,10 +155,9 @@ async fn a_page_never_splits_a_revision() {
     let (_, key) = pair_device(&app, "station").await;
     bootstrap(&app, &key).await;
 
-    // Revision 1 has four records (two lines, the organization, the site),
-    // more than a page of two: it comes whole.
+    // Revision 1 has six records, more than a page of two: it comes whole.
     let (_, body) = changes(&app, &key, "?since=0&limit=2").await;
-    assert_eq!(keys(&body).len(), 4);
+    assert_eq!(keys(&body).len(), 6);
     assert_eq!(
         (body["rev"].clone(), body["hasMore"].clone()),
         (json!(1), json!(false)),

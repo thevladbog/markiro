@@ -27,6 +27,19 @@ import {
   type ChzOrderOptions,
   type CreateChzOrder,
 } from "./chz-documents.js";
+import {
+  chzOrderPrint,
+  printCodesSchema,
+  printConfirmationSchema,
+  printHistoryPath,
+  printHistorySchema,
+  type ConfirmPrint,
+  type PrintCode,
+  type PrintHistory,
+  type PrintHistoryFilters,
+  type PrintJob,
+  type PrintRange,
+} from "./chz-order-print.js";
 import { officeShiftSetsSchema, type OfficeShiftSets } from "./protocol.js";
 import {
   officeSearchRequestSchema,
@@ -569,6 +582,15 @@ export interface HostApi {
     format: "txt" | "csv",
     full: boolean,
   ) => ReturnType<typeof chzOrders.export>;
+  getChzOrderPrintHistory: (
+    token: string,
+    id: string,
+    filters?: PrintHistoryFilters,
+  ) => Promise<PrintHistory>;
+  getChzOrderPrintCodes: (token: string, id: string, range: PrintRange) => Promise<PrintCode[]>;
+  confirmChzOrderPrint: (token: string, id: string, body: ConfirmPrint) => Promise<PrintJob>;
+  recoverChzOrderPrint: typeof chzOrderPrint.recover;
+  outputChzOrderPrint: typeof chzOrderPrint.output;
   getShiftAggregation: (
     token: string,
     id: string,
@@ -1533,6 +1555,29 @@ export function createHostApi(client: HostClient): HostApi {
     refreshChzOrder: chzOrders.refresh,
     receiveChzOrder: chzOrders.receive,
     exportChzOrder: chzOrders.export,
+    getChzOrderPrintHistory: (officeToken, id, filters) =>
+      client.request("GET", printHistoryPath(id, filters), {
+        officeToken,
+        schema: printHistorySchema,
+      }),
+    getChzOrderPrintCodes: async (officeToken, id, range) => {
+      const result = await client.request(
+        "GET",
+        `/v1/office/chz-orders/${id}/codes?after=${range.first - 1}&limit=${range.quantity}`,
+        { officeToken, schema: printCodesSchema },
+      );
+      return result.codes;
+    },
+    confirmChzOrderPrint: async (officeToken, id, body) => {
+      const result = await client.request("PUT", printHistoryPath(id), {
+        officeToken,
+        body,
+        schema: printConfirmationSchema,
+      });
+      return result.job;
+    },
+    recoverChzOrderPrint: chzOrderPrint.recover,
+    outputChzOrderPrint: chzOrderPrint.output,
     getShiftAggregation: (token, id, environment, level) =>
       client.request("GET", shiftAggregationPath(id, environment, level), {
         officeToken: token,

@@ -59,6 +59,25 @@ export function fakeHostApi(overrides: Partial<FakeHostApi> = {}): FakeHostApi {
     refreshChzOrder: vi.fn<HostApi["refreshChzOrder"]>(() => unexpected("refreshChzOrder")),
     receiveChzOrder: vi.fn<HostApi["receiveChzOrder"]>(() => unexpected("receiveChzOrder")),
     exportChzOrder: vi.fn<HostApi["exportChzOrder"]>(() => unexpected("exportChzOrder")),
+    getChzOrderPrintHistory: vi.fn<HostApi["getChzOrderPrintHistory"]>(async () => ({
+      codes: [],
+      jobs: [],
+      confirmedCount: 0,
+      rangeConfirmedCount: 0,
+      firstPrintedAt: null,
+      moreCodes: false,
+      moreJobs: false,
+    })),
+    getChzOrderPrintCodes: vi.fn<HostApi["getChzOrderPrintCodes"]>(() =>
+      unexpected("getChzOrderPrintCodes"),
+    ),
+    confirmChzOrderPrint: vi.fn<HostApi["confirmChzOrderPrint"]>(() =>
+      unexpected("confirmChzOrderPrint"),
+    ),
+    recoverChzOrderPrint: vi.fn<HostApi["recoverChzOrderPrint"]>(async () => null),
+    outputChzOrderPrint: vi.fn<HostApi["outputChzOrderPrint"]>(() =>
+      unexpected("outputChzOrderPrint"),
+    ),
     getLoginBranding: vi.fn<HostApi["getLoginBranding"]>(async () => ({ logo: null })),
     getYandexBackups: vi.fn<HostApi["getYandexBackups"]>(async () => ({
       connectionGeneration: null,

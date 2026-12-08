@@ -25,6 +25,7 @@ pub mod install_windows;
 pub mod license;
 pub mod logging;
 mod lot_templates;
+mod marking_templates;
 pub mod network;
 pub mod network_profile;
 pub mod pairing_code;

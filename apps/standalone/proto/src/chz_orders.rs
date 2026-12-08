@@ -1,3 +1,5 @@
+pub mod printing;
+
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 

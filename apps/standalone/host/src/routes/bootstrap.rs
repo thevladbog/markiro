@@ -220,6 +220,9 @@ pub async fn bootstrap(
     crate::lot_templates::add_label_variants(&mut tx, Some(rev))
         .await
         .map_err(ApiError::internal)?;
+    crate::marking_templates::register(&mut tx, Some(rev))
+        .await
+        .map_err(ApiError::internal)?;
     let default_of = |purpose: TemplatePurpose| {
         defaults
             .get(&purpose)

@@ -751,6 +751,12 @@ fn protected_routes() -> Router<AppState> {
             get(crate::routes::office_chz_orders::codes),
         )
         .route(
+            "/v1/office/chz-orders/{id}/print",
+            get(crate::routes::office_chz_orders::printing::history)
+                .post(crate::routes::office_chz_orders::printing::transition)
+                .put(crate::routes::office_chz_orders::printing::confirm),
+        )
+        .route(
             "/v1/office/shifts/{id}/chz-aggregation/{environment}/{level}",
             get(crate::routes::office_chz_aggregation::get)
                 .post(crate::routes::office_chz_aggregation::record)

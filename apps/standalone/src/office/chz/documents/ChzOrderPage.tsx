@@ -3,6 +3,7 @@ import {
   Button,
   Card,
   DefinitionGrid,
+  DataTabs,
   Input,
   PageHeader,
   RadioGroup,
@@ -10,11 +11,12 @@ import {
   type DefinitionGridItem,
 } from "@markiro/ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation, useParams } from "react-router";
 import { z } from "zod";
 
+import type { PrintResult } from "../../../host/chz-order-print.js";
 import { ChzError } from "../../../host/chz-aggregation.js";
 import { civilToday } from "../../../lib/civil-date.js";
 import {
@@ -30,6 +32,12 @@ import { useOfficeQuery } from "../../office-query.js";
 import { useOfficeSession } from "../../office-session.js";
 import { LoadError, PageLoading } from "../../page-state.js";
 import { orderErrorText, readChzOrderConnection, useChzConnectionKey } from "../connection.js";
+import { ChzOrderPrintForm, printHistoryKey } from "./ChzOrderPrintForm.js";
+import {
+  ChzOrderPrintHistory,
+  type PrintHistoryView,
+  type PrintPreset,
+} from "./ChzOrderPrintHistory.js";
 import { codeDeadline, documentNumber, type CodeDeadline } from "./model.js";
 import {
   ChzState,
@@ -267,6 +275,11 @@ function OrderDetails({ order, navigation }: { order: ChzOrder; navigation: Orde
   const [remoteId, setRemoteId] = useState(navigation.remoteOrderId ?? "");
   const files = useOfficeFiles();
   const [exportOpen, setExportOpen] = useState(false);
+  const [tab, setTab] = useState<"info" | "print" | "technical">("info");
+  const [printing, setPrinting] = useState<{ preset?: PrintPreset }>();
+  const [printView, setPrintView] = useState<PrintHistoryView>("codes");
+  const [printResult, setPrintResult] = useState<PrintResult>();
+  const panelId = useId();
   const [savedFolder, setSavedFolder] = useState<SavedFolder>();
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelError, setCancelError] = useState<string>();
@@ -440,8 +453,28 @@ function OrderDetails({ order, navigation }: { order: ChzOrder; navigation: Orde
     },
     { id: "received", value: count(order.receivedCount) },
   ];
+  if (printing !== undefined) {
+    return (
+      <ChzOrderPrintForm
+        order={order}
+        preset={printing.preset}
+        onClose={() => {
+          setPrinting(undefined);
+          void client.invalidateQueries({ queryKey: printHistoryKey(order) });
+        }}
+        onResult={(result) => {
+          setPrinting(undefined);
+          setPrintResult(result);
+          setTab("print");
+          setPrintView("jobs");
+          void client.invalidateQueries({ queryKey: printHistoryKey(order) });
+        }}
+      />
+    );
+  }
   return (
     <>
+      <RegistryBack fallbackTab="order" />
       <PageHeader
         title={t("office.chzDocuments.detail.orderTitle", {
           number: documentNumber(order.id, "order"),
@@ -492,7 +525,7 @@ function OrderDetails({ order, navigation }: { order: ChzOrder; navigation: Orde
               )}
               {order.receivedCount > 0 && (
                 <Button
-                  variant={canReceive ? "secondary" : "primary"}
+                  variant="secondary"
                   icon={<OfficeIcon name="download" size={18} />}
                   disabled={busy}
                   onClick={() => {
@@ -502,6 +535,17 @@ function OrderDetails({ order, navigation }: { order: ChzOrder; navigation: Orde
                   }}
                 >
                   {t("office.chzDocuments.export.title")}
+                </Button>
+              )}
+              {order.receivedCount > 0 && (
+                <Button
+                  disabled={busy}
+                  onClick={() => {
+                    setPrintResult(undefined);
+                    setPrinting({});
+                  }}
+                >
+                  {t("office.chzDocuments.print.title")}
                 </Button>
               )}
             </div>
@@ -601,119 +645,186 @@ function OrderDetails({ order, navigation }: { order: ChzOrder; navigation: Orde
           </div>
         </Alert>
       )}
-      <DeadlineAlert deadline={deadline} />
-      <div className="chz-documents__columns">
-        <Card
-          title={t("office.chzDocuments.detail.orderInfo")}
-          titleAs="h2"
-          className="chz-documents__card"
-        >
-          <div className="chz-documents__form-block">
-            <h3>{productLabel}</h3>
-            <span className="font-mono chz-documents__muted">GTIN {order.gtin}</span>
-          </div>
-          <dl className="chz-documents__metrics">
-            {metrics.map((metric) => (
-              <div key={metric.id}>
-                <dt>{t(`office.chzDocuments.detail.metrics.${metric.id}`)}</dt>
-                <dd>{metric.value}</dd>
-              </div>
-            ))}
-          </dl>
-          <DefinitionGrid layout="rows" items={fields} />
-          <ReceiptDeadlines order={order} now={now} />
-        </Card>
-        <Card
-          title={t("office.chzDocuments.detail.orderHistory")}
-          titleAs="h2"
-          className="chz-documents__card"
-        >
-          {history.isError ? (
-            <LoadError error={history.error} onRetry={() => void history.refetch()} />
-          ) : history.isPending ? (
-            <PageLoading />
-          ) : (
-            <History entries={history.data} />
-          )}
-          {(orderState === "rejected" || orderState === "cancelled") && (
-            <div className="chz-documents__history-action">
-              <NewOrderLink
-                to={`${DOCUMENTS_PATH}/new`}
-                state={{ chzRegistry: `${DOCUMENTS_PATH}?tab=order` }}
+      <DataTabs
+        label={t("office.chzDocuments.detail.orderInfo")}
+        activeId={tab}
+        items={[
+          { id: "info", label: t("office.chzDocuments.print.info"), panelId },
+          ...(order.receivedCount > 0
+            ? [{ id: "print" as const, label: t("office.chzDocuments.print.tab"), panelId }]
+            : []),
+          { id: "technical", label: t("office.chzDocuments.technical"), panelId },
+        ]}
+        onChange={setTab}
+      />
+      <div id={panelId} role="tabpanel" className="chz-print__history">
+        {tab === "print" && (
+          <>
+            {printResult !== undefined && (
+              <Alert
+                tone={printResult.error !== null || printResult.state === "unknown" ? "warn" : "ok"}
+                title={t(`office.chzDocuments.print.states.${printResult.state}`)}
               >
-                {t("office.chzDocuments.detail.newOrder")}
-              </NewOrderLink>
+                {printResult.error !== null && (
+                  <p>
+                    {t(`office.chzDocuments.print.errors.${printResult.error}`, {
+                      defaultValue: t("office.chzDocuments.print.errors.generic"),
+                    })}
+                  </p>
+                )}
+                {printResult.savedFolder !== null && (
+                  <div className="chz-documents__actions">
+                    <span className="chz-documents__saved-path">
+                      {printResult.savedFolder.path}
+                    </span>
+                    <Button
+                      variant="secondary"
+                      size="compact"
+                      onClick={() => {
+                        const folder = printResult.savedFolder;
+                        if (folder === null) return;
+                        void files.open(folder.segments).catch(() =>
+                          setNotice({
+                            tone: "error",
+                            text: t("office.exports.files.folder_unavailable"),
+                          }),
+                        );
+                      }}
+                    >
+                      {t("office.exports.openFolder")}
+                    </Button>
+                  </div>
+                )}
+                {printResult.state === "queued" && (
+                  <p>{t("office.chzDocuments.print.queueHint")}</p>
+                )}
+              </Alert>
+            )}
+            <ChzOrderPrintHistory
+              order={order}
+              view={printView}
+              onChangeView={setPrintView}
+              onResume={(preset) => setPrinting({ preset })}
+            />
+          </>
+        )}
+        {tab === "info" && (
+          <>
+            <DeadlineAlert deadline={deadline} />
+            <div className="chz-documents__columns">
+              <Card
+                title={t("office.chzDocuments.detail.orderInfo")}
+                titleAs="h2"
+                className="chz-documents__card"
+              >
+                <div className="chz-documents__form-block">
+                  <h3>{productLabel}</h3>
+                  <span className="font-mono chz-documents__muted">GTIN {order.gtin}</span>
+                </div>
+                <dl className="chz-documents__metrics">
+                  {metrics.map((metric) => (
+                    <div key={metric.id}>
+                      <dt>{t(`office.chzDocuments.detail.metrics.${metric.id}`)}</dt>
+                      <dd>{metric.value}</dd>
+                    </div>
+                  ))}
+                </dl>
+                <DefinitionGrid layout="rows" items={fields} />
+                <ReceiptDeadlines order={order} now={now} />
+              </Card>
+              <Card
+                title={t("office.chzDocuments.detail.orderHistory")}
+                titleAs="h2"
+                className="chz-documents__card"
+              >
+                {history.isError ? (
+                  <LoadError error={history.error} onRetry={() => void history.refetch()} />
+                ) : history.isPending ? (
+                  <PageLoading />
+                ) : (
+                  <History entries={history.data} />
+                )}
+                {(orderState === "rejected" || orderState === "cancelled") && (
+                  <div className="chz-documents__history-action">
+                    <NewOrderLink
+                      to={`${DOCUMENTS_PATH}/new`}
+                      state={{ chzRegistry: `${DOCUMENTS_PATH}?tab=order` }}
+                    >
+                      {t("office.chzDocuments.detail.newOrder")}
+                    </NewOrderLink>
+                  </div>
+                )}
+              </Card>
             </div>
-          )}
-        </Card>
+          </>
+        )}
+        {tab === "technical" && (
+          <Card className="chz-documents__card">
+            <DefinitionGrid
+              layout="rows"
+              items={[
+                {
+                  id: "local",
+                  term: t("office.chzDocuments.localId"),
+                  description: order.id,
+                  mono: true,
+                },
+                {
+                  id: "attempt",
+                  term: t("office.chzDocuments.detail.attemptId"),
+                  description: order.attemptId ?? t("office.common.none"),
+                  mono: true,
+                },
+                {
+                  id: "blocks",
+                  term: t("office.chzDocuments.detail.blockCount"),
+                  description: count(order.blockIds.length),
+                  mono: true,
+                },
+                {
+                  id: "external",
+                  term: t("office.chzDocuments.detail.orderId"),
+                  description: order.orderId ?? t("office.common.none"),
+                  mono: true,
+                },
+                {
+                  id: "status",
+                  term: t("office.chzDocuments.detail.localStatus"),
+                  description: order.status,
+                  mono: true,
+                },
+                {
+                  id: "buffer",
+                  term: t("office.chzDocuments.detail.bufferStatus"),
+                  description: order.bufferStatus ?? t("office.common.none"),
+                  mono: true,
+                },
+                {
+                  id: "templateId",
+                  term: t("office.chzDocuments.detail.templateId"),
+                  description: order.templateId,
+                  mono: true,
+                },
+                {
+                  id: "productGroup",
+                  term: t("office.chzDocuments.productGroup"),
+                  description: order.productGroup,
+                  mono: true,
+                },
+                ...(order.rejectionReason === null
+                  ? []
+                  : [
+                      {
+                        id: "reason",
+                        term: t("office.chzDocuments.detail.reason"),
+                        description: order.rejectionReason,
+                      },
+                    ]),
+              ]}
+            />
+          </Card>
+        )}
       </div>
-      <Card className="chz-documents__card">
-        <details className="chz-documents__technical">
-          <summary>{t("office.chzDocuments.technical")}</summary>
-          <DefinitionGrid
-            layout="rows"
-            items={[
-              {
-                id: "local",
-                term: t("office.chzDocuments.localId"),
-                description: order.id,
-                mono: true,
-              },
-              {
-                id: "attempt",
-                term: t("office.chzDocuments.detail.attemptId"),
-                description: order.attemptId ?? t("office.common.none"),
-                mono: true,
-              },
-              {
-                id: "blocks",
-                term: t("office.chzDocuments.detail.blockCount"),
-                description: count(order.blockIds.length),
-                mono: true,
-              },
-              {
-                id: "external",
-                term: t("office.chzDocuments.detail.orderId"),
-                description: order.orderId ?? t("office.common.none"),
-                mono: true,
-              },
-              {
-                id: "status",
-                term: t("office.chzDocuments.detail.localStatus"),
-                description: order.status,
-                mono: true,
-              },
-              {
-                id: "buffer",
-                term: t("office.chzDocuments.detail.bufferStatus"),
-                description: order.bufferStatus ?? t("office.common.none"),
-                mono: true,
-              },
-              {
-                id: "templateId",
-                term: t("office.chzDocuments.detail.templateId"),
-                description: order.templateId,
-                mono: true,
-              },
-              {
-                id: "productGroup",
-                term: t("office.chzDocuments.productGroup"),
-                description: order.productGroup,
-                mono: true,
-              },
-              ...(order.rejectionReason === null
-                ? []
-                : [
-                    {
-                      id: "reason",
-                      term: t("office.chzDocuments.detail.reason"),
-                      description: order.rejectionReason,
-                    },
-                  ]),
-            ]}
-          />
-        </details>
-      </Card>
       {cancelOpen && (
         <FormDialog
           title={t("office.chzDocuments.detail.cancelTitle")}
@@ -752,7 +863,7 @@ export function ChzOrderPage() {
   });
   return (
     <div className="chz-documents">
-      <RegistryBack fallbackTab="order" />
+      {order.data === undefined && <RegistryBack fallbackTab="order" />}
       {order.isPending ? (
         <PageLoading />
       ) : order.data === undefined ? (
