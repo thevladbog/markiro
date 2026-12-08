@@ -1,0 +1,170 @@
+import { Alert, Button, Card, Checkbox, PageHeader, RowActions, Select } from "@markiro/ui";
+import { useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import {
+  chz,
+  chzConnectionSchema,
+  type ChzCertificate,
+  type ChzConnection,
+  type ChzEnvironment,
+} from "../../host/chz-aggregation.js";
+import "./chz.css";
+import { officeKeys, useOfficeQuery } from "../office-query.js";
+import { useOfficeSession } from "../office-session.js";
+import {
+  chzErrorCode,
+  readChzConnection,
+  saveChzConnection,
+  useChzConnectionKey,
+} from "./connection.js";
+
+export function ChzSettingsPage() {
+  const { t } = useTranslation();
+  const session = useOfficeSession();
+  const settingsKey = useChzConnectionKey();
+  const [values, setValues] = useState<ChzConnection>(
+    () =>
+      readChzConnection(settingsKey) ?? {
+        environment: "sandbox",
+        thumbprint: "",
+        usePowerOfAttorney: false,
+      },
+  );
+  const [certificates, setCertificates] = useState<ChzCertificate[]>();
+  const [busy, setBusy] = useState<"certificates" | "check">();
+  const [feedback, setFeedback] = useState<{ tone: "ok" | "error"; text: string }>();
+  const inFlight = useRef(false);
+  const organization = useOfficeQuery(officeKeys.org, (api, token) => api.getOrg(token));
+  const parsed = chzConnectionSchema.safeParse(values);
+  const options = (certificates ?? []).map((cert) => ({
+    value: cert.thumbprint,
+    label: t("office.chz.certificateOption", {
+      subject: cert.subject,
+      expires: new Date(cert.notAfter).toLocaleDateString("ru-RU"),
+      thumbprint: cert.thumbprint.slice(-8),
+    }),
+  }));
+  if (values.thumbprint && !options.some((option) => option.value === values.thumbprint)) {
+    options.unshift({
+      value: values.thumbprint,
+      label: t("office.chz.savedCertificate", { thumbprint: values.thumbprint.slice(-8) }),
+    });
+  }
+
+  function change(update: Partial<ChzConnection>) {
+    setValues((current) => ({ ...current, ...update }));
+    setFeedback(undefined);
+  }
+
+  async function run(kind: "certificates" | "check") {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(kind);
+    setFeedback(undefined);
+    try {
+      if (kind === "certificates") {
+        const list = await session.call(chz.certificates);
+        const usable = list.filter(
+          (cert) => cert.hasPrivateKey && Date.parse(cert.notAfter) > Date.now(),
+        );
+        setCertificates(usable);
+        if (!usable.some((cert) => cert.thumbprint === values.thumbprint))
+          change({ thumbprint: "" });
+      } else if (parsed.success) {
+        const connection = parsed.data;
+        await session.call((token) => chz.checkConnection(token, connection));
+        setFeedback({ tone: "ok", text: t("office.chz.connectionVerified") });
+      }
+    } catch (error) {
+      setFeedback({
+        tone: "error",
+        text: t("office.chz.errors." + chzErrorCode(error), {
+          defaultValue: t("office.chz.errors.generic"),
+        }),
+      });
+    } finally {
+      inFlight.current = false;
+      setBusy(undefined);
+    }
+  }
+
+  return (
+    <>
+      <PageHeader
+        title={t("office.chz.settingsTitle")}
+        description={t("office.chz.settingsSummary")}
+      />
+      <Card title={t("office.chz.connectionTitle")} titleAs="h2" className="chz-settings">
+        <form
+          className="standalone-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!parsed.success || busy !== undefined) return;
+            try {
+              saveChzConnection(settingsKey, parsed.data);
+              setFeedback({ tone: "ok", text: t("office.common.saved") });
+            } catch {
+              setFeedback({ tone: "error", text: t("office.chz.storageError") });
+            }
+          }}
+        >
+          {feedback && <Alert tone={feedback.tone}>{feedback.text}</Alert>}
+          {organization.data?.inn && (
+            <p>{t("office.chz.settingsInn", { inn: organization.data.inn })}</p>
+          )}
+          <Select<ChzEnvironment>
+            label={t("office.chz.environment")}
+            disabled={busy !== undefined}
+            value={values.environment}
+            options={[
+              { value: "sandbox", label: t("office.chz.sandbox") },
+              { value: "production", label: t("office.chz.production") },
+            ]}
+            onValueChange={(environment) => change({ environment })}
+          />
+          <Select
+            label={t("office.chz.certificate")}
+            disabled={busy !== undefined || options.length === 0}
+            value={values.thumbprint}
+            options={[{ value: "", label: t("office.chz.pickCertificate") }, ...options]}
+            onValueChange={(thumbprint) => change({ thumbprint })}
+          />
+          <div>
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={busy !== undefined}
+              onClick={() => void run("certificates")}
+            >
+              {t("office.chz.loadCertificates")}
+            </Button>
+          </div>
+          {certificates?.length === 0 && (
+            <Alert tone="warn">{t("office.chz.noCertificates")}</Alert>
+          )}
+          <Checkbox
+            label={t("office.chz.powerOfAttorney")}
+            checked={values.usePowerOfAttorney}
+            disabled={busy !== undefined}
+            onCheckedChange={(usePowerOfAttorney) => change({ usePowerOfAttorney })}
+          />
+          {busy !== undefined && <div role="status">{t("office.chz.progress." + busy)}</div>}
+          <RowActions>
+            <Button type="submit" disabled={!parsed.success || busy !== undefined}>
+              {t("office.common.save")}
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={!parsed.success || !organization.data?.inn || busy !== undefined}
+              onClick={() => void run("check")}
+            >
+              {t("office.chz.checkConnection")}
+            </Button>
+          </RowActions>
+        </form>
+      </Card>
+    </>
+  );
+}

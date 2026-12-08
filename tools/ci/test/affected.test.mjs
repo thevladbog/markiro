@@ -114,6 +114,16 @@ test("Signer UI changes include JavaScript verification and both native builds",
   ]);
 });
 
+test("the shared native signer selects Signer and Standalone builds", () => {
+  const result = classifyChangedFiles(["apps/signer/signer-core/src/signer_capi.rs"]);
+  assert.deepEqual(enabledJobs(result), [
+    "signer_rust",
+    "signer_windows_build",
+    "standalone_rust",
+    "standalone_windows_build",
+  ]);
+});
+
 test("cloud Station changes alone do not select automatic app or native checks", () => {
   for (const path of [
     "apps/station/src/App.tsx",

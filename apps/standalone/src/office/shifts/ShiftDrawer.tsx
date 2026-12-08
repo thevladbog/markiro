@@ -29,6 +29,7 @@ import type {
   ShiftStatus,
 } from "../../host/protocol.js";
 import { useCan } from "../access.js";
+import { useOfficeSession } from "../office-session.js";
 import { useTemplates } from "../catalog-queries.js";
 import { hasPlacard } from "../forms/form-data.js";
 import { BoxLink, PalletLink, PalletLinkOrOpen } from "../codes/PackLinks.js";
@@ -72,6 +73,12 @@ import { ShiftStations } from "./ShiftStations.js";
  * format: a chunk of its own, read when «Выгрузка» is first pressed, as on
  * «Смены» (a static import here would put it back into the page's chunk).
  */
+const ChzAggregationDialog = lazy(() =>
+  import("../chz/ChzAggregationDialog.js").then((module) => ({
+    default: module.ChzAggregationDialog,
+  })),
+);
+
 const ExportDialog = lazy(() =>
   import("../exports/ExportDialog.js").then((module) => ({ default: module.ExportDialog })),
 );
@@ -93,7 +100,7 @@ const PACK_PHASE = {
 /** Counts with the thousands apart by a no-break space: «1 200». */
 const UNITS = new Intl.NumberFormat("ru");
 
-type CardDialog = "export" | "close" | "reason";
+type CardDialog = "export" | "close" | "reason" | "chz";
 
 /** The sections of the drawer, in the order of its tabs. */
 export const DRAWER_TABS = [
@@ -155,6 +162,7 @@ export interface ShiftDrawerProps {
 export function ShiftDrawer({ id, onClose }: ShiftDrawerProps) {
   const { t } = useTranslation();
   const canPlan = useCan("planShifts");
+  const { user } = useOfficeSession();
   const queryClient = useQueryClient();
   const [params, setParams] = useSearchParams();
   const [dialog, setDialog] = useState<CardDialog | null>(null);
@@ -402,6 +410,15 @@ export function ShiftDrawer({ id, onClose }: ShiftDrawerProps) {
           {t("office.shifts.export")}
         </Button>
       )}
+      {user.role === "admin" &&
+        current.status === "closed" &&
+        current.mode === "aggregation" &&
+        !demo &&
+        !setAssembly && (
+          <Button variant="secondary" onClick={() => setDialog("chz")}>
+            {t("office.chz.action")}
+          </Button>
+        )}
       {canPlan && current.status === "active" && (
         <Button variant="secondary" onClick={() => setDialog("close")}>
           {t(isSharedShift(current) ? "office.shifts.closeAll" : "office.shifts.close")}
@@ -497,6 +514,11 @@ export function ShiftDrawer({ id, onClose }: ShiftDrawerProps) {
           onFormat={setPaper}
           onClose={() => setForm(null)}
         />
+      )}
+      {dialog === "chz" && (
+        <Suspense fallback={null}>
+          <ChzAggregationDialog shift={current} onClose={() => setDialog(null)} />
+        </Suspense>
       )}
       {dialog === "export" && (
         <Suspense fallback={null}>

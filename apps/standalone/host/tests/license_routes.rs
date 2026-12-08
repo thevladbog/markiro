@@ -178,6 +178,14 @@ fn the_gated_routes_are_the_ones_the_spec_names() {
         ("POST", "/v1/pairing/claim"),
         ("POST", "/v1/office/shifts"),
         ("POST", "/v1/office/shifts/{id}/close"),
+        (
+            "GET",
+            "/v1/office/shifts/{id}/chz-aggregation/{environment}/{level}",
+        ),
+        (
+            "POST",
+            "/v1/office/shifts/{id}/chz-aggregation/{environment}/{level}",
+        ),
         ("POST", "/v1/device/facts"),
         ("PUT", "/v1/office/license"),
         ("POST", "/v1/office/license/emergency"),

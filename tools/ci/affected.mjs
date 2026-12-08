@@ -242,10 +242,11 @@ function jobsForPath(path) {
     return [...appJobs.api, "verify_app_tests"];
   }
 
+  if (path.startsWith("apps/signer/signer-core/")) return [...signerJobs, ...standaloneJobs];
+
   if (path.startsWith("apps/signer/")) {
     if (
       path.startsWith("apps/signer/src-tauri/") ||
-      path.startsWith("apps/signer/signer-core/") ||
       /^apps\/signer\/Cargo\.(?:toml|lock)$/u.test(path)
     ) {
       return signerJobs;

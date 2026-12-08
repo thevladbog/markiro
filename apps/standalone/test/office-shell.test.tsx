@@ -129,11 +129,12 @@ describe("the office top bar and menu (design 2026-10)", () => {
       "SSCC",
       "Контрагенты",
       "Пользователи",
+      "Честный знак",
       "Резервные копии",
       "Информация",
     ];
     for (const label of [...operations, ...settings]) expect(labels).toContain(label);
-    expect(labels).toHaveLength(17);
+    expect(labels).toHaveLength(18);
     const lastOperation = Math.max(...operations.map((label) => labels.indexOf(label)));
     const firstSetting = Math.min(...settings.map((label) => labels.indexOf(label)));
     expect(lastOperation).toBeLessThan(firstSetting);
@@ -155,6 +156,7 @@ describe("the office top bar and menu (design 2026-10)", () => {
     const nav = await screen.findByRole("navigation", { name: "Разделы офиса" });
     expect(within(nav).queryByRole("link", { name: "Пользователи" })).toBeNull();
     expect(within(nav).queryByRole("link", { name: "Устройства" })).toBeNull();
+    expect(within(nav).queryByRole("link", { name: "Честный знак" })).toBeNull();
     expect(within(nav).getByRole("link", { name: "Резервные копии" })).toBeTruthy();
   });
 
@@ -198,6 +200,7 @@ describe("the office top bar and menu (design 2026-10)", () => {
       "/sscc",
       "/counterparties",
       "/users",
+      "/chz",
       "/backups",
       "/import",
       "/about",

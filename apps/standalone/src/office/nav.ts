@@ -111,6 +111,13 @@ export const OFFICE_NAV: readonly OfficeNavItem[] = [
     roles: ["admin"],
   },
   {
+    to: "/chz",
+    icon: "cloud",
+    labelKey: "office.chz.settingsTitle",
+    sectionKey: "office.nav.sections.service",
+    roles: ["admin"],
+  },
+  {
     to: "/backups",
     icon: "database",
     labelKey: "office.nav.backups",

@@ -1,0 +1,17 @@
+{
+  "participantInn": "7707083893",
+  "productGroup": "milk",
+  "report": {
+    "attemptId": "e750b26b-e72e-4e31-9b25-2b3030ef63d8",
+    "state": "unknown",
+    "documentId": null,
+    "status": null,
+    "updatedAt": "2026-10-10T12:00:00Z",
+    "aggregateCount": 2,
+    "participantInn": "7707083893",
+    "productGroup": "milk",
+    "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "boxesProcessed": false,
+  "lateDataAt": null
+}

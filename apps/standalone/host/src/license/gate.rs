@@ -216,6 +216,15 @@ pub const NEVER: &[(&str, &str)] = &[
     ("GET", "/v1/office/shifts/{id}/pallets"),
     ("GET", "/v1/office/shifts/{id}/export-source"),
     ("POST", "/v1/office/shifts/{id}/exports"),
+    // Filing for a closed shift follows the same license policy as its exports.
+    (
+        "GET",
+        "/v1/office/shifts/{id}/chz-aggregation/{environment}/{level}",
+    ),
+    (
+        "POST",
+        "/v1/office/shifts/{id}/chz-aggregation/{environment}/{level}",
+    ),
     ("GET", "/v1/office/export-files"),
     ("POST", "/v1/office/export-files"),
     ("GET", "/v1/office/export-files/settings"),

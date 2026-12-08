@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-// Optional release downloads and Yandex backups use direct, guarded
-// provider calls; there are no site-data or telemetry requests. Fail on
-// every new network crate until its use has been reviewed and named here.
+// Release downloads, Yandex backups and office True API operations use
+// direct, guarded provider calls. Fail on every new network crate until
+// its use has been reviewed and named here.
 
 const text = async (path) => (await readFile(path, "utf8")).replaceAll("\r\n", "\n");
 
@@ -15,19 +15,21 @@ function lockedCrates(lock) {
 
 /** Crates that speak a network protocol, resolve names or wrap sockets and TLS. */
 const NETWORK =
-  /^(?:reqwest|ureq|curl.*|isahc|surf|attohttpc|hyper.*|h2|h3.*|quinn.*|tungstenite|tokio-tungstenite|async-tungstenite|.*websocket.*|native-tls|openssl.*|hickory.*|trust-dns.*|axum.*|tower-http|tokio-rustls|rustls.*|webpki.*|socket2|mio|if-addrs|url|cookie(?!-factory$).*|ipnet|tauri-plugin-.*|tokio-native-tls|async-native-tls|sentry.*|opentelemetry.*|tonic.*|lettre|minreq|tiny_http|actix.*|warp|ssh2|git2|ws)$/u;
+  /^(?:reqwest|ureq|curl.*|isahc|surf|attohttpc|hyper.*|h2|h3.*|quinn.*|tungstenite|tokio-tungstenite|async-tungstenite|.*websocket.*|native-tls|openssl.*|hickory.*|trust-dns.*|axum.*|tower-http|tokio-rustls|rustls.*|webpki.*|socket2|mio|if-addrs|url|cookie(?!-factory$).*|ipnet|tauri-plugin-.*|tokio-native-tls|async-native-tls|sentry.*|opentelemetry.*|tonic.*|lettre|minreq|tiny_http|actix.*|warp|ssh2|git2|ws|wiremock)$/u;
 
 // What the workspace links today: the host's own HTTPS server (axum, hyper,
 // tokio-rustls), the shell's client pinned to that host (reqwest with
 // rustls; quinn and the platform verifier come with reqwest and are never
 // used: the client speaks HTTP/1.1 and HTTP/2 over a pinned certificate),
-// the optional Yandex backup client's HTTPS requests (the same reqwest stack),
+// optional Yandex backup and office True API requests (the same reqwest stack),
 // the host's listing of its own addresses (if-addrs) and the single-instance
-// plugin (a local pipe, no network).
+// plugin (a local pipe, no network). Wiremock is test-only and enables h2.
+// Cargo.lock includes both the release and test dependencies.
 const KNOWN = [
   "axum",
   "axum-core",
   "cookie",
+  "h2",
   "hyper",
   "hyper-rustls",
   "hyper-util",
@@ -51,6 +53,7 @@ const KNOWN = [
   "tower-http",
   "url",
   "webpki-root-certs",
+  "wiremock",
 ];
 
 test("cookie-factory is a binary serializer, not an HTTP cookie crate", () => {
@@ -88,9 +91,13 @@ test("no updater and no HTTP plugin in the shell, the host or the webview", asyn
   }
 });
 
-test("the guide for IT keeps its promise", async () => {
+test("the guide for IT documents the opt-in outbound paths", async () => {
+  const guide = await text("docs/runbooks/standalone-install.md");
   assert.match(
-    await text("docs/runbooks/standalone-install.md"),
-    /Исходящих соединений в интернет нет без подключения необязательных копий на Яндекс Диск или явной проверки\/скачивания обновлений в офисе/u,
+    guide,
+    /Исходящих соединений в интернет нет без подключения копий на Яндекс Диск, явной проверки или скачивания обновлений, либо действий пользователя в офисе, требующих обращения к «Честному знаку»/u,
   );
+  for (const origin of ["https://markirovka.crpt.ru", "https://markirovka.sandbox.crptech.ru"]) {
+    assert.ok(guide.includes(origin), origin);
+  }
 });

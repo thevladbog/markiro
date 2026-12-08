@@ -1,0 +1,462 @@
+use markiro_proto::chz_aggregation::{Aggregation, Environment, Level};
+use serde::Serialize;
+use signer_core::signer::CertificateSummary;
+use uuid::Uuid;
+
+use crate::device::DeviceState;
+#[cfg(windows)]
+use crate::host_client::HostResponse;
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(crate) enum Error {
+    Local {
+        code: &'static str,
+    },
+    #[cfg(windows)]
+    Host {
+        host: HostResponse,
+    },
+}
+
+impl From<&'static str> for Error {
+    fn from(code: &'static str) -> Self {
+        Self::Local { code }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ResultView {
+    http_status: Option<u16>,
+    errors: Vec<String>,
+    unrecorded_document_id: Option<String>,
+}
+
+#[tauri::command]
+pub(crate) async fn chz_certificates(
+    state: tauri::State<'_, DeviceState>,
+    office_token: String,
+) -> Result<Vec<CertificateSummary>, Error> {
+    #[cfg(windows)]
+    {
+        windows::require_office_admin(&state, &office_token).await?;
+        tauri::async_runtime::spawn_blocking(windows::certificates)
+            .await
+            .map_err(|_| "signing_failed")?
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (state, office_token);
+        Err("windows_required".into())
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn chz_check_connection(
+    state: tauri::State<'_, DeviceState>,
+    office_token: String,
+    environment: Environment,
+    thumbprint: String,
+    use_power_of_attorney: bool,
+) -> Result<(), Error> {
+    #[cfg(windows)]
+    {
+        windows::check_connection(
+            &state,
+            &office_token,
+            environment,
+            &thumbprint,
+            use_power_of_attorney,
+        )
+        .await
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (
+            state,
+            office_token,
+            environment,
+            thumbprint,
+            use_power_of_attorney,
+        );
+        Err("windows_required".into())
+    }
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn chz_submit(
+    state: tauri::State<'_, DeviceState>,
+    office_token: String,
+    shift_id: Uuid,
+    environment: Environment,
+    level: Level,
+    thumbprint: String,
+    use_power_of_attorney: bool,
+    document: Aggregation,
+    expected_late_data_at: Option<String>,
+) -> Result<ResultView, Error> {
+    #[cfg(windows)]
+    {
+        let office = windows::Office::new(&state, &office_token, shift_id, environment, level);
+        office
+            .submit(
+                thumbprint,
+                use_power_of_attorney,
+                document,
+                expected_late_data_at,
+            )
+            .await
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (
+            state,
+            office_token,
+            shift_id,
+            environment,
+            level,
+            thumbprint,
+            use_power_of_attorney,
+            document,
+            expected_late_data_at,
+        );
+        Err("windows_required".into())
+    }
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn chz_refresh(
+    state: tauri::State<'_, DeviceState>,
+    office_token: String,
+    shift_id: Uuid,
+    environment: Environment,
+    level: Level,
+    thumbprint: String,
+    use_power_of_attorney: bool,
+    document_id: Option<String>,
+) -> Result<ResultView, Error> {
+    #[cfg(windows)]
+    {
+        let office = windows::Office::new(&state, &office_token, shift_id, environment, level);
+        office
+            .refresh(thumbprint, use_power_of_attorney, document_id)
+            .await
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (
+            state,
+            office_token,
+            shift_id,
+            environment,
+            level,
+            thumbprint,
+            use_power_of_attorney,
+            document_id,
+        );
+        Err("windows_required".into())
+    }
+}
+
+#[cfg(any(test, windows))]
+mod api;
+
+#[cfg(windows)]
+mod windows {
+    use super::*;
+    use markiro_proto::chz_aggregation::{valid_document_id, valid_inn, Event, ShiftAggregation};
+    use signer_core::{signer::Signer, signer_capi::CapiSigner, SignerError};
+
+    use super::api::{ChzClient, Submission};
+
+    pub(super) struct Office<'a> {
+        device: &'a DeviceState,
+        token: &'a str,
+        route: String,
+        environment: Environment,
+    }
+
+    fn signing_error(error: SignerError) -> Error {
+        match error {
+            SignerError::CryptoProviderMissing(_) => "provider_missing",
+            SignerError::CertNotFound(_) | SignerError::CertExpired(_) => "certificate_unusable",
+            SignerError::ContainerUnavailable(_) => "container_unavailable",
+            SignerError::PinRequired => "pin_required",
+            SignerError::TrueApi(_) => "authentication_refused",
+            SignerError::Network(_) => "chz_unreachable",
+            _ => "signing_failed",
+        }
+        .into()
+    }
+
+    async fn office_get<T: serde::de::DeserializeOwned>(
+        device: &DeviceState,
+        token: &str,
+        path: &str,
+    ) -> Result<T, Error> {
+        let response = device
+            .request_within("GET", path, None, Some(token), None)
+            .await
+            .map_err(|error| error.code())?;
+        if response.status != 200 {
+            return Err(Error::Host { host: response });
+        }
+        serde_json::from_value(response.body.ok_or("invalid_response")?)
+            .map_err(|_| "invalid_response".into())
+    }
+
+    pub(super) async fn require_office_admin(
+        device: &DeviceState,
+        token: &str,
+    ) -> Result<(), Error> {
+        let user: markiro_proto::OfficeUser = office_get(device, token, "/v1/office/me").await?;
+        if user.role != markiro_proto::OfficeRole::Admin {
+            return Err("forbidden".into());
+        }
+        Ok(())
+    }
+
+    pub(super) async fn check_connection(
+        device: &DeviceState,
+        token: &str,
+        environment: Environment,
+        thumbprint: &str,
+        use_power_of_attorney: bool,
+    ) -> Result<(), Error> {
+        require_office_admin(device, token).await?;
+        let org: markiro_proto::OrgProfile = office_get(device, token, "/v1/office/org").await?;
+        let inn = org.inn.filter(|inn| valid_inn(inn)).ok_or("invalid_inn")?;
+        check_certificate(thumbprint).await?;
+        ChzClient::new(environment)
+            .map_err(|_| "chz_unreachable")?
+            .authenticate(&inn, use_power_of_attorney, thumbprint)
+            .await
+            .map_err(signing_error)?;
+        Ok(())
+    }
+
+    async fn check_certificate(thumbprint: &str) -> Result<(), Error> {
+        let thumbprint = thumbprint.to_owned();
+        tauri::async_runtime::spawn_blocking(move || require_certificate(&thumbprint))
+            .await
+            .map_err(|_| "signing_failed")?
+    }
+
+    pub(super) fn certificates() -> Result<Vec<CertificateSummary>, Error> {
+        CapiSigner::new().list_certificates().map_err(signing_error)
+    }
+
+    fn require_certificate(thumbprint: &str) -> Result<(), Error> {
+        let now = time::OffsetDateTime::now_utc();
+        let usable = certificates()?.into_iter().any(|cert| {
+            cert.thumbprint == thumbprint
+                && cert.has_private_key
+                && time::OffsetDateTime::parse(
+                    &cert.not_after,
+                    &time::format_description::well_known::Rfc3339,
+                )
+                .is_ok_and(|expires| expires > now)
+        });
+        if usable {
+            Ok(())
+        } else {
+            Err("certificate_unusable".into())
+        }
+    }
+
+    impl<'a> Office<'a> {
+        pub(super) fn new(
+            device: &'a DeviceState,
+            token: &'a str,
+            shift: Uuid,
+            environment: Environment,
+            level: Level,
+        ) -> Self {
+            Self {
+                device,
+                token,
+                environment,
+                route: format!(
+                    "/v1/office/shifts/{shift}/chz-aggregation/{}/{}",
+                    environment.as_str(),
+                    level.as_str()
+                ),
+            }
+        }
+
+        pub(super) async fn read(&self, event: Option<Event>) -> Result<ShiftAggregation, Error> {
+            let body = event
+                .map(serde_json::to_value)
+                .transpose()
+                .map_err(|_| "invalid_report")?;
+            let response = self
+                .device
+                .request_within(
+                    if body.is_some() { "POST" } else { "GET" },
+                    &self.route,
+                    body.as_ref(),
+                    Some(self.token),
+                    None,
+                )
+                .await
+                .map_err(|error| error.code())?;
+            if (200..300).contains(&response.status) {
+                let body = response.body.ok_or("invalid_response")?;
+                serde_json::from_value(body).map_err(|_| "invalid_response".into())
+            } else {
+                Err(Error::Host { host: response })
+            }
+        }
+
+        pub(super) async fn submit(
+            &self,
+            thumbprint: String,
+            use_power_of_attorney: bool,
+            document: Aggregation,
+            expected_late_data_at: Option<String>,
+        ) -> Result<ResultView, Error> {
+            let view = self.read(None).await?;
+            if view.late_data_at != expected_late_data_at {
+                return Err("stale_source".into());
+            }
+            if view.report.is_some_and(|report| report.state != "rejected") {
+                return Err("attempt_exists".into());
+            }
+            if document.participant_id != view.participant_inn
+                || !valid_inn(&view.participant_inn)
+                || view.product_group.is_empty()
+                || document.aggregation_units.is_empty()
+            {
+                return Err("invalid_report".into());
+            }
+
+            let bytes = serde_json::to_vec(&document).map_err(|_| "invalid_report")?;
+            let digest = document.digest().map_err(|_| "invalid_report")?;
+            let aggregate_count =
+                u32::try_from(document.aggregation_units.len()).map_err(|_| "invalid_report")?;
+            let client = ChzClient::new(self.environment).map_err(|_| "chz_unreachable")?;
+            check_certificate(&thumbprint).await?;
+            let token = client
+                .authenticate(&view.participant_inn, use_power_of_attorney, &thumbprint)
+                .await
+                .map_err(signing_error)?;
+            let (bytes, signature) = tauri::async_runtime::spawn_blocking(move || {
+                CapiSigner::new()
+                    .sign_detached(&thumbprint, &bytes)
+                    .map(|signature| (bytes, signature))
+            })
+            .await
+            .map_err(|_| "signing_failed")?
+            .map_err(signing_error)?;
+
+            // Commit the guard before the only outbound POST. A break after
+            // this point requires reconciliation, including a lost host reply.
+            let attempt_id = Uuid::new_v4();
+            self.read(Some(Event::Claim {
+                attempt_id,
+                participant_inn: view.participant_inn,
+                product_group: view.product_group.clone(),
+                digest,
+                aggregate_count,
+                expected_late_data_at,
+            }))
+            .await?;
+
+            let (event, http_status, errors) = match client
+                .submit(&token.token, &view.product_group, &bytes, &signature)
+                .await
+            {
+                Submission::Sent(document_id) => (
+                    Event::Sent {
+                        attempt_id,
+                        document_id,
+                    },
+                    None,
+                    vec![],
+                ),
+                Submission::Rejected {
+                    status: http_status,
+                    message,
+                } => (
+                    Event::Rejected {
+                        attempt_id,
+                        http_status,
+                    },
+                    Some(http_status),
+                    message.into_iter().collect(),
+                ),
+                Submission::Unknown => (Event::Unknown { attempt_id }, None, vec![]),
+            };
+            let remote_id = match &event {
+                Event::Sent { document_id, .. } => Some(document_id.clone()),
+                _ => None,
+            };
+            let unrecorded_document_id = match self.read(Some(event)).await {
+                Ok(_) => None,
+                // Keep the receipt visible even if the LAN host went away.
+                Err(_) if remote_id.is_some() => remote_id,
+                Err(error) => return Err(error),
+            };
+            Ok(ResultView {
+                http_status,
+                errors,
+                unrecorded_document_id,
+            })
+        }
+
+        pub(super) async fn refresh(
+            &self,
+            thumbprint: String,
+            use_power_of_attorney: bool,
+            document_id: Option<String>,
+        ) -> Result<ResultView, Error> {
+            let report = self.read(None).await?.report.ok_or("no_report")?;
+            if report.state == "rejected" {
+                return Err("no_report".into());
+            }
+            let recovery = report.document_id.is_none();
+            let id = report
+                .document_id
+                .or(document_id)
+                .filter(|value| valid_document_id(value))
+                .ok_or("invalid_document_id")?;
+            let client = ChzClient::new(self.environment).map_err(|_| "chz_unreachable")?;
+            let token = client
+                .authenticate(&report.participant_inn, use_power_of_attorney, &thumbprint)
+                .await
+                .map_err(signing_error)?;
+            let remote = client
+                .document(&token.token, &report.product_group, &id, recovery)
+                .await
+                .map_err(Error::from)?;
+
+            if remote.number != id
+                || remote.kind != "AGGREGATION_DOCUMENT"
+                || remote.sender_inn != report.participant_inn
+                || (recovery
+                    && remote
+                        .body
+                        .and_then(|body| serde_json::from_value::<Aggregation>(body).ok())
+                        .and_then(|body| body.digest().ok())
+                        .as_deref()
+                        != Some(report.digest.as_str()))
+            {
+                return Err("document_mismatch".into());
+            }
+            self.read(Some(Event::Status {
+                attempt_id: report.attempt_id,
+                document_id: id,
+                status: remote.status,
+            }))
+            .await?;
+            Ok(ResultView {
+                http_status: None,
+                errors: remote.errors,
+                unrecorded_document_id: None,
+            })
+        }
+    }
+}

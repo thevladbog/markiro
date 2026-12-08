@@ -1380,25 +1380,30 @@ describe.skipIf(!ready)("station-scans e2e", () => {
       const apiKey = await deviceKey(agent);
       const shiftId = await openShift(agent);
 
-      // Thirty distinct months -- comfortably past
-      // MAX_DISTINCT_MONTHS_PER_BATCH (24, see station-scans.service.ts).
-      // 30 CONSECUTIVE months ending 5 months ago (via monthsAgoUTC's
-      // month-rollover, same as Date.UTC's), so every one of them stays
-      // safely inside the absolute timestamp window (3 years / 36 months) --
-      // this test must be rejected by the MONTH CAP, not the window check,
-      // and a fixed historical year (like the old 2010 fixture, or
-      // partitions.test.ts's 2001-01) can no longer be used for that: the
-      // window is anchored to "now", so a fixed date would eventually rotate
-      // outside it as real time passes. Ending 5 months back (not 0) keeps
-      // every target month away from the scheduled job's proactively
-      // maintained {current, next} pair, so none of them could already have
-      // a partition from unrelated activity.
-      const MONTH_COUNT = 30;
-      const items = Array.from({ length: MONTH_COUNT }, (_, i) =>
-        item(shiftId, i + 1, {
-          scannedAt: monthsAgoUTC(34 - i).toISOString(),
-        }),
+      // Keep all 30 distinct months inside the timestamp window and away
+      // from the scheduler's current- and next-month partitions.
+      const months = Array.from({ length: 30 }, (_, i) => monthsAgoUTC(34 - i));
+      const items = months.map((month, i) =>
+        item(shiftId, i + 1, { scannedAt: month.toISOString() }),
       );
+      const partitionNames = months.flatMap((month) => [
+        partitionName("scan_events", month),
+        partitionName("codes", month),
+      ]);
+      const partitionList = sql.join(
+        partitionNames.map((name) => sql`${name}`),
+        sql`, `,
+      );
+      // Earlier tests can already have created a partition in this range.
+      const readPartitions = () =>
+        db.execute(sql`
+          SELECT c.relname
+          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+          WHERE c.relname IN (${partitionList}) AND n.nspname = current_schema()
+          ORDER BY c.relname
+        `);
+      const partitionsBefore = (await readPartitions()).rows;
+      expect(partitionsBefore.length).toBeLessThan(partitionNames.length);
 
       const res = await request(app!.getHttpServer())
         .post("/station/scans")
@@ -1410,17 +1415,7 @@ describe.skipIf(!ready)("station-scans e2e", () => {
       expect(await scanEventsCount(tenantId, shiftId)).toBe(0);
       expect(await codesCount(tenantId, shiftId)).toBe(0);
 
-      // The stronger proof of "no lock storm": not one of these months' scan
-      // partitions was created, even though ensuring THIS rejection didn't
-      // just accidentally still create a couple before the count check.
-      for (let i = 0; i < MONTH_COUNT; i++) {
-        const name = partitionName("scan_events", monthsAgoUTC(34 - i, 1));
-        const exists = await db.execute(
-          sql`SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-              WHERE c.relname = ${name} AND n.nspname = current_schema()`,
-        );
-        expect(exists.rows).toHaveLength(0);
-      }
+      expect((await readPartitions()).rows).toEqual(partitionsBefore);
     },
   );
 

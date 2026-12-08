@@ -6,6 +6,7 @@ import {
   gismtAggregationBoxLineCount,
   gismtAggregationPalletLineCount,
   renderGismtAggregationXml,
+  buildGismtTransportAggregation,
 } from "../src/gismt-aggregation.js";
 
 const decoder = new TextDecoder();
@@ -247,5 +248,45 @@ describe("GISMT aggregation XML pallets", () => {
         pallets: [{ sscc: palletA, boxSsccs: ["not-an-sscc"] }],
       }),
     ).toThrow(new GismtAggregationError("INVALID_SSCC"));
+  });
+});
+
+describe("True API transport aggregation", () => {
+  const box = "046800899000256001";
+  const pallet = "146800899000256002";
+
+  it("uses identification codes without crypto tails and preserves JSON punctuation", () => {
+    expect(
+      buildGismtTransportAggregation("9705119097", [{ sscc: box, codes: [km] }], "boxes"),
+    ).toEqual({
+      participantId: "9705119097",
+      aggregationUnits: [
+        {
+          unitSerialNumber: "00046800899000256001",
+          unitSerialNumberType: "BOX",
+          aggregationType: "AGGREGATION",
+          sntins: ["010468008990001721SERIAL-A"],
+        },
+      ],
+    });
+  });
+
+  it("uses box SSCCs as pallet contents", () => {
+    const result = buildGismtTransportAggregation(
+      "9705119097",
+      [{ sscc: pallet, codes: [box] }],
+      "pallets",
+    );
+    expect(result.aggregationUnits[0]?.sntins).toEqual(["00046800899000256001"]);
+  });
+
+  it("refuses duplicate identification codes after stripping the crypto tail", () => {
+    expect(() =>
+      buildGismtTransportAggregation(
+        "9705119097",
+        [{ sscc: box, codes: [km, km.replace("crypto", "other")] }],
+        "boxes",
+      ),
+    ).toThrow("repeated aggregate or contents");
   });
 });

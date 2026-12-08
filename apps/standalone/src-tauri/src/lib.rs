@@ -2,6 +2,7 @@
 //! network requests itself: every call to the host goes through commands
 //! here, so certificate checks and the device key stay in Rust.
 
+mod chz_aggregation;
 pub mod connection;
 pub mod device;
 pub mod device_config;
@@ -381,6 +382,10 @@ pub fn invoke_handler<R: tauri::Runtime>(
         host_local_pair,
         host_claim,
         host_request,
+        chz_aggregation::chz_certificates,
+        chz_aggregation::chz_check_connection,
+        chz_aggregation::chz_submit,
+        chz_aggregation::chz_refresh,
         device_select_line,
         device_refresh,
         device_forget,

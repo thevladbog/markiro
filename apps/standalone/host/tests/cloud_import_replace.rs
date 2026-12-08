@@ -388,7 +388,8 @@ async fn issued_sscc_ranges_and_shift_number_floors_survive_the_business_wipe() 
 #[tokio::test]
 async fn replacement_removes_real_floor_facts_and_reassigns_preserved_devices_by_line_name() {
     use support::app::{
-        accepted, box_id, fact, instant, ok_scan, open_floor, receipts, record_id, shift_setup,
+        accepted, box_id, close_from_office, fact, instant, ok_scan, open_floor, receipts,
+        record_id, shift_setup,
     };
     let mut a = admin().await;
     backups(&mut a);
@@ -404,6 +405,29 @@ async fn replacement_removes_real_floor_facts_and_reassigns_preserved_devices_by
         receipts(&a.app, &a.key, &[scan.clone()]).await,
         vec![accepted(&record_id(1))]
     );
+    close_from_office(&a, &floor.shift, "Партия завершена").await;
+    let route = format!(
+        "/v1/office/shifts/{}/chz-aggregation/sandbox/boxes",
+        floor.shift
+    );
+    let (status, profile) = a.call("GET", &route, None).await;
+    assert_eq!(status, StatusCode::OK, "{profile}");
+    let attempt = uuid::Uuid::new_v4();
+    let (status, view) = a.call("POST", &route, Some(json!({
+        "event": "claim", "attemptId": attempt, "productGroup": profile["productGroup"],
+        "participantInn": profile["participantInn"], "digest": "a".repeat(64), "aggregateCount": 1,
+    }))).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    let (status, view) = a
+        .call(
+            "POST",
+            &route,
+            Some(json!({
+                "event": "sent", "attemptId": attempt, "documentId": "CHZ_123",
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
     let before = host_revision(&a.app).await;
     let (status, done) = a
         .call(
@@ -415,6 +439,7 @@ async fn replacement_removes_real_floor_facts_and_reassigns_preserved_devices_by
     assert_eq!(status, StatusCode::OK, "{done}");
     for table in [
         "shifts",
+        "chz_aggregation_reports",
         "scans",
         "code_owners",
         "boxes",
@@ -455,6 +480,13 @@ async fn replacement_removes_real_floor_facts_and_reassigns_preserved_devices_by
             .await
             .unwrap(),
         floor.shift
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, String>("SELECT document_id FROM chz_aggregation_reports")
+            .fetch_one(&old)
+            .await
+            .unwrap(),
+        "CHZ_123"
     );
     old.close().await;
     let assigned: String = sqlx::query_scalar("SELECT line_id FROM devices WHERE id=?")

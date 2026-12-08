@@ -600,3 +600,5 @@ export type {
   StandaloneUnfSource,
   StandaloneExportSet,
 } from "./standalone-exports.js";
+
+export { buildGismtTransportAggregation } from "./gismt-aggregation.js";

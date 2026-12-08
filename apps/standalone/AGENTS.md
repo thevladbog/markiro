@@ -7337,8 +7337,10 @@ either; a file log is stage 5.
 
 ## Verification
 
-- `cargo fmt --manifest-path apps/standalone/Cargo.toml --all -- --check` —
-  the workspace is rustfmt-clean and CI enforces it.
+- CI checks Rust formatting with
+  `cargo fmt --manifest-path apps/standalone/Cargo.toml -p markiro-proto -p markiro-host -p markiro-standalone -p markiro-loadtest -p markiro-backup-cloud -- --check`.
+  Listing the members keeps the check scoped to Autonom. The `--all` option also
+  includes the Signer workspace through the local dependency.
 - `cargo test --manifest-path apps/standalone/Cargo.toml --workspace`. The
   Tauri crate needs `apps/standalone/dist`: build the webview first with
   `pnpm turbo run build --filter='@markiro/standalone...'`.

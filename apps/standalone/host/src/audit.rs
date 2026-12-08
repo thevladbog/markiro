@@ -127,6 +127,7 @@ pub mod actions {
     /// The office saved the files of a shift's or a pallet's export (plan
     /// ЧЗ); nothing else changed.
     pub const SHIFT_EXPORT: &str = "shift.export";
+    pub const CHZ_AGGREGATION: &str = "chz.aggregation";
     /// The office stored a file it generated on the host (migration `0029`):
     /// a part of an export, a disaggregation file or a printed form. The
     /// target is what the file belongs to; the details name the file, never
