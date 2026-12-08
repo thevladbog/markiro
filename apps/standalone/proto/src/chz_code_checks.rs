@@ -23,7 +23,7 @@ pub struct Claim {
 }
 
 #[derive(Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ClaimRequest {
     pub environment: Environment,
     pub shift_id: Option<Uuid>,
@@ -56,7 +56,7 @@ impl Reason {
 }
 
 #[derive(Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Observation {
     pub hash: String,
     pub status: Option<String>,
@@ -69,11 +69,12 @@ pub struct Observation {
 #[serde(
     tag = "event",
     rename_all = "snake_case",
-    rename_all_fields = "camelCase"
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
 )]
 pub enum Update {
     Batch { rows: Vec<Observation> },
-    Finish,
+    Finish {},
     Fail { reason: String },
 }
 
@@ -107,9 +108,23 @@ pub struct ProblemsPage {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::{from_value, to_value, Value};
+    use serde_json::{from_value, json, to_value, Value};
 
     use super::*;
+
+    #[test]
+    fn requests_reject_unknown_fields() {
+        let hash = "a".repeat(64);
+        assert!(from_value::<ClaimRequest>(json!({
+            "environment": "sandbox", "shiftID": "e750b26b-e72e-4e31-9b25-2b3030ef63d8"
+        }))
+        .is_err());
+        assert!(from_value::<Update>(json!({ "event": "finish", "rows": [] })).is_err());
+        assert!(from_value::<Update>(json!({
+            "event": "batch", "rows": [{"hash": hash, "expiresAT": "2026-12-08T12:00:00Z"}]
+        }))
+        .is_err());
+    }
 
     #[test]
     fn code_check_wire_contract_matches_shared_fixtures() {

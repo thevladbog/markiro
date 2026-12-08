@@ -200,6 +200,37 @@ pub(crate) async fn chz_run_code_check(
 #[cfg(any(test, windows))]
 mod api;
 
+#[cfg(any(test, windows))]
+fn document_requires_body(view: &markiro_proto::chz_aggregation::ShiftAggregation) -> bool {
+    view.restore_check_required
+        || view
+            .report
+            .as_ref()
+            .is_none_or(|report| report.document_id.is_none() || report.needs_document_body)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn refresh_reads_the_linked_document_body_when_restored() {
+        let mut wire: serde_json::Value =
+            serde_json::from_str(include_str!("../../proto/fixtures/chz-aggregation.json"))
+                .unwrap();
+        wire["report"]["state"] = json!("submitted");
+        wire["report"]["documentId"] = json!("CHZ_123");
+        let ordinary = serde_json::from_value(wire.clone()).unwrap();
+        assert!(!document_requires_body(&ordinary));
+
+        wire["restoreCheckRequired"] = json!(true);
+        let restored = serde_json::from_value(wire).unwrap();
+        assert!(document_requires_body(&restored));
+    }
+}
+
 #[cfg(windows)]
 mod windows {
     use super::*;
@@ -290,7 +321,7 @@ mod windows {
                     after = codes.last().map(|code| code.hash.clone());
                 }
             }
-            post(device, office_token, &route, &Update::Finish).await?;
+            post(device, office_token, &route, &Update::Finish {}).await?;
             Ok::<_, Error>(true)
         };
         match execute.await {
@@ -551,19 +582,16 @@ mod windows {
             document_id: Option<String>,
         ) -> Result<ResultView, Error> {
             let view = self.read(None).await?;
+            let need_body = document_requires_body(&view);
             let report = view.report.filter(|report| report.state != "rejected");
-            if report.as_ref().is_some_and(|report| report.can_release)
-                || (report.is_none() && !view.restore_check_required)
+            if !view.restore_check_required
+                && report.as_ref().is_none_or(|report| report.can_release)
             {
                 return Err("no_report".into());
             }
             let stored_id = report
                 .as_ref()
                 .and_then(|report| report.document_id.as_deref());
-            let need_body = stored_id.is_none()
-                || report
-                    .as_ref()
-                    .is_some_and(|report| report.needs_document_body);
             let id = stored_id
                 .or(document_id.as_deref())
                 .filter(|value| valid_document_id(value))

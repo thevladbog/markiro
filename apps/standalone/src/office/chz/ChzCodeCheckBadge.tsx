@@ -141,6 +141,7 @@ export function ChzCodeCheckBadge({
               left: position.left,
               translate: position.above ? "0 -100%" : undefined,
             }}
+            onClick={(event) => event.stopPropagation()}
             onMouseEnter={clearHide}
             onMouseLeave={delayHide}
             onBlur={(event) => {

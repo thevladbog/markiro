@@ -313,12 +313,13 @@ async fn insert_report(
     current: &ShiftAggregation,
     preview: &Preview,
     at: &str,
+    post_started: bool,
 ) -> Result<(), ApiError> {
     sqlx::query(
         "INSERT INTO chz_aggregation_reports
          (attempt_id, shift_id, environment, level, participant_inn, product_group, digest,
           aggregate_count, state, updated_at, post_started, box_ssccs)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'sending', ?, 0, ?)",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'sending', ?, ?, ?)",
     )
     .bind(id.to_string())
     .bind(key.0.to_string())
@@ -329,6 +330,7 @@ async fn insert_report(
     .bind(&preview.digest)
     .bind(i64::try_from(preview.document.aggregation_units.len()).map_err(ApiError::internal)?)
     .bind(at)
+    .bind(post_started)
     .bind(box_serials(key.2, &preview.document)?)
     .execute(conn)
     .await
@@ -353,9 +355,16 @@ pub async fn record(
     let change: Change = match event {
         Event::Reserve {
             attempt_id,
-            participant_inn,
-            product_group,
-            digest,
+            ref participant_inn,
+            ref product_group,
+            ref digest,
+        }
+        | Event::Claim {
+            attempt_id,
+            ref participant_inn,
+            ref product_group,
+            ref digest,
+            ..
         } => {
             allow_post(&mut tx, &current).await?;
             if current
@@ -366,16 +375,43 @@ pub async fn record(
                 return Err(conflict("chz_aggregation"));
             }
             let preview = prepare(&mut tx, key, &current.product_group, true).await?;
-            if preview.digest != digest
-                || current.product_group != product_group
-                || current.participant_inn != participant_inn
+            if &preview.digest != digest
+                || &current.product_group != product_group
+                || &current.participant_inn != participant_inn
             {
                 return Err(conflict("chz_stale_source"));
             }
-            insert_report(&mut tx, key, attempt_id, &current, &preview, &at).await?;
+            // The previous office build treats a successful claim as the
+            // permission to POST. Persist that permission in this transaction.
+            let state = if let Event::Claim {
+                aggregate_count,
+                ref expected_late_data_at,
+                ..
+            } = event
+            {
+                if u32::try_from(preview.document.aggregation_units.len()).ok()
+                    != Some(aggregate_count)
+                    || &current.late_data_at != expected_late_data_at
+                {
+                    return Err(conflict("chz_stale_source"));
+                }
+                "sending"
+            } else {
+                "reserved"
+            };
+            insert_report(
+                &mut tx,
+                key,
+                attempt_id,
+                &current,
+                &preview,
+                &at,
+                state == "sending",
+            )
+            .await?;
             (
                 Some(attempt_id),
-                "reserved",
+                state,
                 Outcome::Ok,
                 json!({
                     "aggregateCount": preview.document.aggregation_units.len()
@@ -409,18 +445,32 @@ pub async fn record(
                 .bind(&at).bind(attempt_id.to_string()).execute(&mut *tx).await.map_err(ApiError::internal)?;
             (Some(attempt_id), "released", Outcome::Ok, json!({}))
         }
-        Event::ConfirmNoDocument => {
-            if !current.restore_check_required
-                || current
-                    .report
-                    .as_ref()
-                    .is_some_and(|r| r.state != "rejected")
-            {
+        Event::ConfirmNoDocument { attempt_id } => {
+            if !current.restore_check_required {
                 return Err(conflict("chz_restore_check"));
+            }
+            match (attempt_id, current.report.as_ref()) {
+                (Some(id), Some(report))
+                    if report.attempt_id == id
+                        && matches!(report.state.as_str(), "sending" | "unknown")
+                        && report.document_id.is_none() =>
+                {
+                    sqlx::query(
+                        "UPDATE chz_aggregation_reports SET state = 'rejected', updated_at = ? WHERE attempt_id = ?",
+                    )
+                    .bind(&at)
+                    .bind(id.to_string())
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(ApiError::internal)?;
+                }
+                (None, None) => {}
+                (None, Some(report)) if report.state == "rejected" => {}
+                _ => return Err(conflict("chz_restore_check")),
             }
             finish_restore_check(&mut tx, key).await?;
             (
-                None,
+                attempt_id,
                 "restore_no_document_confirmed",
                 Outcome::Ok,
                 json!({}),
@@ -437,7 +487,7 @@ pub async fn record(
             let digest = document.digest().map_err(ApiError::internal)?;
             let id = if let Some(id) = attempt_id {
                 let report = attempt(&current, id)?;
-                if report.can_release
+                if (report.can_release && !current.restore_check_required)
                     || report.state == "rejected"
                     || report.digest != digest
                     || report.participant_inn != document.participant_id
@@ -474,7 +524,7 @@ pub async fn record(
                     return Err(conflict("chz_document_mismatch"));
                 }
                 let id = Uuid::new_v4();
-                insert_report(&mut tx, key, id, &current, &preview, &at).await?;
+                insert_report(&mut tx, key, id, &current, &preview, &at, true).await?;
                 id
             };
             sqlx::query(
@@ -544,6 +594,16 @@ pub async fn record(
             let report = attempt(&current, id)?;
             if report.can_release {
                 return Err(conflict("chz_aggregation"));
+            }
+            if status.is_some()
+                && (report.document_id != document_id
+                    || report.needs_document_body
+                    || current.restore_check_required)
+            {
+                return Err(ApiError::conflict(
+                    "chz_document_verification_required",
+                    "upgrade the office application to verify the report body",
+                ));
             }
             if report.state == new_state
                 && report.document_id == document_id

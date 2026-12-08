@@ -129,20 +129,25 @@ impl ChzClient {
             _ => return Err("chz_unreachable"),
         }
         let rows: CodeResponses = response.json().await.map_err(|_| "chz_invalid_response")?;
-        let rows = match rows {
-            CodeResponses::List(rows) => rows,
-            CodeResponses::One(row) => vec![row],
+        let (rows, single) = match rows {
+            CodeResponses::List(rows) => (rows, false),
+            CodeResponses::One(row) => (vec![row], true),
         };
         // A 404 for an unknown CI has a structured result with the requested
         // CI. A generic HTTP 404 says nothing about an individual code.
         if status == 404
-            && !rows
-                .iter()
-                .any(|row| row.cis_info.is_some() && row.error_number() == Some(404))
+            && !rows.iter().any(|row| {
+                row.error_number() == Some(404)
+                    && row
+                        .cis_info
+                        .as_ref()
+                        .and_then(CodeInfo::correlation_cis)
+                        .is_some_and(|cis| batch.iter().any(|code| code.cis == cis))
+            })
         {
             return Err("chz_invalid_response");
         }
-        observations(batch, rows)
+        observations(batch, rows, single)
     }
 
     pub async fn submit(&self, token: &str, pg: &str, bytes: &[u8], signature: &str) -> Submission {
@@ -271,6 +276,10 @@ struct StorageExpiration {
 }
 
 impl CodeInfo {
+    fn correlation_cis(&self) -> Option<&str> {
+        self.requested_cis.as_deref().or(self.cis.as_deref())
+    }
+
     fn expiration(self) -> Option<String> {
         self.expiration_date.or_else(|| {
             let entries = self.expirations?;
@@ -287,6 +296,7 @@ impl CodeInfo {
 fn observations(
     requested: &[markiro_proto::chz_code_checks::Code],
     rows: Vec<CodeResponse>,
+    single: bool,
 ) -> Result<Vec<markiro_proto::chz_code_checks::Observation>, &'static str> {
     use markiro_proto::chz_code_checks::Observation;
     use std::collections::HashMap;
@@ -302,7 +312,7 @@ fn observations(
         let Some(info) = row.cis_info else {
             continue;
         };
-        let Some(cis) = info.requested_cis.as_ref().or(info.cis.as_ref()).cloned() else {
+        let Some(cis) = info.correlation_cis().map(str::to_owned) else {
             continue;
         };
         let found = match row.error_code {
@@ -314,6 +324,11 @@ fn observations(
             .entry(cis)
             .and_modify(|previous| *previous = None)
             .or_insert(found);
+    }
+    // An object envelope can deserialize without containing a code result.
+    // Arrays can legitimately omit entries from a larger request.
+    if single && !requested.iter().any(|code| by_cis.contains_key(&code.cis)) {
+        return Err("chz_invalid_response");
     }
     Ok(requested
         .iter()
@@ -341,6 +356,27 @@ mod tests {
     };
 
     use super::*;
+
+    const REQUESTED_CIS: &str = "010460068200001321test";
+
+    async fn inspect_single_code(
+        status: u16,
+        response: Value,
+    ) -> Result<Vec<markiro_proto::chz_code_checks::Observation>, &'static str> {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/v3/true-api/cises/info"))
+            .respond_with(ResponseTemplate::new(status).set_body_json(response))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let client = ChzClient::at_origin(&server.uri()).unwrap();
+        let batch = [markiro_proto::chz_code_checks::Code {
+            hash: "test".into(),
+            cis: REQUESTED_CIS.into(),
+        }];
+        client.inspect_codes("synthetic", "milk", &batch).await
+    }
 
     #[tokio::test]
     async fn matches_code_information_even_when_results_arrive_out_of_order() {
@@ -396,26 +432,47 @@ mod tests {
 
     #[tokio::test]
     async fn accepts_a_structured_http_404_for_the_requested_code() {
-        use markiro_proto::chz_code_checks::Code;
-        let server = MockServer::start().await;
-        let batch = [Code {
-            hash: "test".into(),
-            cis: "010460068200001321test".into(),
-        }];
-        Mock::given(method("POST"))
-            .and(path("/api/v3/true-api/cises/info"))
-            .respond_with(ResponseTemplate::new(404).set_body_json(json!({
-                "cisInfo": { "requestedCis": batch[0].cis }, "errorCode": "404"
-            })))
-            .expect(1)
-            .mount(&server)
-            .await;
-        let client = ChzClient::at_origin(&server.uri()).unwrap();
-        let results = client
-            .inspect_codes("synthetic", "milk", &batch)
-            .await
-            .unwrap();
+        let results = inspect_single_code(
+            404,
+            json!({ "cisInfo": { "requestedCis": REQUESTED_CIS }, "errorCode": "404" }),
+        )
+        .await
+        .unwrap();
         assert!(results[0].not_found);
+    }
+
+    #[tokio::test]
+    async fn rejects_a_structured_http_404_for_a_different_code() {
+        let result = inspect_single_code(
+            404,
+            json!([{
+                "cisInfo": { "requestedCis": "010460068200001321other", "cis": REQUESTED_CIS },
+                "errorCode": "404"
+            }, {
+                "cisInfo": { "requestedCis": REQUESTED_CIS, "status": "APPLIED" }
+            }]),
+        )
+        .await;
+        assert!(matches!(result, Err("chz_invalid_response")));
+    }
+
+    #[tokio::test]
+    async fn rejects_an_http_200_error_envelope_without_a_code_result() {
+        let result =
+            inspect_single_code(200, json!({ "errorMessage": "service unavailable" })).await;
+        assert!(matches!(result, Err("chz_invalid_response")));
+    }
+
+    #[tokio::test]
+    async fn accepts_an_http_200_object_with_a_result_for_the_requested_code() {
+        let results = inspect_single_code(
+            200,
+            json!({ "cisInfo": { "cis": REQUESTED_CIS, "status": "APPLIED" } }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(results[0].status.as_deref(), Some("APPLIED"));
+        assert!(!results[0].not_found);
     }
 
     #[tokio::test]

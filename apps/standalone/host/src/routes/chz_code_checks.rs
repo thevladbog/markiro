@@ -309,7 +309,8 @@ pub async fn claim(
               OR (c.state='running' AND c.lease_until<=?3)
               OR (c.state='failed' AND (c.lease_until<=?3 OR ?2 IS NOT NULL))
               OR (c.state='done' AND ?2 IS NOT NULL))
-         ORDER BY s.closed_at, s.id LIMIT 1",
+         ORDER BY CASE WHEN c.generation IS NULL OR c.generation<>src.generation THEN 0 ELSE 1 END,
+                  s.closed_at, s.id LIMIT 1",
     ).bind(input.environment.as_str()).bind(&selected).bind(format_timestamp(now))
     .fetch_optional(&mut *tx).await.map_err(ApiError::internal)?;
     let Some(c) = candidate else {
@@ -464,7 +465,7 @@ pub async fn update(
                 .map_err(ApiError::internal)?;
             None
         }
-        Update::Finish => {
+        Update::Finish {} => {
             let count: i64 = sqlx::query_scalar(
                 "SELECT COUNT(*) FROM chz_code_check_results WHERE attempt_id=?",
             )

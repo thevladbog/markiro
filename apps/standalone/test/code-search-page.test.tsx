@@ -425,6 +425,63 @@ describe("«Поиск кодов» in the office", () => {
     });
   }
 
+  it("keeps the linked shift and contour when changing filters and pages for the same shift", async () => {
+    freezeToday();
+    const value = session();
+    cappedPages(value);
+    const shiftId = "00000000-0000-4000-8000-000000000022";
+    renderOffice(value, {
+      initialPath: `/codes?shift=OCT26-022&shiftId=${shiftId}&source=local&environment=sandbox`,
+    });
+    const problemParams = () => {
+      const href = screen.getByRole("link", { name: "С проблемами ЧЗ" }).getAttribute("href");
+      return new URL(href ?? "", "https://office.example").searchParams;
+    };
+    const expectLinkedShift = () => {
+      expect(problemParams().get("shiftId")).toBe(shiftId);
+      expect(problemParams().get("environment")).toBe("sandbox");
+    };
+
+    await screen.findByText("Показано 1–10 из 10 000");
+    fireEvent.click(screen.getByRole("radio", { name: "Сегодня" }));
+    await screen.findByText("Показано 1–10 из 10 000");
+    expectLinkedShift();
+
+    pickDate("Сканирован с", "8 октября 2026");
+    fireEvent.click(screen.getByRole("button", { name: "Найти" }));
+    await screen.findByText("Показано 1–10 из 10 000");
+    expectLinkedShift();
+
+    fireEvent.click(screen.getByRole("radio", { name: "Все" }));
+    const pager = await screen.findByRole("navigation", { name: "Страницы результатов" });
+    expectLinkedShift();
+
+    fireEvent.click(within(pager).getByRole("button", { name: "Вперёд" }));
+    await screen.findByText("Показано 11–20 из 10 000");
+    expectLinkedShift();
+
+    chooseText("Строк на странице: Найденные коды", "100");
+    await screen.findByText("Показано 1–100 из 10 000");
+    expectLinkedShift();
+  });
+
+  it("clears the linked shift when applying a different shift criterion", async () => {
+    const value = session();
+    value.api.searchCodeRegistry.mockResolvedValue({ ...PAGE, items: [], total: 0 });
+    renderOffice(value, {
+      initialPath: "/codes?shift=OCT26-022&shiftId=00000000-0000-4000-8000-000000000022",
+    });
+    await screen.findByRole("link", { name: "С проблемами ЧЗ" });
+    search("OCT26-023");
+    await waitFor(() =>
+      expect(value.api.searchCodeRegistry).toHaveBeenLastCalledWith("office-session-token", {
+        source: "all",
+        shift: "OCT26-023",
+      }),
+    );
+    expect(screen.queryByRole("link", { name: "С проблемами ЧЗ" })).toBeNull();
+  });
+
   it("says when it counted no further, and pages by ten out of the host's pages of fifty, asking only for the pages it needs", async () => {
     const value = session();
     cappedPages(value);

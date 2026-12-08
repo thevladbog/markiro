@@ -13,7 +13,7 @@ import {
   type TableColumn,
 } from "@markiro/ui";
 
-import { chzEnvironmentSchema } from "../../host/chz-aggregation.js";
+import { chzEnvironmentSchema, type ChzEnvironment } from "../../host/chz-aggregation.js";
 import { chzProblemsHref } from "../chz/code-checks.js";
 import { readChzConnection, useChzConnectionKey } from "../chz/connection.js";
 import { ChzCodeProblems } from "./ChzCodeProblems.js";
@@ -139,8 +139,8 @@ function paramsOf(
   from: string,
   to: string,
   page: number,
-  all = false,
-  source: CodeRegistrySource = "all",
+  all: boolean,
+  source: CodeRegistrySource,
 ): URLSearchParams {
   const params = new URLSearchParams();
   if (source !== "all") params.set("source", source);
@@ -235,10 +235,10 @@ export function CodeSearchPage() {
       />
     );
   }
-  return <RegistrySearch />;
+  return <RegistrySearch urlEnvironment={environment.data} />;
 }
 
-function RegistrySearch() {
+function RegistrySearch({ urlEnvironment }: { urlEnvironment: ChzEnvironment | undefined }) {
   const { t } = useTranslation();
   const [params, setParams] = useSearchParams();
   const asked = askedOf(params);
@@ -298,18 +298,36 @@ function RegistrySearch() {
   });
   const page = window.first;
   const settingsKey = useChzConnectionKey();
-  const chzEnvironment = readChzConnection(settingsKey)?.environment ?? "production";
-  const shiftNumber = asked.input.kind === "shift" ? inputText(asked.input) : null;
+  const chzEnvironment =
+    urlEnvironment ?? readChzConnection(settingsKey)?.environment ?? "production";
+  const shiftNumber = asked.input.kind === "shift" ? asked.input.number : null;
+  const linkedShiftId = params.get("shiftId");
   const selectedShiftId =
     shiftNumber === null
       ? null
-      : (params.get("shiftId") ??
+      : (linkedShiftId ??
         activeShifts.data?.find(
           (shift) => shift.number === shiftNumber && shift.status === "closed",
         )?.id ??
         page.data?.items.find(({ source }) => source === "local")?.item.shiftId ??
         null);
   const periodError = from !== "" && to !== "" && to < from;
+
+  const updateSearch = (
+    input: SearchInput,
+    from: string,
+    to: string,
+    page: number,
+    all: boolean,
+    source: CodeRegistrySource,
+  ) => {
+    const next = paramsOf(input, from, to, page, all, source);
+    if (urlEnvironment !== undefined) next.set("environment", urlEnvironment);
+    if (linkedShiftId !== null && input.kind === "shift" && input.number === shiftNumber) {
+      next.set("shiftId", linkedShiftId);
+    }
+    setParams(next);
+  };
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -323,7 +341,7 @@ function RegistrySearch() {
     // No criterion and no days: every day, on purpose (the host wants one of them).
     const everything = input.kind === "empty" && from === "" && to === "";
     setEdit(null);
-    setParams(paramsOf(input, from, to, 1, everything, asked.source));
+    updateSearch(input, from, to, 1, everything, asked.source);
   };
   const choosePreset = (preset: PeriodPreset) => {
     const input = classifySearchInput(text);
@@ -334,7 +352,7 @@ function RegistrySearch() {
     setInputError(false);
     const period = presetPeriod(preset, today);
     setEdit(null);
-    setParams(paramsOf(input, period.from, period.to, 1, preset === "all", asked.source));
+    updateSearch(input, period.from, period.to, 1, preset === "all", asked.source);
   };
   const reset = () => {
     setText("");
@@ -487,11 +505,11 @@ function RegistrySearch() {
           pageCount={window.pageCount}
           hasNext={shown < window.pageCount}
           onPage={(next) =>
-            setParams(paramsOf(asked.input, asked.from, asked.to, next, asked.all, asked.source))
+            updateSearch(asked.input, asked.from, asked.to, next, asked.all, asked.source)
           }
           onPageSize={(size) => {
             setPageSize(size);
-            setParams(paramsOf(asked.input, asked.from, asked.to, 1, asked.all, asked.source));
+            updateSearch(asked.input, asked.from, asked.to, 1, asked.all, asked.source);
           }}
         />
       </div>
@@ -532,7 +550,7 @@ function RegistrySearch() {
                   }))}
                   onChange={(source) => {
                     setSelected(null);
-                    setParams(paramsOf(asked.input, asked.from, asked.to, 1, asked.all, source));
+                    updateSearch(asked.input, asked.from, asked.to, 1, asked.all, source);
                   }}
                 />
               </FilterGroup>

@@ -130,13 +130,24 @@ pub enum Event {
         product_group: String,
         digest: String,
     },
+    Claim {
+        attempt_id: Uuid,
+        participant_inn: String,
+        product_group: String,
+        digest: String,
+        aggregate_count: u32,
+        expected_late_data_at: Option<String>,
+    },
     BeginPost {
         attempt_id: Uuid,
     },
     Release {
         attempt_id: Uuid,
     },
-    ConfirmNoDocument,
+    ConfirmNoDocument {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        attempt_id: Option<Uuid>,
+    },
     VerifyDocument {
         attempt_id: Option<Uuid>,
         document_id: String,

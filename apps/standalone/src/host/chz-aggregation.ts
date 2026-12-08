@@ -42,6 +42,7 @@ export const shiftAggregationSchema = z.object({
       documentId: z.string().nullable(),
       canRelease: z.boolean().optional(),
       released: z.boolean().optional(),
+      needsDocumentBody: z.boolean().optional(),
       status: z.string().nullable(),
       updatedAt: z.iso.datetime({ offset: true }),
       digest: z.string().regex(/^[0-9a-f]{64}$/u),

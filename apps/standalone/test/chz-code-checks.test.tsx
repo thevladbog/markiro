@@ -7,6 +7,7 @@ import {
   chzCodeCheckSummariesSchema,
 } from "../src/host/chz-aggregation.js";
 import { saveChzConnection } from "../src/office/chz/connection.js";
+import { renderOffice } from "./support/office.js";
 import { CLOSED, freezeToday, openShifts, shiftRow, shiftsSession } from "./support/shifts.js";
 
 const connection = {
@@ -66,6 +67,57 @@ it("starts from the configured office and lists only the problem codes of the se
     CLOSED.id,
     "sandbox",
     1,
+  );
+});
+
+it("keeps the shift drawer closed when clicking the check popover title", async () => {
+  freezeToday();
+  const session = shiftsSession([CLOSED]);
+  await openShifts(session);
+  const row = shiftRow(CLOSED.number);
+  const badge = await within(row).findByRole("button", { name: "ЧЗ · не проверено" });
+  fireEvent.mouseEnter(badge);
+  const popover = await screen.findByRole("dialog", { name: "Проверка кодов в Честном знаке" });
+  fireEvent.click(within(popover).getByText("Проверка кодов в Честном знаке"));
+  expect(screen.queryByRole("dialog", { name: /^Смена(?: |$)/ })).toBeNull();
+
+  fireEvent.click(row);
+  expect(await screen.findByRole("dialog", { name: `Смена ${CLOSED.number}` })).toBeTruthy();
+});
+
+it("returns from all codes to the linked sandbox contour with a production connection", async () => {
+  const session = shiftsSession([CLOSED]);
+  session.api.searchCodeRegistry.mockResolvedValue({
+    items: [],
+    page: 1,
+    pageCount: 0,
+    total: 0,
+    capped: false,
+  });
+  session.api.getChzCodeCheckProblems.mockResolvedValue(
+    chzCodeCheckProblemsSchema.parse(fixture.problems),
+  );
+  saveChzConnection("markiro.standalone.chz.local." + session.user.id, {
+    ...connection,
+    environment: "production",
+  });
+  renderOffice(session, {
+    initialPath: `/codes?chz=problems&shiftId=${CLOSED.id}&shift=${CLOSED.number}&environment=sandbox`,
+  });
+  await screen.findByText("Статус связан с оборотом");
+  fireEvent.click(screen.getByRole("link", { name: "Все коды смены" }));
+  await screen.findByText("Ничего не найдено");
+  session.api.getChzCodeCheckProblems.mockClear();
+  fireEvent.click(screen.getByRole("link", { name: "С проблемами ЧЗ" }));
+  await screen.findByText("Статус связан с оборотом");
+  expect(screen.getByText("Тестовый контур")).toBeTruthy();
+  await waitFor(() =>
+    expect(session.api.getChzCodeCheckProblems).toHaveBeenCalledWith(
+      expect.any(String),
+      CLOSED.id,
+      "sandbox",
+      1,
+    ),
   );
 });
 

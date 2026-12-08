@@ -549,6 +549,7 @@ export interface HostApi {
     id: string,
     environment: ChzEnvironment,
     level: ChzLevel,
+    attemptId?: string,
   ) => Promise<ShiftAggregation>;
   chzCertificates: typeof chz.certificates;
   chzCheckConnection: typeof chz.checkConnection;
@@ -1470,10 +1471,10 @@ export function createHostApi(client: HostClient): HostApi {
         body: { event: "release", attemptId },
         schema: shiftAggregationSchema,
       }),
-    confirmNoRestoredChzAggregation: (token, id, environment, level) =>
+    confirmNoRestoredChzAggregation: (token, id, environment, level, attemptId) =>
       client.request("POST", shiftAggregationPath(id, environment, level), {
         officeToken: token,
-        body: { event: "confirm_no_document" },
+        body: { event: "confirm_no_document", ...(attemptId === undefined ? {} : { attemptId }) },
         schema: shiftAggregationSchema,
       }),
     chzCertificates: chz.certificates,

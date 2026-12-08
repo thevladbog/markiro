@@ -3,9 +3,10 @@ mod support;
 use axum::http::StatusCode;
 use serde_json::{json, Value};
 use support::app::{
-    admin, box_closed, box_id, close_from_office, empty, fact, instant, issue_block,
-    issue_pallet_block, login, ok_scan, open_pallet_floor, pallet_closed, pallet_id, receipts,
-    record_id, request, seed_office_user, shift_setup, with_device, with_session, Admin,
+    admin, audit_trail, box_closed, box_id, close_from_office, empty, fact, instant, issue_block,
+    issue_pallet_block, login, ok_scan, open_pallet_floor, pallet_closed, pallet_id, plan_shift,
+    receipts, record_id, request, seed_office_user, shift_body, shift_setup, with_device,
+    with_session, Admin,
 };
 use uuid::Uuid;
 
@@ -446,5 +447,224 @@ async fn tobacco_family_never_reaches_a_reservation() {
                 "unsupported_chz_group"
             );
         }
+    }
+}
+
+#[tokio::test]
+async fn deleting_a_restored_planned_shift_only_removes_its_own_holds() {
+    let admin = admin().await;
+    let setup = shift_setup(&admin).await;
+    let first = plan_shift(&admin, shift_body(&setup)).await;
+    let mut second_body = shift_body(&setup);
+    second_body["lineId"] = json!(setup.other_line);
+    let second = plan_shift(&admin, second_body).await;
+    let first = first["id"].as_str().unwrap();
+    let second = second["id"].as_str().unwrap();
+    sqlx::query(
+        "INSERT INTO chz_restore_checks VALUES (?, 'sandbox', 'boxes'), (?, 'production', 'boxes')",
+    )
+    .bind(first)
+    .bind(second)
+    .execute(&admin.app.state.pool)
+    .await
+    .unwrap();
+
+    let (status, body) = admin
+        .call("DELETE", &format!("/v1/office/shifts/{first}"), None)
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let remaining: Vec<(String, String, String)> =
+        sqlx::query_as("SELECT shift_id, environment, level FROM chz_restore_checks")
+            .fetch_all(&admin.app.state.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        remaining,
+        vec![(second.into(), "production".into(), "boxes".into())]
+    );
+}
+
+#[tokio::test]
+async fn restore_absence_retires_only_the_explicit_unlinked_attempt() {
+    let admin = admin().await;
+    let shift = closed_shift(&admin, true).await;
+    let path = route(&shift, "sandbox", "boxes");
+    let source = preview(&admin, &path).await;
+    let id = Uuid::new_v4();
+    let confirm = |id| json!({"event": "confirm_no_document", "attemptId": id});
+    assert_post(&admin, &path, reserve(id, &source), StatusCode::OK).await;
+    assert_post(
+        &admin,
+        &path,
+        json!({"event": "begin_post", "attemptId": id}),
+        StatusCode::OK,
+    )
+    .await;
+    assert_post(&admin, &path, confirm(id), StatusCode::CONFLICT).await;
+
+    sqlx::query("INSERT INTO chz_restore_checks VALUES (?, 'sandbox', 'boxes')")
+        .bind(&shift)
+        .execute(&admin.app.state.pool)
+        .await
+        .unwrap();
+    assert_post(
+        &admin,
+        &path,
+        json!({"event": "release", "attemptId": id}),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_post(&admin, &path, confirm(Uuid::new_v4()), StatusCode::CONFLICT).await;
+    assert_post(
+        &admin,
+        &path,
+        json!({"event": "confirm_no_document"}),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let view = assert_post(&admin, &path, confirm(id), StatusCode::OK).await;
+    assert_eq!(view["report"]["state"], "rejected");
+    assert_eq!(view["report"]["attemptId"], id.to_string());
+    assert!(view.get("restoreCheckRequired").is_none());
+    assert_post(&admin, &path, confirm(id), StatusCode::CONFLICT).await;
+    let audit = audit_trail(&admin.app, "chz.aggregation").await;
+    assert_eq!(
+        audit.last(),
+        Some(&admin.row(
+            "chz.aggregation",
+            "shift",
+            &shift,
+            json!({
+                "attemptId": id, "environment": "sandbox", "level": "boxes",
+                "state": "restore_no_document_confirmed", "result": {}
+            }),
+        ))
+    );
+
+    let next = Uuid::new_v4();
+    assert_post(&admin, &path, reserve(next, &source), StatusCode::OK).await;
+    assert_post(&admin, &path, confirm(id), StatusCode::CONFLICT).await;
+}
+
+#[tokio::test]
+async fn restores_existing_link_only_after_the_matching_document_body() {
+    let admin = admin().await;
+    let shift = closed_shift(&admin, true).await;
+    let path = route(&shift, "sandbox", "boxes");
+    let source = preview(&admin, &path).await;
+    let id = Uuid::new_v4();
+    assert_post(&admin, &path, reserve(id, &source), StatusCode::OK).await;
+    for event in [
+        json!({"event": "begin_post", "attemptId": id}),
+        json!({"event": "sent", "attemptId": id, "documentId": "CHZ_123"}),
+    ] {
+        assert_post(&admin, &path, event, StatusCode::OK).await;
+    }
+    sqlx::query("INSERT INTO chz_restore_checks VALUES (?, 'sandbox', 'boxes')")
+        .bind(&shift)
+        .execute(&admin.app.state.pool)
+        .await
+        .unwrap();
+    assert_post(
+        &admin,
+        &path,
+        json!({"event": "confirm_no_document", "attemptId": id}),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_post(
+        &admin, &path,
+        json!({"event": "status", "attemptId": id, "documentId": "CHZ_123", "status": "CHECKED_OK"}),
+        StatusCode::CONFLICT,
+    ).await;
+    let mut mismatched = verify(Some(id), &source);
+    mismatched["document"]["aggregationUnits"][0]["sntins"] = json!(["different"]);
+    assert_post(&admin, &path, mismatched, StatusCode::CONFLICT).await;
+    let (_, held) = admin.call("GET", &path, None).await;
+    assert_eq!(held["restoreCheckRequired"], true);
+    let verified = assert_post(&admin, &path, verify(Some(id), &source), StatusCode::OK).await;
+    assert!(verified.get("restoreCheckRequired").is_none());
+    assert_eq!(verified["report"]["documentId"], "CHZ_123");
+}
+
+#[tokio::test]
+async fn the_legacy_aggregation_claim_grants_post_permission_once() {
+    let admin = admin().await;
+    let shift = closed_shift(&admin, true).await;
+    let path = route(&shift, "sandbox", "boxes");
+    let source = preview(&admin, &path).await;
+    let id = Uuid::new_v4();
+    let claim = json!({
+        "event": "claim", "attemptId": id, "aggregateCount": 1,
+        "participantInn": source["participantInn"], "productGroup": source["productGroup"],
+        "digest": source["preview"]["digest"], "expectedLateDataAt": source["lateDataAt"]
+    });
+    let mut stale = claim.clone();
+    stale["digest"] = json!("a".repeat(64));
+    let refused = assert_post(&admin, &path, stale, StatusCode::CONFLICT).await;
+    assert_eq!(
+        refused["error"]["details"]["constraint"],
+        "chz_stale_source"
+    );
+    let mut bad_count = claim.clone();
+    bad_count["aggregateCount"] = json!(2);
+    assert_post(&admin, &path, bad_count, StatusCode::CONFLICT).await;
+
+    let mut stale_late_data = claim.clone();
+    stale_late_data["expectedLateDataAt"] = json!("2026-10-08T09:00:00Z");
+    assert_post(&admin, &path, stale_late_data, StatusCode::CONFLICT).await;
+
+    let allowed = assert_post(&admin, &path, claim.clone(), StatusCode::OK).await;
+    assert_eq!(allowed["report"]["state"], "sending");
+    assert_eq!(allowed["report"]["attemptId"], id.to_string());
+    assert!(allowed["report"].get("canRelease").is_none());
+    for event in [
+        claim,
+        json!({"event": "begin_post", "attemptId": id}),
+        json!({"event": "release", "attemptId": id}),
+        json!({"event": "status", "attemptId": id, "documentId": "CHZ_123", "status": "CHECKED_OK"}),
+    ] {
+        assert_post(&admin, &path, event, StatusCode::CONFLICT).await;
+    }
+    for event in [
+        json!({"event": "sent", "attemptId": id, "documentId": "CHZ_123"}),
+        json!({"event": "status", "attemptId": id, "documentId": "CHZ_123", "status": "CHECKED_OK"}),
+    ] {
+        assert_post(&admin, &path, event, StatusCode::OK).await;
+    }
+}
+
+#[tokio::test]
+async fn pallet_preview_and_reserve_report_bad_composition_before_missing_coverage() {
+    let admin = admin().await;
+    let shift = closed_shift(&admin, true).await;
+    let path = route(&shift, "sandbox", "pallets");
+    sqlx::query(
+        "UPDATE pallets SET sscc = NULL, closed_at = NULL, block_id = NULL, serial = NULL, \
+         box_count_reported = NULL WHERE shift_id = ?",
+    )
+    .bind(&shift)
+    .execute(&admin.app.state.pool)
+    .await
+    .unwrap();
+    let (status, view) = admin.call("GET", &path, None).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    for (status, body) in [
+        admin
+            .call("GET", &format!("{path}?preview=true"), None)
+            .await,
+        post(
+            &admin,
+            &path,
+            json!({
+                "event": "reserve", "attemptId": Uuid::new_v4(),
+                "participantInn": view["participantInn"], "productGroup": view["productGroup"],
+                "digest": "a".repeat(64),
+            }),
+        )
+        .await,
+    ] {
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(body["error"]["details"]["constraint"], "PALLET_NOT_CLOSED");
     }
 }

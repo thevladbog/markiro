@@ -40,7 +40,7 @@ export function ChzCodeProblems({
   const org = useOfficeQuery(officeKeys.org, (api, token) => api.getOrg(token));
   const format = instantFormat(formTimeZone(org.data));
   const pages = Math.max(1, Math.ceil((result.data?.total ?? 0) / CHZ_PROBLEMS_PAGE_SIZE));
-  const allCodes = `/codes?${new URLSearchParams({ shift: number, shiftId, source: "local" })}`;
+  const allCodes = `/codes?${new URLSearchParams({ shift: number, shiftId, source: "local", environment })}`;
   const columns: TableColumn<Problem>[] = [
     {
       key: "code",

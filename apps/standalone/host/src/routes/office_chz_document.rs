@@ -2,7 +2,6 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use markiro_proto::{
     chz_aggregation::{valid_inn, Aggregation, Level, Unit},
-    office_pallet_create::normalize_sscc,
     ShiftExportRows,
 };
 
@@ -13,9 +12,11 @@ fn refusal(code: &str) -> ApiError {
 }
 
 fn sscc(raw: &str) -> Result<String, ApiError> {
-    normalize_sscc(raw)
-        .map(|code| format!("00{code}"))
-        .ok_or_else(|| refusal("INVALID_SSCC"))
+    // Shift exports carry the stored digits, including historical check digits.
+    if raw.len() != 18 || !raw.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(refusal("INVALID_SSCC"));
+    }
+    Ok(format!("00{raw}"))
 }
 
 fn cis(canonical: &str) -> Result<String, ApiError> {
@@ -145,6 +146,28 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn stored_legacy_ssccs_keep_their_exact_digits_at_both_levels() {
+        let mut rows: ShiftExportRows = serde_json::from_str(include_str!(
+            "../../../proto/fixtures/shift-export-rows.json"
+        ))
+        .unwrap();
+        let legacy_box = "046006820000015001";
+        let legacy_pallet = "146006820000000408";
+        rows.boxes[0].sscc = Some(legacy_box.into());
+        rows.pallets[0].sscc = Some(legacy_pallet.into());
+
+        let boxes = build(&rows, Level::Boxes).unwrap();
+        let pallets = build(&rows, Level::Pallets).unwrap();
+        let box_serial = format!("00{legacy_box}");
+        assert_eq!(boxes.aggregation_units[0].unit_serial_number, box_serial);
+        assert_eq!(
+            pallets.aggregation_units[0].unit_serial_number,
+            format!("00{legacy_pallet}")
+        );
+        assert_eq!(pallets.aggregation_units[0].sntins, [box_serial]);
+    }
 
     #[test]
     fn native_documents_preserve_the_reports_built_from_export_rows() {

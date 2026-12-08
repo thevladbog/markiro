@@ -255,3 +255,41 @@ it("requires a separate decision about the remote journal after restore", async 
   await waitFor(() => expect(api.refreshChzAggregation).toHaveBeenCalled());
   expect(api.confirmNoRestoredChzAggregation).not.toHaveBeenCalled();
 });
+
+it("shows the host's pallet composition refusal even when the box coverage flag is false", async () => {
+  const api = open(initialView, "sandbox");
+  api.getChzAggregationPreview.mockRejectedValueOnce(new Error("PALLET_NOT_CLOSED"));
+  chooseText("Что агрегировать", "Короба на палеты");
+  const review = screen.getByRole("button", { name: "Продолжить" });
+  await waitFor(() => expect(review).not.toHaveProperty("disabled", true));
+  fireEvent.click(review);
+  await screen.findByText("В смене есть короба на незакрытых палетах.");
+  expect(api.getChzAggregationPreview).toHaveBeenCalledWith(
+    expect.any(String),
+    shift.id,
+    "sandbox",
+    "pallets",
+  );
+});
+
+it("confirms absence against the restored sending attempt shown in the journal", async () => {
+  const persisted = shiftAggregationSchema.parse(chzFixture);
+  if (persisted.report == null) throw new Error("expected a report");
+  const api = open(
+    { ...persisted, restoreCheckRequired: true, report: { ...persisted.report, state: "sending" } },
+    "sandbox",
+  );
+  const confirm = await screen.findByRole("button", { name: "Проверил журнал: отчёта нет" });
+  expect(screen.queryByRole("button", { name: "Снять резерв отправки" })).toBeNull();
+  fireEvent.click(confirm);
+  await waitFor(() =>
+    expect(api.confirmNoRestoredChzAggregation).toHaveBeenCalledWith(
+      expect.any(String),
+      shift.id,
+      "sandbox",
+      "boxes",
+      persisted.report?.attemptId,
+    ),
+  );
+  expect(api.releaseChzAggregation).not.toHaveBeenCalled();
+});

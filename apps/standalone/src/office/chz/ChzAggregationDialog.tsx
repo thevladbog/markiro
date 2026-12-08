@@ -102,20 +102,17 @@ export function ChzAggregationDialog({
   const otherReport = otherStatus.data?.report;
   const busy = operation !== undefined;
   const noActiveReport = report == null || report.state === "rejected";
-  const restoreCheck = view?.restoreCheckRequired === true && noActiveReport;
+  const restoreCheck = view?.restoreCheckRequired === true;
+  const unlinkedAttempt = report?.state === "sending" || report?.state === "unknown";
+  const canConfirmAbsence = restoreCheck && (noActiveReport || unlinkedAttempt);
   const canSend = noActiveReport && !restoreCheck;
-  const canRelease = report?.canRelease === true;
-  const canRecover =
-    restoreCheck || (!canRelease && (report?.state === "sending" || report?.state === "unknown"));
+  const canRelease = !restoreCheck && report?.canRelease === true;
+  const canRecover = canConfirmAbsence || (!canRelease && unlinkedAttempt);
   const canRefresh = report?.state === "submitted";
   const ready = view !== undefined && !status.isError && !status.isFetching;
   const unsupportedGroup = /^(tobacco|otp|ncp)$/u.test(view?.productGroup ?? "");
   const eligible =
-    ready &&
-    canSend &&
-    !unsupportedGroup &&
-    Boolean(view.participantInn && view.productGroup) &&
-    (level === "boxes" || view.boxesProcessed);
+    ready && canSend && !unsupportedGroup && Boolean(view.participantInn && view.productGroup);
   const canContinue = ready && connection !== null && !busy;
   const levelLabel = t("office.chz." + level);
   const environmentLabel = t("office.chz." + environment);
@@ -137,9 +134,16 @@ export function ChzAggregationDialog({
         await session.call((token) =>
           session.api.releaseChzAggregation(token, shift.id, environment, level, attemptId),
         );
-      } else if (next === "confirmNoDocument") {
+      } else if (next === "confirmNoDocument" && canConfirmAbsence) {
+        const attemptId = unlinkedAttempt ? report.attemptId : undefined;
         await session.call((token) =>
-          session.api.confirmNoRestoredChzAggregation(token, shift.id, environment, level),
+          session.api.confirmNoRestoredChzAggregation(
+            token,
+            shift.id,
+            environment,
+            level,
+            attemptId,
+          ),
         );
       } else if (next === "refresh" || (next === "submit" && prepared !== undefined)) {
         const response = await session.call((officeToken) => {
@@ -202,7 +206,7 @@ export function ChzAggregationDialog({
             </Button>
           ) : (
             <>
-              {restoreCheck && (
+              {canConfirmAbsence && (
                 <Button
                   variant="secondary"
                   disabled={!canContinue || documentId.trim() !== ""}
@@ -308,13 +312,12 @@ export function ChzAggregationDialog({
             {ready && unsupportedGroup && (
               <Alert tone="warn">{t("office.chz.errors.unsupported_chz_group")}</Alert>
             )}
-            {restoreCheck && <Alert tone="warn">{t("office.chz.restoreCheck")}</Alert>}
+            {restoreCheck && (
+              <Alert tone="warn">
+                {t(canRefresh ? "office.chz.restoreLinked" : "office.chz.restoreCheck")}
+              </Alert>
+            )}
             {canRelease && <Alert tone="warn">{t("office.chz.releaseNotice")}</Alert>}
-            {ready &&
-              canSend &&
-              !unsupportedGroup &&
-              level === "pallets" &&
-              !view.boxesProcessed && <Alert tone="warn">{t("office.chz.boxesFirst")}</Alert>}
             {report != null && <ReportStatus report={report} environment={environment} />}
             {canRecover && (
               <Input
