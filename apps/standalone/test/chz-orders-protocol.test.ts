@@ -23,6 +23,10 @@ describe("СУЗ wire contract", () => {
     expect(new URL(path, "https://local.invalid").searchParams.get("query")).toBe("ЗК-12 ..");
   });
 
+  it("encodes a literal asterisk for the native query grammar", () => {
+    expect(chzDocumentsPath({ query: "*" })).toBe("/v1/office/chz-documents?query=%2A");
+  });
+
   it("sends the browser calendar period as an inclusive start and exclusive end", () => {
     const path = chzDocumentsPath({ from: "2026-12-08", to: "2026-12-08" });
     const dates = new URL(path, "https://local.invalid").searchParams;

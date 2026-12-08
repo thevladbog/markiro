@@ -19,7 +19,7 @@ const DOCUMENTS: &str = r#"
 WITH documents AS (
     SELECT r.attempt_id AS id, 'aggregation' AS type, r.environment,
            CASE
-               WHEN r.state = 'unknown' OR (r.state = 'sending' AND EXISTS (
+               WHEN r.state = 'unknown' OR (r.state IN ('sending', 'submitted') AND EXISTS (
                    SELECT 1 FROM chz_restore_checks AS held
                    WHERE held.shift_id = r.shift_id AND held.environment = r.environment
                      AND held.level = r.level
@@ -67,12 +67,13 @@ WITH documents AS (
                WHEN o.received_count >= o.quantity THEN o.report_due_at
                WHEN o.report_due_at IS NULL THEN o.expires_at
                WHEN o.expires_at IS NULL THEN o.report_due_at
-               ELSE MIN(o.report_due_at, o.expires_at)
+               WHEN julianday(o.report_due_at) <= julianday(o.expires_at) THEN o.report_due_at
+               ELSE o.expires_at
            END,
            CASE
                WHEN o.status IN ('rejected', 'cancelled') OR o.buffer_status = 'REJECTED' THEN NULL
                WHEN o.report_due_at IS NOT NULL AND (
-                   o.received_count >= o.quantity OR o.expires_at IS NULL OR o.report_due_at <= o.expires_at
+                   o.received_count >= o.quantity OR o.expires_at IS NULL OR julianday(o.report_due_at) <= julianday(o.expires_at)
                ) THEN 'application'
                WHEN o.received_count < o.quantity AND o.expires_at IS NOT NULL THEN 'receive'
                WHEN o.received_count >= o.quantity AND o.payment_type = 1
@@ -290,6 +291,7 @@ pub struct History {
     at: String,
     event: String,
     actor: Option<String>,
+    remote_status: Option<String>,
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -336,7 +338,19 @@ pub async fn aggregation(
     .await
     .map_err(ApiError::internal)?;
     let history = sqlx::query_as(
-        "SELECT a.at, json_extract(a.details, '$.state') AS event, u.name AS actor          FROM audit_log AS a LEFT JOIN office_users AS u            ON a.actor_kind = 'office_user' AND u.id = a.actor_id          WHERE a.action = ? AND a.target_id = ? AND json_extract(a.details, '$.attemptId') = ?            AND json_type(a.details, '$.state') = 'text' ORDER BY a.id",
+        r#"SELECT a.at,
+                  CASE WHEN json_extract(a.details, '$.state') = 'submitted'
+                            AND json_type(a.details, '$.result.status') = 'text'
+                       THEN 'status_changed'
+                       ELSE json_extract(a.details, '$.state')
+                  END AS event,
+                  u.name AS actor, json_extract(a.details, '$.result.status') AS remote_status
+           FROM audit_log AS a
+           LEFT JOIN office_users AS u ON a.actor_kind = 'office_user' AND u.id = a.actor_id
+           WHERE a.action = ? AND a.target_id = ?
+             AND json_extract(a.details, '$.attemptId') = ?
+             AND json_type(a.details, '$.state') = 'text'
+           ORDER BY a.id"#,
     )
     .bind(actions::CHZ_AGGREGATION)
     .bind(&document.shift_id)
@@ -368,7 +382,7 @@ pub async fn order_history(
         return Err(ApiError::not_found("no such code order"));
     }
     let history = sqlx::query_as(
-        "SELECT a.at, json_extract(a.details, '$.event') AS event, u.name AS actor \
+        "SELECT a.at, json_extract(a.details, '$.event') AS event, u.name AS actor, NULL AS remote_status \
          FROM audit_log AS a LEFT JOIN office_users AS u \
            ON a.actor_kind = 'office_user' AND u.id = a.actor_id \
          WHERE a.action = ? AND a.target_type = 'chz_order' AND a.target_id = ? \

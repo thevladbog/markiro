@@ -11,6 +11,9 @@ use crate::{
 #[cfg(any(test, windows))]
 mod api;
 mod export;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod journal;
+pub(crate) use journal::Journal;
 #[cfg(any(test, windows))]
 mod payload;
 #[cfg(windows)]
@@ -67,6 +70,8 @@ struct Office<'a> {
     device: &'a DeviceState,
     token: &'a str,
     route: String,
+    #[cfg(windows)]
+    id: Uuid,
 }
 
 impl<'a> Office<'a> {
@@ -75,6 +80,8 @@ impl<'a> Office<'a> {
             device,
             token,
             route: format!("{ORDER_ROUTE}/{id}"),
+            #[cfg(windows)]
+            id,
         }
     }
 
@@ -125,6 +132,7 @@ pub(crate) async fn chz_order_check_connection(
 #[tauri::command]
 pub(crate) async fn chz_order_submit(
     state: tauri::State<'_, DeviceState>,
+    journal: tauri::State<'_, Journal>,
     office_token: String,
     order_id: Uuid,
     connection: Connection,
@@ -132,12 +140,12 @@ pub(crate) async fn chz_order_submit(
     #[cfg(windows)]
     {
         Office::new(&state, &office_token, order_id)
-            .submit(&connection)
+            .submit(&journal, &connection)
             .await
     }
     #[cfg(not(windows))]
     {
-        let _ = (state, office_token, order_id, connection);
+        let _ = (state, journal, office_token, order_id, connection);
         Err("windows_required".into())
     }
 }
@@ -145,6 +153,7 @@ pub(crate) async fn chz_order_submit(
 #[tauri::command]
 pub(crate) async fn chz_order_refresh(
     state: tauri::State<'_, DeviceState>,
+    journal: tauri::State<'_, Journal>,
     office_token: String,
     order_id: Uuid,
     connection: Connection,
@@ -153,12 +162,19 @@ pub(crate) async fn chz_order_refresh(
     #[cfg(windows)]
     {
         Office::new(&state, &office_token, order_id)
-            .refresh(&connection, remote_order_id)
+            .refresh(&journal, &connection, remote_order_id)
             .await
     }
     #[cfg(not(windows))]
     {
-        let _ = (state, office_token, order_id, connection, remote_order_id);
+        let _ = (
+            state,
+            journal,
+            office_token,
+            order_id,
+            connection,
+            remote_order_id,
+        );
         Err("windows_required".into())
     }
 }
@@ -166,6 +182,7 @@ pub(crate) async fn chz_order_refresh(
 #[tauri::command]
 pub(crate) async fn chz_order_receive(
     state: tauri::State<'_, DeviceState>,
+    journal: tauri::State<'_, Journal>,
     office_token: String,
     order_id: Uuid,
     connection: Connection,
@@ -174,12 +191,19 @@ pub(crate) async fn chz_order_receive(
     #[cfg(windows)]
     {
         Office::new(&state, &office_token, order_id)
-            .receive(&connection, recovery_only.unwrap_or(false))
+            .receive(&journal, &connection, recovery_only.unwrap_or(false))
             .await
     }
     #[cfg(not(windows))]
     {
-        let _ = (state, office_token, order_id, connection, recovery_only);
+        let _ = (
+            state,
+            journal,
+            office_token,
+            order_id,
+            connection,
+            recovery_only,
+        );
         Err("windows_required".into())
     }
 }

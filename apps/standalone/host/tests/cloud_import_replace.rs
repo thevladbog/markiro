@@ -306,6 +306,7 @@ async fn every_host_table_has_an_explicit_replacement_ownership_decision() {
         "backup_settings",
         // OMS-issued stock and its receipts belong to the site, even when
         // imported history replaces the catalog that created an order.
+        "chz_order_aborted_sends",
         "chz_order_blocks",
         "chz_order_codes",
         "chz_order_receive_attempts",

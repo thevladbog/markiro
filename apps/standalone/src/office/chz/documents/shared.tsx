@@ -7,6 +7,7 @@ import type { ChzDocumentRow } from "../../../host/chz-documents.js";
 import type { ChzEnvironment } from "../../../host/chz-aggregation.js";
 import i18n from "../../../i18n/index.js";
 import { OfficeIcon } from "../../OfficeIcon.js";
+import { processingStatus } from "../connection.js";
 import type { CodeDeadline } from "./model.js";
 import "./documents.css";
 
@@ -157,7 +158,12 @@ export function NewOrderLink({
 export function History({
   entries,
 }: {
-  entries: readonly { at: string; event: string; actor: string | null }[];
+  entries: readonly {
+    at: string;
+    event: string;
+    actor: string | null;
+    remoteStatus?: string | null | undefined;
+  }[];
 }) {
   const { t } = useTranslation();
   if (entries.length === 0)
@@ -165,19 +171,29 @@ export function History({
   return (
     <ol className="chz-documents__history">
       {entries.map((entry, index) => {
-        const failed = entry.event === "sendRejected" || entry.event === "rejected";
+        const remote = entry.remoteStatus == null ? null : processingStatus(entry.remoteStatus);
+        const failed =
+          remote === "withErrors" ||
+          remote === "processingError" ||
+          entry.event === "sendRejected" ||
+          entry.event === "rejected";
         const unknown = entry.event === "sendUnknown" || entry.event === "unknown";
-        const confirmed = [
-          "submitted",
-          "document_verified",
-          "sendAccepted",
-          "linkOrder",
-          "saveBlock",
-          "confirmReceive",
-        ].includes(entry.event);
+        const confirmed =
+          remote === "processed" ||
+          [
+            "submitted",
+            "document_verified",
+            "sendAccepted",
+            "linkOrder",
+            "saveBlock",
+            "confirmReceive",
+          ].includes(entry.event);
         const tone = failed ? "error" : unknown ? "warn" : confirmed ? "ok" : "neutral";
         const icon = failed ? "close" : unknown ? "warning" : confirmed ? "check" : "info";
-        const key = `office.chzDocuments.events.${entry.event}`;
+        const key =
+          entry.event === "status_changed" && remote !== null
+            ? `office.chz.status.${remote}`
+            : `office.chzDocuments.events.${entry.event}`;
         return (
           <li key={`${entry.at}-${entry.event}-${index}`}>
             <span className="chz-documents__history-icon" data-tone={tone} aria-hidden="true">

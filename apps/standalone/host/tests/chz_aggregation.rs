@@ -727,6 +727,39 @@ async fn document_registry_retains_attempts_and_links_them_to_their_shift() {
         .call("GET", &format!("{path}?environment=production"), None)
         .await;
     assert_eq!(test_contour["total"], 0);
+    for event in [
+        json!({"event": "begin_post", "attemptId": second}),
+        json!({"event": "sent", "attemptId": second, "documentId": "CHZ_123"}),
+        json!({"event": "status", "attemptId": second, "documentId": "CHZ_123", "status": "CHECKED_NOT_OK"}),
+    ] {
+        assert_post(&admin, &route, event, StatusCode::OK).await;
+    }
+    let (_, submitted) = admin
+        .call("GET", &format!("{path}/aggregation/{second}"), None)
+        .await;
+    let history = submitted["history"].as_array().unwrap();
+    assert_eq!(history.last().unwrap()["event"], "status_changed");
+    assert_eq!(history.last().unwrap()["remoteStatus"], "CHECKED_NOT_OK");
+
+    sqlx::query("INSERT INTO chz_restore_checks VALUES (?, 'sandbox', 'boxes')")
+        .bind(&shift)
+        .execute(&admin.app.state.pool)
+        .await
+        .unwrap();
+    let (_, held) = admin
+        .call(
+            "GET",
+            &format!("{path}?state=reconcile&query={shift}"),
+            None,
+        )
+        .await;
+    assert_eq!(held["total"], 1);
+    assert_eq!(held["rows"][0]["id"], json!(second));
+    let (_, historical) = admin
+        .call("GET", &format!("{path}/aggregation/{first}"), None)
+        .await;
+    assert_eq!(historical["document"]["state"], "cancelled");
+
     let password = Uuid::new_v4().to_string();
     seed_office_user(&admin.app, "registry-tech", "technologist", &password).await;
     let token = login(&admin.app, &admin.key, "registry-tech", &password).await;

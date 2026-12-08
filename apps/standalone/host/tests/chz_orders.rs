@@ -466,3 +466,71 @@ async fn replacement_keeps_issued_stock_and_its_verified_pre_import_copy() {
             .unwrap();
     assert!(!product_exists);
 }
+
+#[tokio::test]
+async fn aborting_send_claim_cannot_regrant_a_delayed_or_replayed_attempt() {
+    let admin = admin().await;
+    let (path, order) = seed(&admin).await;
+    for lost_before_grant in [false, true] {
+        let attempt = Uuid::new_v4();
+        let begin = json!({"kind":"beginSend", "epoch":order["epoch"], "attemptId":attempt});
+        if !lost_before_grant {
+            assert_eq!(
+                post(&admin, &path, begin.clone(), StatusCode::OK).await["sendAllowed"],
+                true
+            );
+        }
+        let abort = json!({"kind":"abortSend", "epoch":order["epoch"], "attemptId":attempt});
+        for _ in 0..2 {
+            assert_eq!(
+                post(&admin, &path, abort.clone(), StatusCode::OK).await["order"]["status"],
+                "reserved"
+            );
+        }
+        assert_eq!(
+            post(&admin, &path, begin, StatusCode::OK).await["sendAllowed"],
+            false
+        );
+    }
+    send(&admin, &path, &order).await;
+}
+
+#[tokio::test]
+async fn release_received_before_the_grant_prevents_late_allocation() {
+    let admin = admin().await;
+    let (path, order) = seed(&admin).await;
+    send(&admin, &path, &order).await;
+    post(&admin, &path, json!({
+        "kind":"recordStatus", "epoch":order["epoch"], "orderId":EXTERNAL, "bufferStatus":"ACTIVE", "availableCount":2,
+    }), StatusCode::OK).await;
+    let attempt = Uuid::new_v4();
+    let release = json!({"kind":"releaseReceive", "epoch":order["epoch"], "orderId":EXTERNAL, "attemptId":attempt});
+    for _ in 0..2 {
+        let reply = post(&admin, &path, release.clone(), StatusCode::OK).await;
+        assert!(reply["order"]["receiveAttemptId"].is_null());
+    }
+    let late = json!({"kind":"beginReceive", "epoch":order["epoch"], "orderId":EXTERNAL, "attemptId":attempt, "quantity":1});
+    assert_eq!(
+        post(&admin, &path, late, StatusCode::OK).await["receiveAllowed"],
+        false
+    );
+    let next = json!({"kind":"beginReceive", "epoch":order["epoch"], "orderId":EXTERNAL, "attemptId":Uuid::new_v4(), "quantity":1});
+    assert_eq!(
+        post(&admin, &path, next, StatusCode::OK).await["receiveAllowed"],
+        true
+    );
+}
+
+#[tokio::test]
+async fn document_registry_prefers_the_earliest_deadline_across_fractional_seconds() {
+    let admin = admin().await;
+    let (path, order) = seed(&admin).await;
+    send(&admin, &path, &order).await;
+    post(&admin, &path, json!({
+        "kind":"recordStatus", "epoch":order["epoch"], "orderId":EXTERNAL, "bufferStatus":"ACTIVE", "availableCount":2,
+        "reportDueAt":"2026-10-21T21:00:00Z", "expiresAt":"2026-10-21T21:00:00.500Z",
+    }), StatusCode::OK).await;
+    let list = get(&admin, "/v1/office/chz-documents?type=order").await;
+    assert_eq!(list["rows"][0]["expiryKind"], "application");
+    assert_eq!(list["rows"][0]["expiresAt"], "2026-10-21T21:00:00Z");
+}

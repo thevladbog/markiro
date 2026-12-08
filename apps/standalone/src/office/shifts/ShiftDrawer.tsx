@@ -184,6 +184,7 @@ export function ShiftDrawer({ id, onClose }: ShiftDrawerProps) {
   const queryClient = useQueryClient();
   const [params, setParams] = useSearchParams();
   const location = useLocation();
+  const navigationState: unknown = location.state;
   const [dialog, setDialog] = useState<CardDialog | null>(null);
   const [form, setForm] = useState<FormTarget | null>(null);
   const [paper, setPaper] = useState<PlacardFormat>("a4");
@@ -353,7 +354,7 @@ export function ShiftDrawer({ id, onClose }: ShiftDrawerProps) {
         next.set("tab", tab);
         return next;
       },
-      { replace: true },
+      { replace: true, state: navigationState },
     );
 
   const editable = canPlan && current.status === "planned";
@@ -439,7 +440,7 @@ export function ShiftDrawer({ id, onClose }: ShiftDrawerProps) {
           </Button>
         )}
       {user.role === "admin" && current.status === "closed" && !demo && (
-        <Link {...chzDocumentsFromShift(location.state, id)}>
+        <Link {...chzDocumentsFromShift(navigationState, id)}>
           {t("office.chz.documentsFromShift")}
         </Link>
       )}

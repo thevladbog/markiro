@@ -473,6 +473,9 @@ where
         .with_dataset(dataset);
     let link = device.watch_link();
     app.manage(device);
+    app.manage(chz_orders::Journal::new(
+        dir.join("chz-order-recovery.sqlite"),
+    ));
     app.manage(yandex::YandexNativeState::default());
     app.manage(local);
     app.manage(ConnectionState::default());

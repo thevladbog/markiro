@@ -16,24 +16,15 @@ import { useOfficeQuery } from "../office-query.js";
 import { useOfficeSession } from "../office-session.js";
 import { LoadError, PageLoading } from "../page-state.js";
 import "./chz.css";
-import { chzErrorCode, readChzConnection, useChzConnectionKey } from "./connection.js";
+import {
+  chzErrorCode,
+  processingStatus,
+  readChzConnection,
+  useChzConnectionKey,
+} from "./connection.js";
 
 type Operation = "preview" | "submit" | "refresh" | "release" | "confirmNoDocument";
 type Report = NonNullable<ShiftAggregation["report"]>;
-
-function processingStatus(status: string | null): string {
-  switch (status) {
-    case "CHECKED_OK":
-      return "processed";
-    case "CHECKED_NOT_OK":
-    case "PARSE_ERROR":
-      return "withErrors";
-    case "PROCESSING_ERROR":
-      return "processingError";
-    default:
-      return "submitted";
-  }
-}
 
 function ReportStatus({
   report,

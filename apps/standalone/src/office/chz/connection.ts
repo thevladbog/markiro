@@ -83,3 +83,17 @@ export function orderErrorText(t: TFunction, error: unknown): string {
   const existingKey = `office.chz.errors.${code}`;
   return i18n.exists(existingKey) ? t(existingKey) : t("office.chzDocuments.error.generic");
 }
+
+export function processingStatus(status: string | null): string {
+  switch (status) {
+    case "CHECKED_OK":
+      return "processed";
+    case "CHECKED_NOT_OK":
+    case "PARSE_ERROR":
+      return "withErrors";
+    case "PROCESSING_ERROR":
+      return "processingError";
+    default:
+      return "submitted";
+  }
+}

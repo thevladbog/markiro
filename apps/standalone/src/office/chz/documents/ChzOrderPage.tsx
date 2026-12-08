@@ -10,12 +10,13 @@ import {
   type DefinitionGridItem,
 } from "@markiro/ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation, useParams } from "react-router";
 import { z } from "zod";
 
 import { ChzError } from "../../../host/chz-aggregation.js";
+import { civilToday } from "../../../lib/civil-date.js";
 import {
   chzOrderDeadline,
   type ChzDocumentRow,
@@ -47,6 +48,30 @@ import {
 
 type Operation = "submit" | "refresh" | "receive" | "recoverReceipt";
 type OrderNotice = { tone: "error" | "ok"; text: string };
+
+function useOrderClock(expiresAt: string | null): Date {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const nextLocalDay = new Date(now);
+    nextLocalDay.setHours(24, 0, 0, 0);
+    const moscowToday = civilToday("Europe/Moscow", now);
+    const nextMoscowDay = Date.parse(`${moscowToday}T00:00:00+03:00`) + 86_400_000;
+    const expiry = expiresAt === null ? Number.NaN : Date.parse(expiresAt);
+    const next = Math.min(
+      nextLocalDay.getTime(),
+      nextMoscowDay,
+      expiry > now.getTime() ? expiry : Infinity,
+    );
+    const advance = () => setNow(new Date());
+    const timer = window.setTimeout(advance, Math.max(0, next - Date.now()));
+    document.addEventListener("visibilitychange", advance);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", advance);
+    };
+  }, [expiresAt, now]);
+  return now;
+}
 
 function needsReceiptRecovery(order: ChzOrder): boolean {
   return order.receiveNeedsReconciliation || order.receiveAttemptId !== null;
@@ -259,7 +284,7 @@ function OrderDetails({ order, navigation }: { order: ChzOrder; navigation: Orde
       ? orderErrorText(t, new ChzError(rejectionCode))
       : (rejectionCode ?? t("office.chzDocuments.detail.reasonUnavailable"));
   const { kind, expiresAt } = chzOrderDeadline(order);
-  const now = new Date();
+  const now = useOrderClock(order.expiresAt);
   const deadline = codeDeadline(orderState, kind, expiresAt, order.bufferStatus, now);
   const receiptDeadline =
     order.receivedCount < order.quantity && order.expiresAt !== null
@@ -564,7 +589,9 @@ function OrderDetails({ order, navigation }: { order: ChzOrder; navigation: Orde
               />
               <Button
                 variant="secondary"
-                disabled={!connection || settledRemoteId === undefined || busy}
+                disabled={
+                  !connection || (remoteId.trim() !== "" && settledRemoteId === undefined) || busy
+                }
                 loading={operation === "refresh"}
                 onClick={() => void run("refresh")}
               >
@@ -728,17 +755,20 @@ export function ChzOrderPage() {
       <RegistryBack fallbackTab="order" />
       {order.isPending ? (
         <PageLoading />
-      ) : order.isError ? (
+      ) : order.data === undefined ? (
         <>
           <PageHeader title={t("office.chzDocuments.type.order")} />
           <LoadError error={order.error} onRetry={() => void order.refetch()} />
         </>
       ) : (
-        <OrderDetails
-          key={id}
-          order={order.data}
-          navigation={readOrderNavigation(navigationState)}
-        />
+        <>
+          {order.isError && <LoadError error={order.error} onRetry={() => void order.refetch()} />}
+          <OrderDetails
+            key={id}
+            order={order.data}
+            navigation={readOrderNavigation(navigationState)}
+          />
+        </>
       )}
     </div>
   );

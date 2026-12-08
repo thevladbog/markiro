@@ -122,6 +122,10 @@ pub enum Event {
         epoch: String,
         attempt_id: Uuid,
     },
+    AbortSend {
+        epoch: String,
+        attempt_id: Uuid,
+    },
     SendUnknown {
         epoch: String,
         attempt_id: Uuid,
@@ -182,6 +186,7 @@ impl Event {
     pub fn epoch(&self) -> &str {
         match self {
             Self::BeginSend { epoch, .. }
+            | Self::AbortSend { epoch, .. }
             | Self::SendUnknown { epoch, .. }
             | Self::SendRejected { epoch, .. }
             | Self::SendAccepted { epoch, .. }

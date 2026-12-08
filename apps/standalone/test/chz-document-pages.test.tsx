@@ -1,9 +1,10 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 
 import productFixture from "../proto/fixtures/office-product.json";
+import { ChzError } from "../src/host/chz-aggregation.js";
 import { officeProductSchema } from "../src/host/protocol.js";
 import type { ChzDocumentRow, ChzOrder } from "../src/host/chz-documents.js";
 import { ChzDocumentsPage } from "../src/office/chz/documents/ChzDocumentsPage.js";
@@ -35,6 +36,7 @@ const row: ChzDocumentRow = {
   bufferStatus: null,
 };
 
+const receivedOrderId = "88888888-8888-4888-8888-888888888888";
 const receivedOrder: ChzOrder = {
   id,
   productId,
@@ -50,7 +52,7 @@ const receivedOrder: ChzOrder = {
   paymentType: 1,
   serialNumbers: [],
   status: "complete",
-  orderId: "88888888-8888-4888-8888-888888888888",
+  orderId: receivedOrderId,
   receivedCount: 18,
   bufferStatus: "EXHAUSTED",
   availableCount: 0,
@@ -173,6 +175,67 @@ it("restores a pending receipt through the saved order without requesting a new 
     { ...connection, ...oms },
     true,
   );
+});
+
+it("keeps the accepted SUZ order ID when a background refresh loses the host", async () => {
+  saveTestConnection();
+  const reserved: ChzOrder = {
+    ...receivedOrder,
+    status: "reserved",
+    orderId: null,
+    receivedCount: 0,
+    bufferStatus: null,
+  };
+  const getChzOrder = vi
+    .fn(async (): Promise<ChzOrder> => ({ ...reserved, status: "sending" }))
+    .mockResolvedValueOnce(reserved)
+    .mockRejectedValueOnce(new ChzError("chz_unreachable"));
+  const api = fakeHostApi({
+    getChzOrder,
+    submitChzOrder: vi.fn(async () => {
+      throw new ChzError("chz_order_unrecorded", receivedOrderId);
+    }),
+    getChzOrderHistory: vi.fn(async () => []),
+  });
+  mount(api, `/chz-documents/orders/${id}`);
+  fireEvent.click(await screen.findByRole("button", { name: "Подписать и отправить" }));
+  const retry = await screen.findByRole("button", { name: "Повторить" });
+  expect(screen.getByRole("heading", { name: "Заказ кодов ЗК-77777777" })).toBeTruthy();
+  fireEvent.click(retry);
+  const remoteField = await screen.findByRole("textbox", { name: "ID заказа в СУЗ" });
+  expect(remoteField).toHaveProperty("value", receivedOrderId);
+});
+
+it("removes receipt eligibility when the order reaches its expiry while open", async () => {
+  saveTestConnection();
+  const start = new Date("2026-12-01T10:00:00Z");
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  vi.setSystemTime(start);
+  try {
+    const api = fakeHostApi({
+      getChzOrder: vi.fn(async (): Promise<ChzOrder> => ({
+        ...receivedOrder,
+        status: "submitted",
+        receivedCount: 0,
+        bufferStatus: "ACTIVE",
+        availableCount: 9,
+        expiresAt: "2026-12-01T10:00:01Z",
+      })),
+      getChzOrderHistory: vi.fn(async () => []),
+    });
+    mount(api, `/chz-documents/orders/${id}`);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(screen.getByRole("button", { name: "Получить коды" })).toHaveProperty("disabled", false);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(950);
+    });
+    expect(screen.queryByRole("button", { name: "Получить коды" })).toBeNull();
+    expect(screen.getByText("Срок истёк", { selector: ".mk-alert__title" })).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("uses the only permitted code format and submits after confirming the product and contour", async () => {

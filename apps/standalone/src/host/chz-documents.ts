@@ -47,7 +47,11 @@ export function chzDocumentsPath(filters: ChzDocumentFilters = {}): string {
     }
   }
   // IPC accepts percent escapes, while form-encoded spaces use a raw plus.
-  const query = params.toString().replaceAll("+", "%20").replaceAll(".", "%2E");
+  const query = params
+    .toString()
+    .replaceAll("+", "%20")
+    .replaceAll(".", "%2E")
+    .replaceAll("*", "%2A");
   return "/v1/office/chz-documents" + (query ? "?" + query : "");
 }
 
@@ -80,7 +84,12 @@ export const chzDocumentsPageSchema = z.object({
 });
 export type ChzDocumentsPage = z.infer<typeof chzDocumentsPageSchema>;
 
-const historyEvent = z.object({ at: timestamp, event: z.string(), actor: z.string().nullable() });
+const historyEvent = z.object({
+  at: timestamp,
+  event: z.string(),
+  actor: z.string().nullable(),
+  remoteStatus: z.string().nullable().optional(),
+});
 export const chzDocumentHistorySchema = z.array(historyEvent);
 export type ChzDocumentHistory = z.infer<typeof chzDocumentHistorySchema>;
 export const chzAggregationRecordSchema = z.object({

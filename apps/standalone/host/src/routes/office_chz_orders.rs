@@ -521,6 +521,34 @@ async fn apply(
         Event::BeginSend { attempt_id, .. } => {
             begin_send(conn, id, order, restored, attempt_id).await
         }
+        Event::AbortSend { attempt_id, .. } => {
+            if restored {
+                return Err(conflict("chz_order_send"));
+            }
+            if attempt_id.is_nil() {
+                return Err(ApiError::validation("attemptId", "invalid attempt id"));
+            }
+            let inserted = sqlx::query(
+                "INSERT INTO chz_order_aborted_sends (order_local_id,attempt_id) VALUES (?,?) ON CONFLICT DO NOTHING",
+            )
+            .bind(id)
+            .bind(attempt_id.to_string())
+            .execute(&mut *conn)
+            .await
+            .map_err(ApiError::internal)?
+            .rows_affected() != 0;
+            if order.status == OrderStatus::Sending && order.attempt_id == Some(attempt_id) {
+                sqlx::query("UPDATE chz_orders SET status='reserved',attempt_id=NULL WHERE id=?")
+                    .bind(id)
+                    .execute(conn)
+                    .await
+                    .map_err(ApiError::internal)?;
+            }
+            if !inserted {
+                return Ok(Change::default());
+            }
+            Ok(Change::new("abortSend", json!({"attemptId":attempt_id})))
+        }
         Event::SendUnknown { attempt_id, .. } => {
             require_send_attempt(order, attempt_id)?;
             if order.status != OrderStatus::Sending {
@@ -639,11 +667,28 @@ async fn apply(
             if order.receive_needs_reconciliation {
                 return Err(conflict("chz_order_receive_restore"));
             }
-            if attempt_phase(conn, id, attempt_id).await?.as_deref() == Some("released") {
-                return Ok(Change::default());
+            if attempt_id.is_nil() {
+                return Err(ApiError::validation("attemptId", "invalid attempt id"));
             }
-            require_receive_attempt(order, attempt_id)?;
-            finish_receive(conn, id, attempt_id, "released").await?;
+            match attempt_phase(conn, id, attempt_id).await?.as_deref() {
+                None => {
+                    // The client may have lost the grant reply before the
+                    // host got the request. Retire this ID even in that order.
+                    sqlx::query(
+                        "INSERT INTO chz_order_receive_attempts (order_local_id,attempt_id,phase) VALUES (?,?,'released')",
+                    )
+                    .bind(id)
+                    .bind(attempt_id.to_string())
+                    .execute(conn)
+                    .await
+                    .map_err(ApiError::internal)?;
+                }
+                Some("active") => {
+                    require_receive_attempt(order, attempt_id)?;
+                    finish_receive(conn, id, attempt_id, "released").await?;
+                }
+                Some(_) => return Ok(Change::default()),
+            }
             Ok(Change::new(
                 "releaseReceive",
                 json!({"orderId":order_id,"attemptId":attempt_id}),
@@ -727,6 +772,17 @@ async fn begin_send(
     }
     if attempt.is_nil() {
         return Err(ApiError::validation("attemptId", "invalid attempt id"));
+    }
+    let abandoned: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM chz_order_aborted_sends WHERE order_local_id=? AND attempt_id=?)",
+    )
+    .bind(id)
+    .bind(attempt.to_string())
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(ApiError::internal)?;
+    if abandoned {
+        return Ok(Change::default());
     }
     let status = if restored {
         // A backup may predate a send that OMS already accepted.

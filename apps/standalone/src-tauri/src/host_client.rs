@@ -483,8 +483,14 @@ fn allowed_method(method: &str) -> Result<Method, RequestError> {
 /// does not normalize a trailing slash away, but nothing guarantees that.
 fn validate_path(path: &str) -> Result<(), RequestError> {
     let (route, query) = path.split_once('?').unwrap_or((path, ""));
+    // A registry query can contain 150 UTF-8 bytes encoded as 450 ASCII
+    // characters, plus the contour, state, page and both date boundaries.
+    let max_path_length = match route {
+        "/v1/office/chz-documents" => 640,
+        _ => MAX_PATH_LENGTH,
+    };
     let safe = path.starts_with("/v1/")
-        && path.len() <= MAX_PATH_LENGTH
+        && path.len() <= max_path_length
         && !path.contains("..")
         && !path.contains("//")
         && !route.ends_with('/')
@@ -638,6 +644,19 @@ mod tests {
         ] {
             assert_eq!(validate_path(path), Ok(()), "{path}");
         }
+        let filters = format!(
+            "?type=aggregation&environment=production&state=registered&page=4294967295&from=2026-12-01T00%3A00%3A00%2E000Z&to=2026-12-31T00%3A00%3A00%2E000Z&query={}",
+            "%D0%90".repeat(75)
+        );
+        assert_eq!(
+            validate_path(&format!("/v1/office/chz-documents{filters}")),
+            Ok(())
+        );
+        assert_eq!(
+            validate_path(&format!("/v1/office/other{filters}")),
+            Err(RequestError::InvalidRequest)
+        );
+
         let too_long = format!("/v1/{}", "a".repeat(MAX_PATH_LENGTH));
         for path in [
             "/other",
