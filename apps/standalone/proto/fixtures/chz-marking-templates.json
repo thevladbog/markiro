@@ -1,0 +1,44 @@
+[
+  {
+    "id": "86884f98-43d9-4cec-8824-fcc04b141151",
+    "name": "Data Matrix 20×20 (квадрат)",
+    "spec": {
+      "widthMm": 20,
+      "heightMm": 20,
+      "dpi": 203,
+      "language": "zpl",
+      "elements": [
+        {
+          "id": "marking",
+          "kind": "barcode",
+          "format": "datamatrix",
+          "data": "km.code",
+          "xMm": 1,
+          "yMm": 1,
+          "sizeMm": 18
+        }
+      ]
+    }
+  },
+  {
+    "id": "86884f98-43d9-4cec-8824-fcc04b141152",
+    "name": "Data Matrix Ø20 (круг)",
+    "spec": {
+      "widthMm": 20,
+      "heightMm": 20,
+      "dpi": 203,
+      "language": "zpl",
+      "elements": [
+        {
+          "id": "marking",
+          "kind": "barcode",
+          "format": "datamatrix",
+          "data": "km.code",
+          "xMm": 3.25,
+          "yMm": 3.25,
+          "sizeMm": 13.5
+        }
+      ]
+    }
+  }
+]

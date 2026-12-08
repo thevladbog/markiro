@@ -113,13 +113,15 @@ async fn templates_are_created_listed_read_and_updated() {
     // The list carries summaries...
     let (status, list) = admin.call("GET", "/v1/office/templates", None).await;
     assert_eq!(status, StatusCode::OK, "{list}");
+    let listed = list.as_array().unwrap();
+    assert_eq!(listed.len(), 3);
     assert_eq!(
-        list,
-        json!([{
+        listed.iter().find(|summary| summary["id"] == id),
+        Some(&json!({
             "id": id, "name": "Молоко 58×40", "purpose": "box", "enabled": true,
             "chzProductGroupCodes": null, "stock": false,
             "widthMm": 58, "heightMm": 40, "dpi": 203, "language": "zpl", "rev": 2
-        }])
+        }))
     );
     // ...and one template its layout.
     let (status, read) = admin.call("GET", &path(&created), None).await;
@@ -236,12 +238,18 @@ async fn a_summary_reads_the_layout_as_it_stands() {
     .await;
     let (status, list) = admin.call("GET", "/v1/office/templates", None).await;
     assert_eq!(status, StatusCode::OK, "{list}");
+    let summary = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["name"] == "Черновик")
+        .unwrap();
     assert_eq!(
         (
-            list[0]["widthMm"].clone(),
-            list[0]["heightMm"].clone(),
-            list[0]["dpi"].clone(),
-            list[0]["language"].clone()
+            summary["widthMm"].clone(),
+            summary["heightMm"].clone(),
+            summary["dpi"].clone(),
+            summary["language"].clone()
         ),
         (json!(58.5), Value::Null, Value::Null, Value::Null)
     );
@@ -337,7 +345,7 @@ async fn template_fields_are_checked() {
             "{field}"
         );
     }
-    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM label_templates")
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM label_templates WHERE stock=0")
         .fetch_one(&admin.app.state.pool)
         .await
         .unwrap();
@@ -930,7 +938,22 @@ async fn templates_are_listed_by_name_bytewise_then_by_id() {
             )
         })
         .collect();
-    assert_eq!(stored, listed);
+    assert_eq!(
+        stored,
+        [
+            (
+                "86884f98-43d9-4cec-8824-fcc04b141151",
+                "Data Matrix 20×20 (квадрат)"
+            ),
+            (
+                "86884f98-43d9-4cec-8824-fcc04b141152",
+                "Data Matrix Ø20 (круг)"
+            ),
+        ]
+        .into_iter()
+        .chain(listed)
+        .collect::<Vec<_>>()
+    );
 }
 
 /// A `PUT` is checked as a `POST` is, field by field: the name, the
@@ -1006,8 +1029,13 @@ async fn null_widens_a_template_to_every_category_and_a_missing_field_keeps_them
     // The list is read as itself: an error body indexes to `null` too.
     let (status, list) = admin.call("GET", "/v1/office/templates", None).await;
     assert_eq!(status, StatusCode::OK, "{list}");
-    assert_eq!(list[0]["id"], json!(id));
-    assert_eq!(list[0]["chzProductGroupCodes"], Value::Null);
+    let summary = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == id)
+        .unwrap();
+    assert_eq!(summary["chzProductGroupCodes"], Value::Null);
     assert_eq!(
         audit_trail(&admin.app, "template.update").await,
         vec![
@@ -1256,7 +1284,11 @@ async fn templates_are_read_by_every_role_and_only_with_an_office_session() {
             .call_as(&token, "GET", "/v1/office/templates", None)
             .await;
         assert_eq!(status, StatusCode::OK, "{list}");
-        assert_eq!(list.as_array().unwrap().len(), 1);
+        assert!(list
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == created["id"]));
         let (status, read) = admin.call_as(&token, "GET", &path(&created), None).await;
         assert_eq!((status, read), (StatusCode::OK, created.clone()));
     }
@@ -1304,6 +1336,7 @@ async fn a_template_is_created_with_the_purpose_and_state_it_is_sent_with() {
         .as_array()
         .unwrap()
         .iter()
+        .filter(|item| item["stock"] == false)
         .map(|template| {
             (
                 template["name"].as_str().unwrap().to_owned(),
@@ -1403,10 +1436,12 @@ async fn a_layout_of_exactly_256_kib_is_kept_and_one_byte_more_is_refused() {
     let mut body = box_template("Коробка 58×40");
     body["spec"] = filler(262_144);
     let created = create(&admin, body).await;
-    let stored: i64 = sqlx::query_scalar("SELECT length(CAST(spec AS BLOB)) FROM label_templates")
-        .fetch_one(&admin.app.state.pool)
-        .await
-        .unwrap();
+    let stored: i64 =
+        sqlx::query_scalar("SELECT length(CAST(spec AS BLOB)) FROM label_templates WHERE id = ?")
+            .bind(created["id"].as_str().unwrap())
+            .fetch_one(&admin.app.state.pool)
+            .await
+            .unwrap();
     assert_eq!(stored, 262_144);
     let revision = host_revision(&admin.app).await;
     let rows = audit_rows(&admin.app).await;

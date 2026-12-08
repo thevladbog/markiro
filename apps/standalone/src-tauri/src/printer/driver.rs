@@ -463,6 +463,95 @@ fn print_logged(
     }
 }
 
+/// Sends a set of label pages as one spooler job. All pages are checked
+/// against the device before StartDocW.
+pub fn print_label_batch(
+    queue: &str,
+    name: &str,
+    bytes: &[Vec<u8>],
+    start_before: std::time::Instant,
+) -> Outcome {
+    let result = (|| {
+        if !valid_name(queue) || !markiro_document(name) {
+            return Err(Failure::before("invalid_artifact"));
+        }
+        let pages = bytes
+            .iter()
+            .map(|bytes| decode(bytes).map_err(|_| Failure::before("invalid_artifact")))
+            .collect::<Result<Vec<_>, _>>()?;
+        let first = pages
+            .first()
+            .ok_or_else(|| Failure::before("invalid_artifact"))?;
+        if pages.iter().any(|page| {
+            (page.dpi, page.width_mm, page.height_mm)
+                != (first.dpi, first.width_mm, first.height_mm)
+        }) {
+            return Err(Failure::before("invalid_artifact"));
+        }
+        #[cfg(windows)]
+        {
+            let log = &mut |line| eprintln!("{line}");
+            let mut device = native::Device::open(queue, first, Request::Label, log)?;
+            if pages.iter().any(|page| !device.label_fits(page)) {
+                return Err(Failure::before("geometry_mismatch"));
+            }
+            if std::time::Instant::now() >= start_before {
+                return Err(Failure::before("driver_failure"));
+            }
+            submit_pages(&mut device, pages.iter(), queue, name, log)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = start_before;
+            Err(Failure::before("unsupported_platform"))
+        }
+    })();
+    match result {
+        Ok(receipt) => Outcome::Success {
+            ok: true,
+            receipt,
+            adjusted: None,
+        },
+        Err(error) => {
+            eprintln!("{}", refusal_line(&error));
+            Outcome::Failed { ok: false, error }
+        }
+    }
+}
+
+pub fn check_label_page(queue: &str, payload: &str) -> Result<(), &'static str> {
+    if !valid_name(queue) {
+        return Err("queue_unavailable");
+    }
+    let bytes = artifact(payload).map_err(|error| error.code)?;
+    let page = decode(&bytes).map_err(|_| "invalid_artifact")?;
+    #[cfg(windows)]
+    {
+        native::Device::open(queue, &page, Request::Label, &mut |line| {
+            eprintln!("{line}")
+        })
+        .map(|_| ())
+        .map_err(|error| error.code)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = page;
+        Err("unsupported_platform")
+    }
+}
+
+pub fn label_dpi(queue: &str) -> Option<i32> {
+    if !valid_name(queue) {
+        return None;
+    }
+    #[cfg(windows)]
+    {
+        native::label_dpi(queue)
+    }
+    #[cfg(not(windows))]
+    None
+}
+
 /// The spooler's word on a receipt's job; `unavailable` off Windows.
 pub fn observe(receipt: Receipt) -> Observation {
     if !valid_name(&receipt.queue) || !valid_name(&receipt.document_name) || receipt.job_id == 0 {
@@ -501,6 +590,17 @@ fn submit(
     name: &str,
     log: &mut dyn FnMut(String),
 ) -> Result<Receipt, Failure> {
+    submit_pages(api, std::iter::once(page), queue, name, log)
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn submit_pages<'a, 'bytes: 'a>(
+    api: &mut impl WindowsPrintApi,
+    pages: impl IntoIterator<Item = &'a Raster<'bytes>>,
+    queue: &str,
+    name: &str,
+    log: &mut dyn FnMut(String),
+) -> Result<Receipt, Failure> {
     let job_id = api.begin(name).map_err(|step| {
         log(step_line(&step, None));
         Failure {
@@ -515,12 +615,15 @@ fn submit(
         job_id,
         document_name: name.into(),
     };
-    if let Err(step) = api
-        .page()
-        .and_then(|_| api.draw(page))
-        .and_then(|_| api.end_page())
-        .and_then(|_| api.end())
-    {
+    let result = (|| {
+        for page in pages {
+            api.page()?;
+            api.draw(page)?;
+            api.end_page()?;
+        }
+        api.end()
+    })();
+    if let Err(step) = result {
         log(step_line(&step, Some(job_id)));
         api.abort();
         return Err(Failure {
@@ -604,6 +707,21 @@ mod native {
         Failure::before(code)
     }
 
+    pub(super) fn label_dpi(name: &str) -> Option<i32> {
+        let name = wide(name);
+        let dc = unsafe { CreateDCW(wide("WINSPOOL").as_ptr(), name.as_ptr(), null(), null()) };
+        if dc.is_null() {
+            return None;
+        }
+        let (x, y) = unsafe {
+            let x = GetDeviceCaps(dc, LOGPIXELSX as i32);
+            let y = GetDeviceCaps(dc, LOGPIXELSY as i32);
+            DeleteDC(dc);
+            (x, y)
+        };
+        (x == y && matches!(x, 203 | 300)).then_some(x)
+    }
+
     pub(super) struct Device {
         dc: HDC,
         caps: Caps,
@@ -613,6 +731,10 @@ mod native {
 
     impl Device {
         /// What the plan did to the sheet (moved or drawn smaller), `None` when it drew whole.
+        pub fn label_fits(&self, page: &Raster<'_>) -> bool {
+            check_geometry(page, self.caps).is_ok()
+        }
+
         pub fn adjusted(&self) -> Option<Adjusted> {
             self.plan.and_then(|plan| plan.adjusted(self.caps.dpi_x))
         }
@@ -1083,6 +1205,21 @@ mod tests {
     use super::*;
 
     const DOCUMENT: &str = "Markiro:7d1c2a8e-3b4f-4c5d-9e6f-0a1b2c3d4e5f";
+
+    #[test]
+    fn one_windows_job_submits_each_label_as_a_distinct_page() {
+        let mut f = Fake::default();
+        let pages = [page(), page(), page()];
+        let receipt = submit_pages(&mut f, pages.iter(), "Queue", DOCUMENT, &mut |_| {}).unwrap();
+        assert_eq!(receipt.job_id, 42);
+        assert_eq!(
+            f.calls,
+            [
+                "begin", "page", "draw", "end_page", "page", "draw", "end_page", "page", "draw",
+                "end_page", "end"
+            ]
+        );
+    }
 
     #[derive(Default)]
     struct Fake {

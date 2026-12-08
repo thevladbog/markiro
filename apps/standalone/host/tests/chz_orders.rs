@@ -534,3 +534,182 @@ async fn document_registry_prefers_the_earliest_deadline_across_fractional_secon
     assert_eq!(list["rows"][0]["expiryKind"], "application");
     assert_eq!(list["rows"][0]["expiresAt"], "2026-10-21T21:00:00Z");
 }
+
+#[tokio::test]
+async fn print_ranges_are_retry_safe_and_keep_each_codes_first_confirmation() {
+    let admin = admin().await;
+    let (path, order) = seed(&admin).await;
+    let epoch = &order["epoch"];
+    send(&admin, &path, &order).await;
+    post(
+        &admin,
+        &path,
+        json!({
+            "kind":"recordStatus", "epoch":epoch, "orderId":EXTERNAL, "bufferStatus":"ACTIVE",
+            "availableCount":2, "expiresAt":null, "reportDueAt":null, "rejectionReason":null,
+        }),
+        StatusCode::OK,
+    )
+    .await;
+    let attempt = Uuid::new_v4();
+    post(&admin, &path, json!({
+        "kind":"beginReceive", "epoch":epoch, "orderId":EXTERNAL, "attemptId":attempt, "quantity":2,
+    }), StatusCode::OK).await;
+    post(
+        &admin,
+        &path,
+        json!({
+            "kind":"saveBlock", "epoch":epoch, "orderId":EXTERNAL, "attemptId":attempt,
+            "blockId":BLOCK, "codes":[RAW, RAW_2],
+        }),
+        StatusCode::OK,
+    )
+    .await;
+
+    let print = format!("{path}/print");
+    let start = |id, first, quantity, queue: Option<&str>| {
+        json!({
+            "kind":"begin", "id":id, "epoch":epoch, "first":first, "quantity":quantity,
+            "template":"product_v1", "queue":queue,
+        })
+    };
+    let pdf = Uuid::new_v4();
+    post(&admin, &print, start(pdf, 1, 2, None), StatusCode::OK).await;
+    post(
+        &admin,
+        &print,
+        json!({
+            "kind":"finish", "id":pdf, "epoch":epoch, "state":"saved", "spoolerId":null,
+        }),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(get(&admin, &print).await["confirmedCount"], 0);
+
+    let job = Uuid::new_v4();
+    let begin = start(job, 1, 2, Some("Office queue"));
+    assert_eq!(
+        post(&admin, &print, begin.clone(), StatusCode::OK).await["allowed"],
+        true
+    );
+    assert_eq!(
+        post(&admin, &print, begin, StatusCode::OK).await["allowed"],
+        false
+    );
+    post(
+        &admin,
+        &print,
+        start(Uuid::new_v4(), 2, 1, Some("Other queue")),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    post(
+        &admin,
+        &print,
+        start(Uuid::new_v4(), 2, 2, None),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    post(
+        &admin,
+        &print,
+        json!({
+            "kind":"finish", "id":job, "epoch":epoch, "state":"queued", "spoolerId":5,
+        }),
+        StatusCode::OK,
+    )
+    .await;
+
+    let confirm =
+        |job, first, quantity| json!({"id":job,"epoch":epoch,"first":first,"quantity":quantity});
+    let (status, invalid) = admin.call("PUT", &print, Some(confirm(job, 2, 2))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid}");
+    let (status, _) = admin.call("PUT", &print, Some(confirm(job, 2, 1))).await;
+    assert_eq!(status, StatusCode::OK);
+    let history = get(&admin, &print).await;
+    assert_eq!(history["confirmedCount"], 1);
+    assert!(history["codes"][0]["firstPrintedAt"].is_null());
+    let first = history["codes"][1]["firstPrintedAt"].clone();
+    assert!(first.is_string());
+    assert_eq!(history["codes"][1]["firstJobId"], job.to_string());
+    let reprint = Uuid::new_v4();
+    post(
+        &admin,
+        &print,
+        start(reprint, 2, 1, Some("Office queue")),
+        StatusCode::OK,
+    )
+    .await;
+    post(
+        &admin,
+        &print,
+        json!({
+            "kind":"finish", "id":reprint, "epoch":epoch, "state":"queued", "spoolerId":6,
+        }),
+        StatusCode::OK,
+    )
+    .await;
+    let (status, _) = admin
+        .call("PUT", &print, Some(confirm(reprint, 2, 1)))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let history = get(&admin, &print).await;
+    assert_eq!(history["codes"][1]["firstPrintedAt"], first);
+    assert_eq!(history["codes"][1]["firstJobId"], job.to_string());
+    assert_eq!(history["jobs"].as_array().unwrap().len(), 3);
+    assert!(!serde_json::to_string(&history).unwrap().contains(RAW));
+
+    let remainder = Uuid::new_v4();
+    post(
+        &admin,
+        &print,
+        start(remainder, 1, 1, Some("Office queue")),
+        StatusCode::OK,
+    )
+    .await;
+    let (active, _) = admin
+        .call("PUT", &print, Some(confirm(remainder, 1, 0)))
+        .await;
+    assert_eq!(active, StatusCode::CONFLICT);
+    post(
+        &admin,
+        &print,
+        json!({
+            "kind":"finish", "id":remainder, "epoch":epoch, "state":"queued", "spoolerId":7,
+        }),
+        StatusCode::OK,
+    )
+    .await;
+    let (status, _) = admin
+        .call("PUT", &print, Some(confirm(remainder, 1, 1)))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let history = get(&admin, &print).await;
+    let original = history["jobs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == job.to_string())
+        .unwrap();
+    assert_eq!(original["confirmedCount"], 1);
+    assert!(original["nextFirst"].is_null());
+    assert_eq!(history["codes"][0]["firstJobId"], remainder.to_string());
+    let unauthorized = empty(with_device(request("GET", &print), &admin.key));
+    assert_eq!(
+        admin.app.send(unauthorized).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+
+    let audit = audit_trail(&admin.app, "chz.order.print").await;
+    assert_eq!(
+        audit.last(),
+        Some(&admin.row(
+            "chz.order.print",
+            "chz_order",
+            order["id"].as_str().unwrap(),
+            json!({
+                "event":"confirm","jobId":remainder,"first":1,"quantity":1,"newConfirmations":1,
+            }),
+        )),
+    );
+}

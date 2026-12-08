@@ -310,6 +310,8 @@ async fn every_host_table_has_an_explicit_replacement_ownership_decision() {
         "chz_order_blocks",
         "chz_order_codes",
         "chz_order_receive_attempts",
+        "chz_order_print_jobs",
+        "chz_order_printed_codes",
         "chz_orders",
         "chz_product_groups",
         "devices",

@@ -370,3 +370,126 @@ it("shows per-block deadlines only when saved blocks have distinct application d
   expect(table.textContent).toContain("18.12.2099");
   expect(table.textContent).toContain("Срок неизвестен");
 });
+
+it("shows the first confirmed print for each code and keeps PDF separate", async () => {
+  const codeId = "0104600682000013215ABC12";
+  const api = fakeHostApi({
+    getChzOrder: vi.fn(async () => receivedOrder),
+    getChzOrderPrintHistory: vi.fn(async () => ({
+      codes: [
+        {
+          n: 1,
+          cis: codeId,
+          firstPrintedAt: "2026-12-01T10:01:00Z",
+          firstJobId: id,
+          actor: "Ирина Смирнова",
+        },
+      ],
+      jobs: [
+        {
+          id,
+          first: 1,
+          quantity: 18,
+          template: "product_v1" as const,
+          queue: null,
+          state: "saved" as const,
+          spoolerId: null,
+          createdAt,
+          updatedAt: createdAt,
+          actor: "Ирина Смирнова",
+          confirmedCount: 0,
+          nextFirst: 1,
+          nextQuantity: 18,
+        },
+      ],
+      confirmedCount: 1,
+      rangeConfirmedCount: 0,
+      firstPrintedAt: "2026-12-01T10:01:00Z",
+      moreCodes: false,
+      moreJobs: false,
+    })),
+  });
+  mount(api, `/chz-documents/orders/${id}`);
+  fireEvent.click(await screen.findByRole("tab", { name: "Печать" }));
+  const matchingCode = await screen.findByText(codeId);
+  expect(matchingCode.closest("tr")?.textContent).toContain("Ирина Смирнова");
+  expect(screen.getByText("1 из 18")).toBeTruthy();
+  fireEvent.click(screen.getByRole("tab", { name: "Задания" }));
+  expect(screen.getByText("PDF сохранён")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Подтвердить печать" })).toBeNull();
+});
+
+it("checks range bounds before offering to save labels and only fetches the chosen preview", async () => {
+  const api = fakeHostApi({
+    getChzOrder: vi.fn(async () => receivedOrder),
+    getChzOrderPrintCodes: vi.fn(async () => []),
+  });
+  mount(api, `/chz-documents/orders/${id}`);
+  fireEvent.click(await screen.findByRole("button", { name: "Печать этикеток" }));
+  fireEvent.click(screen.getByRole("tab", { name: "В PDF" }));
+  const first = screen.getByRole("textbox", { name: "С какого кода" });
+  const quantity = screen.getByRole("textbox", { name: "Количество этикеток" });
+  fireEvent.change(first, { target: { value: "16" } });
+  expect(screen.getByRole("button", { name: "Сохранить PDF" })).toHaveProperty("disabled", true);
+  fireEvent.change(quantity, { target: { value: "3" } });
+  expect(screen.getByText("Коды № 16–18 из 18 полученных")).toBeTruthy();
+  await waitFor(() =>
+    expect(api.getChzOrderPrintCodes).toHaveBeenCalledWith(expect.any(String), id, {
+      first: 16,
+      quantity: 1,
+    }),
+  );
+  expect(screen.getByRole("button", { name: "Сохранить PDF" })).toHaveProperty("disabled", false);
+});
+
+it("records the physical subrange selected by the operator", async () => {
+  const job = {
+    id,
+    first: 1,
+    quantity: 18,
+    template: "product_v1" as const,
+    queue: "Office queue",
+    state: "queued" as const,
+    spoolerId: 5,
+    createdAt,
+    updatedAt: createdAt,
+    actor: "Ирина Смирнова",
+    confirmedCount: 0,
+    nextFirst: 1,
+    nextQuantity: 18,
+  };
+  const api = fakeHostApi({
+    getChzOrder: vi.fn(async () => receivedOrder),
+    getChzOrderPrintHistory: vi.fn(async () => ({
+      codes: [],
+      jobs: [job],
+      confirmedCount: 0,
+      rangeConfirmedCount: 0,
+      firstPrintedAt: null,
+      moreCodes: false,
+      moreJobs: false,
+    })),
+    confirmChzOrderPrint: vi.fn(async () => job),
+  });
+  mount(api, `/chz-documents/orders/${id}`);
+  fireEvent.click(await screen.findByRole("tab", { name: "Печать" }));
+  fireEvent.click(await screen.findByRole("tab", { name: "Задания" }));
+  fireEvent.click(screen.getByRole("button", { name: "Подтвердить печать" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Сколько напечатано" }), {
+    target: { value: "14" },
+  });
+  const submit = screen.getByRole("button", { name: "Подтвердить 14" });
+  expect(submit).toHaveProperty("disabled", true);
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: "Задание завершено или остановлено в Windows." }),
+  );
+  fireEvent.click(submit);
+  await waitFor(() =>
+    expect(api.confirmChzOrderPrint).toHaveBeenCalledWith(expect.any(String), id, {
+      id,
+      epoch: receivedOrder.epoch,
+      first: 1,
+      quantity: 14,
+    }),
+  );
+});

@@ -344,12 +344,12 @@ async fn stations_that_sync_on_any_schedule_end_where_the_host_stands() {
     );
 
     // Stations that sync only now: one revision per page, and all at once.
-    // The wizard's revision still holds 21 templates, the two lines and the
+    // The wizard's revision still holds 23 templates, the two lines and the
     // site (the organization and the narrowed template have moved on), and it
     // comes whole, though the limit is one.
     let mut at_the_end_by_one = Station::default();
     let by_one = at_the_end_by_one.sync(&admin, 1).await;
-    assert_eq!(by_one[0], 24, "the first revision comes whole");
+    assert_eq!(by_one[0], 26, "the first revision comes whole");
     assert!(by_one.len() >= 10, "a page per revision: {by_one:?}");
     let mut from_zero = Station::default();
     from_zero.sync(&admin, 1000).await;

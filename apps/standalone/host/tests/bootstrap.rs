@@ -739,6 +739,22 @@ async fn the_wizard_keeps_the_stock_templates_and_the_organizations_defaults() {
             })
             .collect::<Vec<_>>(),
         vec![
+            (
+                "Data Matrix 20×20 (квадрат)",
+                "product_duplicate",
+                true,
+                None,
+                true,
+                1
+            ),
+            (
+                "Data Matrix Ø20 (круг)",
+                "product_duplicate",
+                true,
+                None,
+                true,
+                1
+            ),
             ("Дубликат 58×40", "product_duplicate", true, None, true, 1),
             ("Коробка 100×150", "box", true, None, true, 1),
             ("Коробка 58×40", "box", true, None, true, 1),
@@ -811,7 +827,7 @@ async fn the_wizard_keeps_the_stock_templates_and_the_organizations_defaults() {
         .iter()
         .filter(|item| item["entity"] == "label_templates")
         .collect();
-    assert_eq!(templates.len(), 4);
+    assert_eq!(templates.len(), 6);
     assert!(templates
         .iter()
         .all(|item| item["rev"] == 1 && item["data"]["stock"] == true));
@@ -1002,7 +1018,7 @@ async fn a_wizard_takes_32_stock_templates_and_a_default_of_every_purpose() {
     );
     assert_untouched(&app, revision, audit, "33 templates").await;
 
-    // ...and exactly 32 are kept.
+    // ...and the 32 submitted templates plus two built-in marking layouts are kept.
     let (status, response) = wizard_with(&app, &key, json!(templates)).await;
     assert_eq!(status, StatusCode::OK, "{response}");
     let kept: i64 = sqlx::query_scalar(
@@ -1012,7 +1028,7 @@ async fn a_wizard_takes_32_stock_templates_and_a_default_of_every_purpose() {
     .fetch_one(&app.state.pool)
     .await
     .unwrap();
-    assert_eq!(kept, 32);
+    assert_eq!(kept, 34);
     let token = response["session"]["token"].as_str().unwrap();
     let (status, defaults) = app
         .send(empty(with_session(
@@ -1092,7 +1108,7 @@ async fn a_wizard_that_fails_after_writing_the_templates_leaves_nothing() {
             ("org_profile", 1),
             ("sscc_counters", 2),
             ("lines", 2),
-            ("label_templates", 3)
+            ("label_templates", 5)
         ]
     );
 }

@@ -13,6 +13,7 @@ mod api;
 mod export;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod journal;
+pub(crate) mod printing;
 pub(crate) use journal::Journal;
 #[cfg(any(test, windows))]
 mod payload;

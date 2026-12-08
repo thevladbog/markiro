@@ -1,3 +1,5 @@
+pub mod printing;
+
 use std::collections::HashSet;
 
 use axum::{extract::State, Json};
@@ -1224,6 +1226,7 @@ async fn save_block(
 pub struct CodesQuery {
     #[serde(default)]
     after: u32,
+    limit: Option<u32>,
 }
 
 pub async fn codes(
@@ -1243,17 +1246,21 @@ pub async fn codes(
     if !exists {
         return Err(ApiError::not_found("no such code order"));
     }
+    let limit = query.limit.unwrap_or(PAGE_SIZE);
+    if !(1..=PAGE_SIZE).contains(&limit) {
+        return Err(ApiError::validation("limit", "invalid code page size"));
+    }
     let mut rows: Vec<(u32, String, String)> = sqlx::query_as(
         "SELECT n,raw,cis FROM chz_order_codes WHERE order_local_id=? AND n>? ORDER BY n LIMIT ?",
     )
     .bind(id)
     .bind(query.after)
-    .bind(PAGE_SIZE + 1)
+    .bind(limit + 1)
     .fetch_all(&mut *tx)
     .await
     .map_err(ApiError::internal)?;
-    let has_more = rows.len() > PAGE_SIZE as usize;
-    rows.truncate(PAGE_SIZE as usize);
+    let has_more = rows.len() > limit as usize;
+    rows.truncate(limit as usize);
     let next_after = if has_more {
         rows.last().map(|row| row.0)
     } else {

@@ -602,3 +602,4 @@ export type {
 } from "./standalone-exports.js";
 
 export { buildGismtTransportAggregation } from "./gismt-aggregation.js";
+export { buildMarkingLabel20 } from "./labels/marking.js";
