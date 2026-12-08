@@ -47,7 +47,12 @@ impl Journal {
         let mut connection = SqliteConnection::connect_with(&options)
             .await
             .map_err(|_| STORAGE)?;
-        MIGRATOR.run(&mut connection).await.map_err(|_| STORAGE)?;
+        // Tauri commands require a Send future. The journal already owns
+        // this connection, so the migrator does not need to acquire it.
+        MIGRATOR
+            .run_direct(&mut connection)
+            .await
+            .map_err(|_| STORAGE)?;
         Ok(Ledger(connection))
     }
 }
@@ -255,7 +260,8 @@ mod tests {
         drop(legacy);
 
         let journal = Journal::new(path);
-        let mut ledger = journal.open().await.ok().unwrap();
+        let open = tokio::spawn(async move { journal.open().await });
+        let mut ledger = open.await.unwrap().ok().unwrap();
         let version: i64 = sqlx::query_scalar("SELECT version FROM _sqlx_migrations WHERE success")
             .fetch_one(&mut ledger.0)
             .await
