@@ -1,4 +1,6 @@
 import {
+  chz,
+  ChzError,
   shiftAggregationSchema,
   type ChzEnvironment,
   type ChzLevel,
@@ -513,6 +515,29 @@ export interface HostApi {
     environment: ChzEnvironment,
     level: ChzLevel,
   ) => Promise<ShiftAggregation>;
+  getChzAggregationPreview: (
+    token: string,
+    id: string,
+    environment: ChzEnvironment,
+    level: ChzLevel,
+  ) => Promise<NonNullable<ShiftAggregation["preview"]> & Pick<ShiftAggregation, "productGroup">>;
+  releaseChzAggregation: (
+    token: string,
+    id: string,
+    environment: ChzEnvironment,
+    level: ChzLevel,
+    attemptId: string,
+  ) => Promise<ShiftAggregation>;
+  confirmNoRestoredChzAggregation: (
+    token: string,
+    id: string,
+    environment: ChzEnvironment,
+    level: ChzLevel,
+  ) => Promise<ShiftAggregation>;
+  chzCertificates: typeof chz.certificates;
+  chzCheckConnection: typeof chz.checkConnection;
+  submitChzAggregation: typeof chz.submit;
+  refreshChzAggregation: typeof chz.refresh;
   /** Every box of the shift, opened first first, with its live units (plan ЧЗ, for plan О-Ф). */
   listShiftBoxes: (token: string, id: string) => Promise<OfficeBox[]>;
   /** Every pallet of the shift, opened first first, with what stands on it (plan ЧЗ). */
@@ -826,6 +851,10 @@ export const CODE_CHECK_TIMEOUT_MS = 300;
 
 /** A 204 answer parses as `null`. */
 const NO_CONTENT = z.null();
+
+function shiftAggregationPath(id: string, environment: ChzEnvironment, level: ChzLevel) {
+  return `/v1/office/shifts/${id}/chz-aggregation/${environment}/${level}`;
+}
 
 export function createHostApi(client: HostClient): HostApi {
   return {
@@ -1387,14 +1416,35 @@ export function createHostApi(client: HostClient): HostApi {
         schema: officeShiftSchema,
       }),
     getShiftAggregation: (token, id, environment, level) =>
-      client.request(
+      client.request("GET", shiftAggregationPath(id, environment, level), {
+        officeToken: token,
+        schema: shiftAggregationSchema,
+      }),
+    getChzAggregationPreview: async (token, id, environment, level) => {
+      const view = await client.request(
         "GET",
-        "/v1/office/shifts/" + id + "/chz-aggregation/" + environment + "/" + level,
-        {
-          officeToken: token,
-          schema: shiftAggregationSchema,
-        },
-      ),
+        shiftAggregationPath(id, environment, level) + "?preview=true",
+        { officeToken: token, schema: shiftAggregationSchema },
+      );
+      if (view.preview === undefined) throw new ChzError("host_upgrade_required");
+      return { ...view.preview, productGroup: view.productGroup };
+    },
+    releaseChzAggregation: (token, id, environment, level, attemptId) =>
+      client.request("POST", shiftAggregationPath(id, environment, level), {
+        officeToken: token,
+        body: { event: "release", attemptId },
+        schema: shiftAggregationSchema,
+      }),
+    confirmNoRestoredChzAggregation: (token, id, environment, level) =>
+      client.request("POST", shiftAggregationPath(id, environment, level), {
+        officeToken: token,
+        body: { event: "confirm_no_document" },
+        schema: shiftAggregationSchema,
+      }),
+    chzCertificates: chz.certificates,
+    chzCheckConnection: chz.checkConnection,
+    submitChzAggregation: chz.submit,
+    refreshChzAggregation: chz.refresh,
     getShiftExportSource: (token, id) =>
       client.request("GET", `/v1/office/shifts/${id}/export-source`, {
         officeToken: token,

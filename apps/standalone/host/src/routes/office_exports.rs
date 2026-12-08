@@ -256,7 +256,7 @@ where
     rows
 }
 
-async fn read<F, Fut>(
+pub(super) async fn read<F, Fut>(
     conn: &mut SqliteConnection,
     id: &str,
     mut after_query: F,

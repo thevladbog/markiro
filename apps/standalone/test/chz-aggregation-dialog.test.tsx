@@ -1,18 +1,17 @@
+import { SidePanel } from "@markiro/ui";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 
 import chzFixture from "../proto/fixtures/chz-aggregation.json";
-import exportRows from "../proto/fixtures/shift-export-rows.json";
 import {
-  chz,
   shiftAggregationSchema,
+  type ChzDocument,
   type ChzEnvironment,
+  type ChzOperationResult,
   type ShiftAggregation,
 } from "../src/host/chz-aggregation.js";
-import { shiftExportRowsSchema } from "../src/host/protocol.js";
-import { aggregationReport } from "../src/office/chz/aggregation-source.js";
 import { ChzAggregationDialog } from "../src/office/chz/ChzAggregationDialog.js";
 import { ChzSettingsPage } from "../src/office/chz/ChzSettingsPage.js";
 import { saveChzConnection } from "../src/office/chz/connection.js";
@@ -31,6 +30,19 @@ const initialView: ShiftAggregation = {
   report: null,
 };
 const thumbprint = "CB017E101EDCBA9876543210EFABCD123456ABCD";
+
+const documentFromHost: ChzDocument = {
+  participantId: "7707083893",
+  aggregationUnits: [
+    {
+      unitSerialNumber: "00046800899000256099",
+      unitSerialNumberType: "BOX",
+      aggregationType: "AGGREGATION",
+      sntins: ["010460068200001021test"],
+    },
+  ],
+};
+const completed: ChzOperationResult = { httpStatus: null, errors: [], unrecordedDocumentId: null };
 
 function mount(
   ui: React.ReactNode,
@@ -54,13 +66,25 @@ function mount(
   );
 }
 
-function open(view: ShiftAggregation = initialView, environment?: ChzEnvironment) {
-  const api = fakeHostApi({
+function chzApi(view: ShiftAggregation = initialView, environment?: ChzEnvironment) {
+  return fakeHostApi({
     getShiftAggregation: vi.fn(async (_token, _id, contour) =>
       contour === environment ? view : initialView,
     ),
-    getShiftExportSource: vi.fn(async () => shiftExportRowsSchema.parse(exportRows)),
+    getChzAggregationPreview: vi.fn(async () => ({
+      document: documentFromHost,
+      productGroup: "milk",
+      digest: "a".repeat(64),
+    })),
+    submitChzAggregation: vi.fn(async () => completed),
+    refreshChzAggregation: vi.fn(async () => completed),
+    releaseChzAggregation: vi.fn(async () => initialView),
+    confirmNoRestoredChzAggregation: vi.fn(async () => initialView),
   });
+}
+
+function open(view: ShiftAggregation = initialView, environment?: ChzEnvironment) {
+  const api = chzApi(view, environment);
   mount(<ChzAggregationDialog shift={shift} onClose={vi.fn()} />, api, environment);
   return api;
 }
@@ -71,17 +95,19 @@ afterEach(() => {
 });
 
 it("saves the connection in office settings and checks it without any shift", async () => {
-  vi.spyOn(chz, "certificates").mockResolvedValue([
-    {
-      thumbprint,
-      subject: "ООО Тестовый сертификат",
-      inn: "7707083893",
-      notAfter: "2099-12-31T12:00:00Z",
-      hasPrivateKey: true,
-    },
-  ]);
-  const check = vi.spyOn(chz, "checkConnection").mockResolvedValue(null);
-  const api = fakeHostApi({ getOrg: vi.fn(async () => ORG_PROFILE) });
+  const api = fakeHostApi({
+    getOrg: vi.fn(async () => ORG_PROFILE),
+    chzCertificates: vi.fn(async () => [
+      {
+        thumbprint,
+        subject: "ООО Тестовый сертификат",
+        inn: "7707083893",
+        notAfter: "2099-12-31T12:00:00Z",
+        hasPrivateKey: true,
+      },
+    ]),
+    chzCheckConnection: vi.fn(async () => null),
+  });
   const first = mount(<ChzSettingsPage />, api);
   fireEvent.click(screen.getByRole("button", { name: "Обновить список сертификатов" }));
   await waitFor(() =>
@@ -95,7 +121,7 @@ it("saves the connection in office settings and checks it without any shift", as
   await waitFor(() => expect(checkButton).not.toHaveProperty("disabled", true));
   fireEvent.click(checkButton);
   await screen.findByText("Вход в выбранный контур выполнен.");
-  expect(check).toHaveBeenCalledWith(expect.any(String), {
+  expect(api.chzCheckConnection).toHaveBeenCalledWith(expect.any(String), {
     environment: "production",
     thumbprint,
     usePowerOfAttorney: false,
@@ -114,16 +140,11 @@ it("offers the connection settings when this office has no saved profile", async
     "/chz",
   );
   expect(screen.getByRole("button", { name: "Продолжить" })).toHaveProperty("disabled", true);
-  expect(api.getShiftExportSource).not.toHaveBeenCalled();
+  expect(api.getChzAggregationPreview).not.toHaveBeenCalled();
 });
 
 it("previews the exact report before requiring an explicit signature", async () => {
-  const submit = vi.spyOn(chz, "submit").mockResolvedValue({
-    httpStatus: null,
-    errors: [],
-    unrecordedDocumentId: null,
-  });
-  open(initialView, "production");
+  const { submitChzAggregation: submit } = open(initialView, "production");
   expect(screen.queryByRole("combobox", { name: "Контур Честного знака" })).toBeNull();
   expect(screen.queryByRole("combobox", { name: "Сертификат УКЭП" })).toBeNull();
   const review = screen.getByRole("button", { name: "Продолжить" });
@@ -137,22 +158,19 @@ it("previews the exact report before requiring an explicit signature", async () 
   await waitFor(() =>
     expect(submit).toHaveBeenCalledWith(
       expect.objectContaining({ environment: "production", level: "boxes", thumbprint }),
-      aggregationReport(shiftExportRowsSchema.parse(exportRows), "boxes"),
-      null,
+      documentFromHost,
+      "milk",
     ),
   );
 });
 
 it("reconciles an unknown outcome by document ID without creating a new report", async () => {
-  const submit = vi.spyOn(chz, "submit");
-  const refresh = vi.spyOn(chz, "refresh").mockResolvedValue({
-    httpStatus: null,
-    errors: [],
-    unrecordedDocumentId: null,
-  });
   const persisted = shiftAggregationSchema.parse(chzFixture);
   expect(persisted).toEqual(chzFixture);
-  open(persisted, "sandbox");
+  const { submitChzAggregation: submit, refreshChzAggregation: refresh } = open(
+    persisted,
+    "sandbox",
+  );
   await screen.findByText(/Ответ на отправку потерян/u);
   const link = screen.getByRole("button", { name: "Сверить и привязать" });
   expect(link).toHaveProperty("disabled", true);
@@ -169,16 +187,71 @@ it("reconciles an unknown outcome by document ID without creating a new report",
   expect(submit).not.toHaveBeenCalled();
 });
 
-it("refuses a pallet that contains a box absent from the box report", () => {
-  const rows = shiftExportRowsSchema.parse(exportRows);
-  const pallet = rows.pallets[0];
-  const box = rows.boxes[0];
-  if (pallet === undefined || box === undefined) throw new Error("expected fixture pallet and box");
-  rows.boxes.push({
-    ...box,
-    id: "c73d7cf1-e794-480e-811f-e286abc2201f",
-    sscc: "00046800899000256099",
-    palletId: pallet.id,
+it("keeps Escape in the CHZ dialog before and during the native request", async () => {
+  const api = chzApi(initialView, "sandbox");
+  const closePanel = vi.fn();
+  const closeDialog = vi.fn();
+  let resolve: (value: typeof completed) => void = () => undefined;
+  api.submitChzAggregation.mockReturnValue(
+    new Promise((done) => {
+      resolve = done;
+    }),
+  );
+  mount(
+    <SidePanel open title="Карточка смены" closeLabel="Закрыть смену" onClose={closePanel}>
+      <ChzAggregationDialog shift={shift} onClose={closeDialog} />
+    </SidePanel>,
+    api,
+    "sandbox",
+  );
+  const review = screen.getByRole("button", { name: "Продолжить" });
+  await waitFor(() => expect(review).not.toHaveProperty("disabled", true));
+  fireEvent.keyDown(review, { key: "Escape" });
+  expect(closeDialog).toHaveBeenCalledTimes(1);
+  expect(closePanel).not.toHaveBeenCalled();
+
+  fireEvent.click(review);
+  const confirm = await screen.findByRole("dialog", { name: "Отправить отчёт в Честный знак?" });
+  fireEvent.click(within(confirm).getByRole("button", { name: "Подписать и отправить" }));
+  await screen.findByText("Подписываем и отправляем отчёт…");
+  fireEvent.keyDown(confirm, { key: "Escape" });
+  expect(closeDialog).toHaveBeenCalledTimes(1);
+  expect(closePanel).not.toHaveBeenCalled();
+  resolve({ ...completed, unrecordedDocumentId: "CHZ_123" });
+  await screen.findByText(/ЦРПТ вернул ID CHZ_123/u);
+});
+
+it("offers release only while the host proves the POST did not start", async () => {
+  const persisted = shiftAggregationSchema.parse(chzFixture);
+  if (persisted.report == null) throw new Error("expected a report");
+  const api = open(
+    { ...persisted, report: { ...persisted.report, state: "sending", canRelease: true } },
+    "sandbox",
+  );
+  const release = await screen.findByRole("button", { name: "Снять резерв отправки" });
+  expect(screen.queryByLabelText("ID документа из журнала Честного знака")).toBeNull();
+  fireEvent.click(release);
+  await waitFor(() =>
+    expect(api.releaseChzAggregation).toHaveBeenCalledWith(
+      expect.any(String),
+      shift.id,
+      "sandbox",
+      "boxes",
+      persisted.report?.attemptId,
+    ),
+  );
+  expect(api.refreshChzAggregation).not.toHaveBeenCalled();
+});
+
+it("requires a separate decision about the remote journal after restore", async () => {
+  const api = open({ ...initialView, restoreCheckRequired: true }, "production");
+  const confirm = await screen.findByRole("button", { name: "Проверил журнал: отчёта нет" });
+  expect(screen.queryByRole("button", { name: "Продолжить" })).toBeNull();
+  fireEvent.change(screen.getByLabelText("ID документа из журнала Честного знака"), {
+    target: { value: "CHZ_123" },
   });
-  expect(() => aggregationReport(rows, "pallets")).toThrow("BOX_COVERAGE_INCOMPLETE");
+  expect(confirm).toHaveProperty("disabled", true);
+  fireEvent.click(screen.getByRole("button", { name: "Сверить и привязать" }));
+  await waitFor(() => expect(api.refreshChzAggregation).toHaveBeenCalled());
+  expect(api.confirmNoRestoredChzAggregation).not.toHaveBeenCalled();
 });

@@ -187,6 +187,25 @@ export function fakeHostApi(overrides: Partial<FakeHostApi> = {}): FakeHostApi {
     getShiftAggregation: vi.fn<HostApi["getShiftAggregation"]>(() =>
       unexpected("getShiftAggregation"),
     ),
+    getChzAggregationPreview: vi.fn<HostApi["getChzAggregationPreview"]>(() =>
+      unexpected("getChzAggregationPreview"),
+    ),
+    releaseChzAggregation: vi.fn<HostApi["releaseChzAggregation"]>(() =>
+      unexpected("releaseChzAggregation"),
+    ),
+    confirmNoRestoredChzAggregation: vi.fn<HostApi["confirmNoRestoredChzAggregation"]>(() =>
+      unexpected("confirmNoRestoredChzAggregation"),
+    ),
+    chzCertificates: vi.fn<HostApi["chzCertificates"]>(() => unexpected("chzCertificates")),
+    chzCheckConnection: vi.fn<HostApi["chzCheckConnection"]>(() =>
+      unexpected("chzCheckConnection"),
+    ),
+    submitChzAggregation: vi.fn<HostApi["submitChzAggregation"]>(() =>
+      unexpected("submitChzAggregation"),
+    ),
+    refreshChzAggregation: vi.fn<HostApi["refreshChzAggregation"]>(() =>
+      unexpected("refreshChzAggregation"),
+    ),
     getShiftExportSource: vi.fn<HostApi["getShiftExportSource"]>(() =>
       unexpected("getShiftExportSource"),
     ),

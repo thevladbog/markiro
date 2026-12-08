@@ -95,7 +95,7 @@ pub(crate) async fn chz_submit(
     thumbprint: String,
     use_power_of_attorney: bool,
     document: Aggregation,
-    expected_late_data_at: Option<String>,
+    expected_product_group: String,
 ) -> Result<ResultView, Error> {
     #[cfg(windows)]
     {
@@ -105,7 +105,7 @@ pub(crate) async fn chz_submit(
                 thumbprint,
                 use_power_of_attorney,
                 document,
-                expected_late_data_at,
+                expected_product_group,
             )
             .await
     }
@@ -120,7 +120,7 @@ pub(crate) async fn chz_submit(
             thumbprint,
             use_power_of_attorney,
             document,
-            expected_late_data_at,
+            expected_product_group,
         );
         Err("windows_required".into())
     }
@@ -167,7 +167,9 @@ mod api;
 #[cfg(windows)]
 mod windows {
     use super::*;
-    use markiro_proto::chz_aggregation::{valid_document_id, valid_inn, Event, ShiftAggregation};
+    use markiro_proto::chz_aggregation::{
+        supported_product_group, valid_document_id, valid_inn, Event, ShiftAggregation,
+    };
     use signer_core::{signer::Signer, signer_capi::CapiSigner, SignerError};
 
     use super::api::{ChzClient, Submission};
@@ -316,18 +318,21 @@ mod windows {
             thumbprint: String,
             use_power_of_attorney: bool,
             document: Aggregation,
-            expected_late_data_at: Option<String>,
+            expected_product_group: String,
         ) -> Result<ResultView, Error> {
             let view = self.read(None).await?;
-            if view.late_data_at != expected_late_data_at {
-                return Err("stale_source".into());
+            if view.product_group != expected_product_group {
+                return Err("chz_stale_source".into());
+            }
+            if view.restore_check_required {
+                return Err("chz_restore_check".into());
             }
             if view.report.is_some_and(|report| report.state != "rejected") {
                 return Err("attempt_exists".into());
             }
             if document.participant_id != view.participant_inn
                 || !valid_inn(&view.participant_inn)
-                || view.product_group.is_empty()
+                || !supported_product_group(&view.product_group)
                 || document.aggregation_units.is_empty()
             {
                 return Err("invalid_report".into());
@@ -335,8 +340,6 @@ mod windows {
 
             let bytes = serde_json::to_vec(&document).map_err(|_| "invalid_report")?;
             let digest = document.digest().map_err(|_| "invalid_report")?;
-            let aggregate_count =
-                u32::try_from(document.aggregation_units.len()).map_err(|_| "invalid_report")?;
             let client = ChzClient::new(self.environment).map_err(|_| "chz_unreachable")?;
             check_certificate(&thumbprint).await?;
             let token = client
@@ -352,18 +355,17 @@ mod windows {
             .map_err(|_| "signing_failed")?
             .map_err(signing_error)?;
 
-            // Commit the guard before the only outbound POST. A break after
-            // this point requires reconciliation, including a lost host reply.
+            // The reservation is releasable until the host commits BeginPost.
+            // A missing BeginPost reply never grants permission to send.
             let attempt_id = Uuid::new_v4();
-            self.read(Some(Event::Claim {
+            self.read(Some(Event::Reserve {
                 attempt_id,
                 participant_inn: view.participant_inn,
                 product_group: view.product_group.clone(),
                 digest,
-                aggregate_count,
-                expected_late_data_at,
             }))
             .await?;
+            self.read(Some(Event::BeginPost { attempt_id })).await?;
 
             let (event, http_status, errors) = match client
                 .submit(&token.token, &view.product_group, &bytes, &signature)
@@ -413,45 +415,75 @@ mod windows {
             use_power_of_attorney: bool,
             document_id: Option<String>,
         ) -> Result<ResultView, Error> {
-            let report = self.read(None).await?.report.ok_or("no_report")?;
-            if report.state == "rejected" {
+            let view = self.read(None).await?;
+            let report = view.report.filter(|report| report.state != "rejected");
+            if report.as_ref().is_some_and(|report| report.can_release)
+                || (report.is_none() && !view.restore_check_required)
+            {
                 return Err("no_report".into());
             }
-            let recovery = report.document_id.is_none();
-            let id = report
-                .document_id
-                .or(document_id)
+            let stored_id = report
+                .as_ref()
+                .and_then(|report| report.document_id.as_deref());
+            let need_body = stored_id.is_none()
+                || report
+                    .as_ref()
+                    .is_some_and(|report| report.needs_document_body);
+            let id = stored_id
+                .or(document_id.as_deref())
                 .filter(|value| valid_document_id(value))
                 .ok_or("invalid_document_id")?;
+            let (inn, group) = report
+                .as_ref()
+                .map_or((&view.participant_inn, &view.product_group), |report| {
+                    (&report.participant_inn, &report.product_group)
+                });
+            if !valid_inn(inn) || group.is_empty() {
+                return Err("invalid_report".into());
+            }
             let client = ChzClient::new(self.environment).map_err(|_| "chz_unreachable")?;
             let token = client
-                .authenticate(&report.participant_inn, use_power_of_attorney, &thumbprint)
+                .authenticate(inn, use_power_of_attorney, &thumbprint)
                 .await
                 .map_err(signing_error)?;
             let remote = client
-                .document(&token.token, &report.product_group, &id, recovery)
+                .document(&token.token, group, id, need_body)
                 .await
                 .map_err(Error::from)?;
 
             if remote.number != id
                 || remote.kind != "AGGREGATION_DOCUMENT"
-                || remote.sender_inn != report.participant_inn
-                || (recovery
-                    && remote
-                        .body
-                        .and_then(|body| serde_json::from_value::<Aggregation>(body).ok())
-                        .and_then(|body| body.digest().ok())
-                        .as_deref()
-                        != Some(report.digest.as_str()))
+                || remote.sender_inn != *inn
             {
                 return Err("document_mismatch".into());
             }
-            self.read(Some(Event::Status {
-                attempt_id: report.attempt_id,
-                document_id: id,
-                status: remote.status,
-            }))
-            .await?;
+            let event = if need_body {
+                let document = remote
+                    .body
+                    .and_then(|body| serde_json::from_value::<Aggregation>(body).ok())
+                    .ok_or("document_mismatch")?;
+                if document.participant_id != *inn
+                    || report.as_ref().is_some_and(|report| {
+                        document.digest().ok().as_deref() != Some(report.digest.as_str())
+                    })
+                {
+                    return Err("document_mismatch".into());
+                }
+                Event::VerifyDocument {
+                    attempt_id: report.as_ref().map(|report| report.attempt_id),
+                    document_id: id.to_owned(),
+                    status: remote.status,
+                    product_group: group.to_owned(),
+                    document,
+                }
+            } else {
+                Event::Status {
+                    attempt_id: report.as_ref().ok_or("no_report")?.attempt_id,
+                    document_id: id.to_owned(),
+                    status: remote.status,
+                }
+            };
+            self.read(Some(event)).await?;
             Ok(ResultView {
                 http_status: None,
                 errors: remote.errors,

@@ -699,7 +699,10 @@ fn protected_routes() -> Router<AppState> {
         .route(
             "/v1/office/shifts/{id}/chz-aggregation/{environment}/{level}",
             get(crate::routes::office_chz_aggregation::get)
-                .post(crate::routes::office_chz_aggregation::record),
+                .post(crate::routes::office_chz_aggregation::record)
+                .layer(axum::extract::DefaultBodyLimit::max(
+                    crate::routes::office_chz_aggregation::MAX_BODY_BYTES,
+                )),
         )
         .route(
             "/v1/office/shifts/{id}/export-source",

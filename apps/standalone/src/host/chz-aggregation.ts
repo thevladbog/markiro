@@ -1,7 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { z } from "zod";
 
-import type { buildGismtTransportAggregation } from "@markiro/domain";
 import { HostError } from "./client.js";
 import { errorBodySchema, hostResponseSchema } from "./protocol.js";
 
@@ -10,16 +9,39 @@ export const chzLevelSchema = z.enum(["boxes", "pallets"]);
 export type ChzEnvironment = z.infer<typeof chzEnvironmentSchema>;
 export type ChzLevel = z.infer<typeof chzLevelSchema>;
 
+const aggregationDocumentSchema = z.object({
+  participantId: z.string(),
+  aggregationUnits: z
+    .array(
+      z.object({
+        unitSerialNumber: z.string(),
+        unitSerialNumberType: z.literal("BOX"),
+        aggregationType: z.literal("AGGREGATION"),
+        sntins: z.array(z.string()).min(1),
+      }),
+    )
+    .min(1),
+});
+export type ChzDocument = z.infer<typeof aggregationDocumentSchema>;
+const chzPreviewSchema = z.object({
+  document: aggregationDocumentSchema,
+  digest: z.string().regex(/^[0-9a-f]{64}$/u),
+});
+
 export const shiftAggregationSchema = z.object({
   participantInn: z.string(),
   productGroup: z.string(),
   boxesProcessed: z.boolean(),
+  restoreCheckRequired: z.boolean().optional(),
+  preview: chzPreviewSchema.optional(),
   lateDataAt: z.iso.datetime({ offset: true }).nullable(),
   report: z
     .object({
       attemptId: z.uuid(),
       state: z.enum(["sending", "submitted", "unknown", "rejected"]),
       documentId: z.string().nullable(),
+      canRelease: z.boolean().optional(),
+      released: z.boolean().optional(),
       status: z.string().nullable(),
       updatedAt: z.iso.datetime({ offset: true }),
       digest: z.string().regex(/^[0-9a-f]{64}$/u),
@@ -105,11 +127,8 @@ export const chz = {
     command("chz_certificates", { officeToken }, certificatesSchema),
   checkConnection: (officeToken: string, connection: ChzConnection) =>
     command("chz_check_connection", { officeToken, ...connection }, z.null()),
-  submit: (
-    target: Target,
-    document: ReturnType<typeof buildGismtTransportAggregation>,
-    expectedLateDataAt: string | null,
-  ) => command("chz_submit", { ...target, document, expectedLateDataAt }, resultSchema),
+  submit: (target: Target, document: ChzDocument, expectedProductGroup: string) =>
+    command("chz_submit", { ...target, document, expectedProductGroup }, resultSchema),
   refresh: (target: Target, documentId: string | null) =>
     command("chz_refresh", { ...target, documentId }, resultSchema),
 };

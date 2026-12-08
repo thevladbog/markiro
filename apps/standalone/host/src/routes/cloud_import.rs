@@ -453,6 +453,9 @@ pub async fn import(
     }
     require_groups(&mut tx, &valid).await?;
     let checked_revision = crate::import_replace::require_revision(&mut tx, &request).await?;
+    if request.replacement.is_some() {
+        crate::import_replace::require_chz_settled(&mut tx).await?;
+    }
     let backup = if request.replacement.is_some() && !request.dry_run {
         Some(crate::import_replace::backup(&state).await?)
     } else {

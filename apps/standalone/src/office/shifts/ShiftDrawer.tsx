@@ -260,7 +260,7 @@ export function ShiftDrawer({ id, onClose }: ShiftDrawerProps) {
         title={title}
         closeLabel={t("office.shiftCard.close")}
         onClose={requestClose}
-        busy={editing && editStatus.sending}
+        busy={dialog === "chz" || (editing && editStatus.sending)}
         footer={footer}
         headerActions={headerActions}
         titleExtra={titleExtra}

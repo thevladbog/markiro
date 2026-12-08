@@ -28,8 +28,9 @@ use markiro_proto::backup::BackupTrigger;
 use serde_json::{json, Value};
 use sqlx::{ConnectOptions, Connection, SqlitePool};
 use support::app::{
-    add_operator, admin, json as json_request, login, pair_device, plan_shift, request,
-    seed_office_user, shift_body, shift_setup, with_device, Admin, TestApp,
+    add_operator, admin, close_from_office, json as json_request, login, open_pallet_floor,
+    pair_device, plan_shift, request, seed_office_user, shift_body, shift_setup, with_device,
+    Admin, TestApp,
 };
 use support::backup::{at, close_pool, latest_migration, names, stop, worker_conn, write_identity};
 
@@ -187,6 +188,55 @@ async fn close_pool_closes_a_connection_on_its_way_back_to_the_pool() {
         .unwrap();
     last.close().await.unwrap();
     assert!(!wal.exists(), "another connection holds {}", db.display());
+}
+
+#[tokio::test]
+async fn a_restored_reservation_may_have_posted_after_the_copy() {
+    let admin = admin().await;
+    let setup = shift_setup(&admin).await;
+    let floor = open_pallet_floor(&admin, &setup, &admin.key, &setup.line).await;
+    close_from_office(&admin, &floor.shift, "Партия завершена").await;
+    let id = &floor.shift;
+    let attempt = uuid::Uuid::new_v4().to_string();
+    sqlx::query(
+        "INSERT INTO chz_aggregation_reports
+         (attempt_id, shift_id, environment, level, participant_inn, product_group, digest,
+          aggregate_count, state, updated_at, post_started)
+         VALUES (?, ?, 'sandbox', 'boxes', '7707083893', 'milk', ?, 1, 'sending', ?, 0)",
+    )
+    .bind(&attempt)
+    .bind(id)
+    .bind("a".repeat(64))
+    .bind(NOW)
+    .execute(&admin.app.state.pool)
+    .await
+    .unwrap();
+    let (copy_path, _) = copy(&admin.app).await;
+    let paths = stop(&admin.app).await;
+    restore(&paths, &copy_path, false, at(NOW)).await.unwrap();
+    let pool = reopen(&paths).await;
+    let started: bool =
+        sqlx::query_scalar("SELECT post_started FROM chz_aggregation_reports WHERE attempt_id = ?")
+            .bind(&attempt)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(started);
+    let conditions: Vec<(String, String)> = sqlx::query_as(
+        "SELECT environment, level FROM chz_restore_checks WHERE shift_id = ? ORDER BY environment, level",
+    ).bind(id).fetch_all(&pool).await.unwrap();
+    assert_eq!(
+        conditions
+            .iter()
+            .map(|(e, l)| (e.as_str(), l.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("production", "boxes"),
+            ("production", "pallets"),
+            ("sandbox", "boxes"),
+            ("sandbox", "pallets")
+        ]
+    );
 }
 
 #[tokio::test]
