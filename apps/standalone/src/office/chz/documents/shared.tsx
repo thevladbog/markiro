@@ -7,7 +7,6 @@ import type { ChzDocumentRow } from "../../../host/chz-documents.js";
 import type { ChzEnvironment } from "../../../host/chz-aggregation.js";
 import i18n from "../../../i18n/index.js";
 import { OfficeIcon } from "../../OfficeIcon.js";
-import { chzErrorCode } from "../connection.js";
 import type { CodeDeadline } from "./model.js";
 import "./documents.css";
 
@@ -153,15 +152,6 @@ export function NewOrderLink({
       {children}
     </Link>
   );
-}
-
-export function orderErrorText(t: TFunction, error: unknown): string {
-  const code = chzErrorCode(error);
-  if (code === "windows_required") return t("office.chzDocuments.error.windows");
-  const ownKey = `office.chzDocuments.error.${code}`;
-  if (i18n.exists(ownKey)) return t(ownKey);
-  const existingKey = `office.chz.errors.${code}`;
-  return i18n.exists(existingKey) ? t(existingKey) : t("office.chzDocuments.error.generic");
 }
 
 export function History({

@@ -1,3 +1,4 @@
+import type { TFunction } from "i18next";
 import { z } from "zod";
 import { DomainError } from "@markiro/domain";
 
@@ -9,6 +10,7 @@ import {
 } from "../../host/chz-aggregation.js";
 import { suzConnectionSchema, type ChzOrderConnection } from "../../host/chz-documents.js";
 import { HostError } from "../../host/client.js";
+import i18n from "../../i18n/index.js";
 import { useOfficeSession } from "../office-session.js";
 import { useThisDeviceId } from "../this-device.js";
 
@@ -71,4 +73,13 @@ export function chzErrorCode(error: unknown): string {
     return error.code;
   }
   return error instanceof Error ? error.message : "invalid_response";
+}
+
+export function orderErrorText(t: TFunction, error: unknown): string {
+  const code = chzErrorCode(error);
+  if (code === "windows_required") return t("office.chzDocuments.error.windows");
+  const ownKey = `office.chzDocuments.error.${code}`;
+  if (i18n.exists(ownKey)) return t(ownKey);
+  const existingKey = `office.chz.errors.${code}`;
+  return i18n.exists(existingKey) ? t(existingKey) : t("office.chzDocuments.error.generic");
 }

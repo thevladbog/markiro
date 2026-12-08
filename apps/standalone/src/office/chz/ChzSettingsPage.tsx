@@ -14,6 +14,7 @@ import { officeKeys, useOfficeQuery } from "../office-query.js";
 import { useOfficeSession } from "../office-session.js";
 import {
   chzErrorCode,
+  orderErrorText,
   readChzConnection,
   readSuzSettings,
   type SuzSettings,
@@ -93,9 +94,12 @@ export function ChzSettingsPage() {
     } catch (error) {
       setFeedback({
         tone: "error",
-        text: t("office.chz.errors." + chzErrorCode(error), {
-          defaultValue: t("office.chz.errors.generic"),
-        }),
+        text:
+          kind === "checkSuz"
+            ? orderErrorText(t, error)
+            : t("office.chz.errors." + chzErrorCode(error), {
+                defaultValue: t("office.chz.errors.generic"),
+              }),
       });
     } finally {
       inFlight.current = false;

@@ -25,7 +25,7 @@ import { useOfficeSession } from "../../office-session.js";
 import { LoadError } from "../../page-state.js";
 import { groupLabel } from "../../products/product-list.js";
 import { activeFirstByName } from "../../records.js";
-import { readChzOrderConnection, useChzConnectionKey } from "../connection.js";
+import { orderErrorText, readChzOrderConnection, useChzConnectionKey } from "../connection.js";
 import { orderFormat, serialNumbers } from "./model.js";
 import {
   Contour,
@@ -34,7 +34,6 @@ import {
   RegistryBack,
   codeOrderKey,
   count,
-  orderErrorText,
 } from "./shared.js";
 
 const MAX_ORDER_QUANTITY = 150_000;

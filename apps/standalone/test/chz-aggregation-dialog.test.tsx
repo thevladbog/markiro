@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import chzFixture from "../proto/fixtures/chz-aggregation.json";
 import {
+  ChzError,
   shiftAggregationSchema,
   type ChzDocument,
   type ChzEnvironment,
@@ -343,4 +344,10 @@ it("keeps the production and sandbox OMS identifiers separate", async () => {
     omsId: sandboxId,
     omsConnection: sandboxConnection,
   });
+
+  api.checkChzOrderConnection.mockRejectedValueOnce(
+    new ChzError("chz_order_certificate_inn_mismatch"),
+  );
+  fireEvent.click(check);
+  await screen.findByText("ИНН в сертификате не совпадает с ИНН участника заказа.");
 });

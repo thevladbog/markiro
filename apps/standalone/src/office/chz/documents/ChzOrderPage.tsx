@@ -28,7 +28,7 @@ import { OfficeIcon } from "../../OfficeIcon.js";
 import { useOfficeQuery } from "../../office-query.js";
 import { useOfficeSession } from "../../office-session.js";
 import { LoadError, PageLoading } from "../../page-state.js";
-import { readChzOrderConnection, useChzConnectionKey } from "../connection.js";
+import { orderErrorText, readChzOrderConnection, useChzConnectionKey } from "../connection.js";
 import { codeDeadline, documentNumber, type CodeDeadline } from "./model.js";
 import {
   ChzState,
@@ -43,7 +43,6 @@ import {
   describeDeadline,
   formatDate,
   formatUpdated,
-  orderErrorText,
 } from "./shared.js";
 
 type Operation = "submit" | "refresh" | "receive" | "recoverReceipt";
