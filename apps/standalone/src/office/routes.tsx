@@ -1,3 +1,5 @@
+import { ChzDirectDocumentPage } from "./chz/documents/ChzDirectDocument.js";
+import { ChzRemoteDocumentPage } from "./chz/documents/ChzRemoteDocuments.js";
 import { WarehousePalletCardPage } from "./codes/WarehousePalletCardPage.js";
 import { Navigate, Outlet, type RouteObject } from "react-router";
 
@@ -144,6 +146,8 @@ export const officeRoutes: RouteObject[] = [
           { path: "new", element: <NewChzOrderPage /> },
           { path: "orders/:id", element: <ChzOrderPage /> },
           { path: "aggregation/:id", element: <ChzAggregationRecordPage /> },
+          { path: "remote/:id", element: <ChzRemoteDocumentPage /> },
+          { path: "direct/:id", element: <ChzDirectDocumentPage /> },
         ],
       },
       { path: "backups", element: <BackupsPage /> },

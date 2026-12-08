@@ -15,12 +15,12 @@ use {
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 
-pub(super) struct ChzClient {
+pub(crate) struct ChzClient {
     http: reqwest::Client,
     origin: String,
 }
 
-pub(super) enum Submission {
+pub(crate) enum Submission {
     Sent(String),
     Rejected {
         status: u16,
@@ -38,17 +38,53 @@ struct DocumentRequest<'a> {
     signature: &'a str,
 }
 
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct CatalogCard {
+    #[serde(rename(deserialize = "good_status"))]
+    pub(crate) status: String,
+    #[serde(
+        default,
+        deserialize_with = "optional_errors",
+        rename(deserialize = "good_detailed_status", serialize = "detailedStatuses")
+    )]
+    pub(crate) detailed_statuses: Vec<String>,
+    #[serde(rename(deserialize = "good_mark_flag", serialize = "canIssue"))]
+    pub(crate) can_issue: Option<bool>,
+    #[serde(rename(deserialize = "good_turn_flag", serialize = "canIntroduce"))]
+    pub(crate) can_introduce: Option<bool>,
+    #[serde(rename(deserialize = "good_name", serialize = "name"))]
+    name: Option<String>,
+    #[serde(default, skip_serializing, rename(deserialize = "identified_by"))]
+    identifiers: Vec<CatalogIdentifier>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CatalogIdentifier {
+    value: String,
+    #[serde(rename = "type")]
+    kind: String,
+}
+
+#[derive(Deserialize)]
+struct CatalogResponse {
+    result: Vec<CatalogCard>,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct RemoteDocument {
+pub(crate) struct RemoteDocument {
     pub number: String,
     #[serde(rename = "type")]
     pub kind: String,
     pub status: String,
     pub sender_inn: String,
     pub body: Option<Value>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "optional_errors")]
     pub errors: Vec<String>,
+}
+
+fn optional_errors<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Vec<String>, D::Error> {
+    Ok(Option::<Vec<String>>::deserialize(input)?.unwrap_or_default())
 }
 
 impl ChzClient {
@@ -105,6 +141,186 @@ impl ChzClient {
         .await
     }
 
+    pub async fn catalog(
+        &self,
+        token: &str,
+        gtin: &str,
+    ) -> Result<Option<CatalogCard>, &'static str> {
+        if let Some(card) = self.catalog_card(token, gtin, "feed-product").await? {
+            return Ok(Some(card));
+        }
+        self.catalog_card(token, gtin, "product").await
+    }
+
+    async fn catalog_card(
+        &self,
+        token: &str,
+        gtin: &str,
+        method: &str,
+    ) -> Result<Option<CatalogCard>, &'static str> {
+        let response = self
+            .http
+            .get(format!("{}/api/v3/true-api/nk/{method}", self.origin))
+            .bearer_auth(token)
+            .query(&[("gtin", gtin)])
+            .send()
+            .await
+            .map_err(|_| "chz_unreachable")?;
+        match response.status().as_u16() {
+            200 => (),
+            401 | 403 | 424 => return Err("authentication_refused"),
+            404 => return Ok(None),
+            429 => return Err("chz_rate_limit"),
+            _ => return Err("chz_unreachable"),
+        }
+        let reply: CatalogResponse = response.json().await.map_err(|_| "chz_invalid_response")?;
+        if reply.result.is_empty() {
+            return Ok(None);
+        }
+        reply
+            .result
+            .into_iter()
+            .find(|row| {
+                row.identifiers.iter().any(|id| {
+                    id.kind == "gtin"
+                        && matches!(id.value.len(), 8 | 12 | 13 | 14)
+                        && id.value.trim_start_matches('0') == gtin.trim_start_matches('0')
+                })
+            })
+            .map(Some)
+            .ok_or("chz_invalid_response")
+    }
+
+    pub async fn document_list(
+        &self,
+        token: &str,
+        group: &str,
+        inn: &str,
+        direction: markiro_proto::chz_remote_documents::Direction,
+        cursor: Option<(&str, &str)>,
+    ) -> Result<markiro_proto::chz_remote_documents::RemoteDocumentPage, &'static str> {
+        let mut req = self
+            .http
+            .get(format!("{}/api/v4/true-api/doc/list", self.origin))
+            .bearer_auth(token)
+            .query(&[
+                ("pg", group),
+                (direction.participant_parameter(), inn),
+                ("limit", "50"),
+                ("order", "DESC"),
+            ]);
+        if let Some((id, date)) = cursor {
+            req = req.query(&[
+                ("did", id),
+                ("orderedColumnValue", date),
+                ("pageDir", "NEXT"),
+            ]);
+        }
+        let response = req.send().await.map_err(|_| "chz_unreachable")?;
+        match response.status().as_u16() {
+            200 => (),
+            401 | 403 => return Err("authentication_refused"),
+            429 => return Err("chz_rate_limit"),
+            _ => return Err("chz_unreachable"),
+        }
+        response.json().await.map_err(|_| "chz_invalid_response")
+    }
+
+    pub async fn pack_contents(
+        &self,
+        token: &str,
+        cis: &str,
+    ) -> Result<Option<Vec<String>>, &'static str> {
+        let response = self
+            .http
+            .post(format!(
+                "{}/api/v3/true-api/cises/aggregated/list",
+                self.origin
+            ))
+            .bearer_auth(token)
+            .json(&[cis])
+            .send()
+            .await
+            .map_err(|_| "chz_unreachable")?;
+        match response.status().as_u16() {
+            200 => (),
+            401 | 403 => return Err("authentication_refused"),
+            429 => return Err("chz_rate_limit"),
+            _ => return Err("chz_unreachable"),
+        }
+        let reply: Value = response.json().await.map_err(|_| "chz_invalid_response")?;
+        let mut reply = match reply {
+            Value::Object(reply) => reply,
+            Value::Array(children) if children.is_empty() => return Ok(Some(Vec::new())),
+            _ => return Err("chz_invalid_response"),
+        };
+        match reply.remove(cis) {
+            Some(Value::Object(children)) => {
+                Ok(Some(children.into_iter().map(|(code, _)| code).collect()))
+            }
+            Some(Value::Array(empty)) if empty.is_empty() => Ok(Some(Vec::new())),
+            Some(_) => Err("chz_invalid_response"),
+            None if reply.is_empty() => Ok(None),
+            None => Err("chz_invalid_response"),
+        }
+    }
+
+    pub async fn production_codes_ready(
+        &self,
+        token: &str,
+        source: &markiro_proto::chz_direct::Source,
+        status: &str,
+    ) -> Result<(), &'static str> {
+        for batch in source.codes.chunks(100) {
+            let codes: Vec<_> = batch.iter().map(|code| &code.cis).collect();
+            let response = self
+                .http
+                .post(format!("{}/api/v3/true-api/cises/info", self.origin))
+                .bearer_auth(token)
+                .query(&[("pg", &source.group)])
+                .json(&codes)
+                .send()
+                .await
+                .map_err(|_| "chz_unreachable")?;
+            match response.status().as_u16() {
+                200 => (),
+                401 | 403 => return Err("authentication_refused"),
+                404 => return Err("chz_source_codes_not_ready"),
+                429 => return Err("chz_rate_limit"),
+                _ => return Err("chz_unreachable"),
+            }
+            let rows: CodeResponses = response.json().await.map_err(|_| "chz_invalid_response")?;
+            let rows = match rows {
+                CodeResponses::List(rows) => rows,
+                CodeResponses::One(row) => vec![row],
+            };
+            let mut matching = std::collections::BTreeSet::new();
+            for row in rows {
+                if row.error_number().is_some_and(|code| code != 0) {
+                    continue;
+                }
+                let Some(info) = row.cis_info else { continue };
+                if info.status.as_deref() == Some(status)
+                    && info.owner_inn.as_deref() == Some(source.inn.as_str())
+                    && info.emission_type.as_deref() == Some("LOCAL")
+                    && info.parent.as_deref().is_none_or(str::is_empty)
+                    && info
+                        .status_ex
+                        .as_deref()
+                        .is_none_or(|value| matches!(value, "" | "EMPTY"))
+                {
+                    if let Some(cis) = info.correlation_cis() {
+                        matching.insert(cis.to_owned());
+                    }
+                }
+            }
+            if codes.iter().any(|cis| !matching.contains(cis.as_str())) {
+                return Err("chz_source_codes_not_ready");
+            }
+        }
+        Ok(())
+    }
+
     pub async fn inspect_codes(
         &self,
         token: &str,
@@ -151,6 +367,18 @@ impl ChzClient {
     }
 
     pub async fn submit(&self, token: &str, pg: &str, bytes: &[u8], signature: &str) -> Submission {
+        self.submit_kind(token, pg, "AGGREGATION_DOCUMENT", bytes, signature)
+            .await
+    }
+
+    pub async fn submit_kind(
+        &self,
+        token: &str,
+        pg: &str,
+        kind: &'static str,
+        bytes: &[u8],
+        signature: &str,
+    ) -> Submission {
         let Ok(response) = self
             .http
             .post(format!(
@@ -162,7 +390,7 @@ impl ChzClient {
             .json(&DocumentRequest {
                 document_format: "MANUAL",
                 product_document: STANDARD.encode(bytes),
-                kind: "AGGREGATION_DOCUMENT",
+                kind,
                 signature,
             })
             .send()
@@ -266,6 +494,10 @@ struct CodeInfo {
     cis: Option<String>,
     status: Option<String>,
     expiration_date: Option<String>,
+    owner_inn: Option<String>,
+    emission_type: Option<String>,
+    parent: Option<String>,
+    status_ex: Option<String>,
     expirations: Option<Vec<StorageExpiration>>,
 }
 
@@ -473,6 +705,151 @@ mod tests {
         .unwrap();
         assert_eq!(results[0].status.as_deref(), Some("APPLIED"));
         assert!(!results[0].not_found);
+    }
+
+    #[tokio::test]
+    async fn catalog_returns_the_publication_and_readiness_independently() {
+        let server = MockServer::start().await;
+        let gtin = "04600682000013";
+        Mock::given(method("GET"))
+            .and(path("/api/v3/true-api/nk/feed-product"))
+            .and(query_param("gtin", gtin))
+            .and(header("Authorization", "Bearer synthetic"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "result": [{
+                    "identified_by": [{ "value": gtin, "type": "gtin" }],
+                    "good_status": "published",
+                    "good_detailed_status": ["published", "draft"],
+                    "good_mark_flag": true,
+                    "good_turn_flag": false
+                }]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let client = ChzClient::at_origin(&server.uri()).unwrap();
+        let card = client.catalog("synthetic", gtin).await.unwrap().unwrap();
+        assert_eq!(card.status, "published");
+        assert_eq!(card.detailed_statuses, ["published", "draft"]);
+        assert_eq!(card.can_issue, Some(true));
+        assert_eq!(card.can_introduce, Some(false));
+    }
+
+    #[tokio::test]
+    async fn unknown_owner_card_can_match_the_public_card_as_archived() {
+        let server = MockServer::start().await;
+        let gtin = "04600682000013";
+        Mock::given(method("GET"))
+            .and(path("/api/v3/true-api/nk/feed-product"))
+            .respond_with(ResponseTemplate::new(404))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v3/true-api/nk/product"))
+            .and(query_param("gtin", gtin))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "result": [{
+                    "identified_by": [{ "value": "4600682000013", "type": "gtin" }],
+                    "good_status": "archived"
+                }]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let client = ChzClient::at_origin(&server.uri()).unwrap();
+        let card = client.catalog("synthetic", gtin).await.unwrap().unwrap();
+        assert_eq!(card.status, "archived");
+        assert_eq!(card.can_issue, None);
+    }
+
+    #[tokio::test]
+    async fn pack_keeps_only_the_requested_parents_direct_children() {
+        let server = MockServer::start().await;
+        let parent = "00046006820000000019";
+        Mock::given(method("POST"))
+            .and(path("/api/v3/true-api/cises/aggregated/list"))
+            .and(body_json(json!([parent])))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                (parent): {"directChild": ["unrelated-deeper-child"]}
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let client = ChzClient::at_origin(&server.uri()).unwrap();
+        assert_eq!(
+            client.pack_contents("synthetic", parent).await.unwrap(),
+            Some(vec!["directChild".into()])
+        );
+    }
+
+    #[tokio::test]
+    async fn remote_document_list_preserves_receipt_errors_and_cursor() {
+        let server = MockServer::start().await;
+        let doc_date = "2026-12-09T01:00:00Z";
+        Mock::given(method("GET"))
+            .and(path("/api/v4/true-api/doc/list"))
+            .and(query_param("pg", "milk"))
+            .and(query_param("senderInn", "7707083893"))
+            .and(query_param("did", "CHZ_1"))
+            .and(query_param("orderedColumnValue", doc_date))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "nextPage": false,
+                "results": [{
+                    "number": "CHZ_2", "type": "LP_INTRODUCE_GOODS", "status": "CHECKED_NOT_OK",
+                    "docDate": doc_date, "senderInn": "7707083893",
+                    "errors": ["synthetic code-level error"]
+                }]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let client = ChzClient::at_origin(&server.uri()).unwrap();
+        let reply = client
+            .document_list(
+                "synthetic",
+                "milk",
+                "7707083893",
+                markiro_proto::chz_remote_documents::Direction::Outgoing,
+                Some(("CHZ_1", doc_date)),
+            )
+            .await
+            .unwrap();
+        assert!(!reply.next_page);
+        assert_eq!(
+            reply.results[0].errors.as_deref().unwrap(),
+            ["synthetic code-level error"]
+        );
+    }
+
+    #[tokio::test]
+    async fn production_refuses_to_submit_a_single_code_that_is_already_inside_a_pack() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/v3/true-api/cises/info"))
+            .and(body_json(json!([REQUESTED_CIS])))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+                "cisInfo": {
+                    "requestedCis": REQUESTED_CIS, "status": "APPLIED", "ownerInn": "7707083893",
+                    "emissionType": "LOCAL", "parent": "00046006820000000019"
+                }
+            }])))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let client = ChzClient::at_origin(&server.uri()).unwrap();
+        let source = serde_json::from_value(json!({
+            "inn": "7707083893", "group": "chemistry", "gtin": "04600682000013",
+            "productionDate": "2026-12-09", "shiftId": uuid::Uuid::nil(),
+            "codes": [{ "cis": REQUESTED_CIS }], "disassembled": false, "epoch": ":"
+        }))
+        .unwrap();
+        assert_eq!(
+            client
+                .production_codes_ready("synthetic", &source, "APPLIED")
+                .await,
+            Err("chz_source_codes_not_ready")
+        );
     }
 
     #[tokio::test]

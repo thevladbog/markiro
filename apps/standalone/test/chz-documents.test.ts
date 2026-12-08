@@ -1,3 +1,5 @@
+import directFixture from "../proto/fixtures/chz-direct.json";
+import { chzDirectAttempt, chzDirectPreview } from "../src/host/chz-direct.js";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -116,8 +118,15 @@ describe("registry URL state", () => {
   it("ignores invalid URL enums, page and non-calendar dates", () => {
     expect(
       registryFilters(
-        new URLSearchParams("tab=other&state=fake&environment=dev&from=2026-02-31&page=-3&q=++"),
+        new URLSearchParams(
+          "tab=unsupported&state=fake&environment=dev&from=2026-02-31&page=-3&q=++",
+        ),
       ),
     ).toEqual({ page: 1 });
   });
+});
+
+it("shares preview and production document shapes with the Rust protocol", () => {
+  expect(chzDirectPreview.parse(directFixture.preview)).toEqual(directFixture.preview);
+  expect(chzDirectAttempt.parse(directFixture.attempt)).toEqual(directFixture.attempt);
 });

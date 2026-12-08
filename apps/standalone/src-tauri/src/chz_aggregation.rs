@@ -197,8 +197,194 @@ pub(crate) async fn chz_run_code_check(
     }
 }
 
+#[tauri::command]
+pub(crate) async fn chz_catalog_card(
+    state: tauri::State<'_, DeviceState>,
+    office_token: String,
+    environment: Environment,
+    thumbprint: String,
+    use_power_of_attorney: bool,
+    gtin: String,
+    silent: bool,
+) -> Result<serde_json::Value, Error> {
+    #[cfg(windows)]
+    {
+        if gtin.len() != 14 || !gtin.bytes().all(|b| b.is_ascii_digit()) {
+            return Err("invalid_report".into());
+        }
+        let (client, token, _) = windows::authenticated_client(
+            &state,
+            &office_token,
+            environment,
+            &thumbprint,
+            use_power_of_attorney,
+            silent,
+        )
+        .await?;
+        let card = client.catalog(&token, &gtin).await?;
+        serde_json::to_value(card).map_err(|_| "chz_invalid_response".into())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (
+            state,
+            office_token,
+            environment,
+            thumbprint,
+            use_power_of_attorney,
+            gtin,
+            silent,
+        );
+        Err("windows_required".into())
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn chz_pack_contents(
+    state: tauri::State<'_, DeviceState>,
+    office_token: String,
+    environment: Environment,
+    thumbprint: String,
+    use_power_of_attorney: bool,
+    sscc: String,
+) -> Result<Option<Vec<String>>, Error> {
+    #[cfg(windows)]
+    {
+        let sscc =
+            markiro_proto::office_pallet_create::normalize_sscc(&sscc).ok_or("invalid_report")?;
+        let (client, token, _) = windows::authenticated_client(
+            &state,
+            &office_token,
+            environment,
+            &thumbprint,
+            use_power_of_attorney,
+            false,
+        )
+        .await?;
+        client
+            .pack_contents(&token, &format!("00{sscc}"))
+            .await
+            .map_err(Error::from)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (
+            state,
+            office_token,
+            environment,
+            thumbprint,
+            use_power_of_attorney,
+            sscc,
+        );
+        Err("windows_required".into())
+    }
+}
+
+#[derive(serde::Deserialize, Serialize)]
+pub(crate) struct SyncCursor {
+    id: String,
+    date: String,
+}
+
+#[derive(Serialize)]
+pub(crate) struct SyncResult {
+    changed: u64,
+    next: Option<SyncCursor>,
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn chz_sync_documents(
+    state: tauri::State<'_, DeviceState>,
+    office_token: String,
+    environment: Environment,
+    thumbprint: String,
+    use_power_of_attorney: bool,
+    product_group: String,
+    direction: markiro_proto::chz_remote_documents::Direction,
+    cursor: Option<SyncCursor>,
+) -> Result<SyncResult, Error> {
+    #[cfg(windows)]
+    {
+        if product_group.is_empty()
+            || product_group.len() > 40
+            || !product_group
+                .bytes()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'-')
+        {
+            return Err("unsupported_chz_group".into());
+        }
+        let (client, token, participant_inn) = windows::authenticated_client(
+            &state,
+            &office_token,
+            environment,
+            &thumbprint,
+            use_power_of_attorney,
+            false,
+        )
+        .await?;
+        let cursor_pair = cursor
+            .as_ref()
+            .map(|cursor| (cursor.id.as_str(), cursor.date.as_str()));
+        let mut page = client
+            .document_list(
+                &token,
+                &product_group,
+                &participant_inn,
+                direction,
+                cursor_pair,
+            )
+            .await?;
+        // Some installations include the cursor document in the next page.
+        if let Some(cursor) = &cursor {
+            page.results.retain(|doc| doc.number != cursor.id);
+        }
+        let next = if page.next_page {
+            let last = page.results.last().ok_or("chz_invalid_response")?;
+            Some(SyncCursor {
+                id: last.number.clone(),
+                date: last.doc_date.clone(),
+            })
+        } else {
+            None
+        };
+        let response = windows::post(
+            &state,
+            &office_token,
+            "/v1/office/chz-documents/remote",
+            &markiro_proto::chz_remote_documents::ImportRemoteDocuments {
+                environment,
+                participant_inn,
+                product_group,
+                direction,
+                documents: page.results,
+            },
+        )
+        .await?;
+        let changed = response
+            .body
+            .and_then(|body| body.as_u64())
+            .ok_or("invalid_response")?;
+        Ok(SyncResult { changed, next })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (
+            state,
+            office_token,
+            environment,
+            thumbprint,
+            use_power_of_attorney,
+            product_group,
+            direction,
+            cursor,
+        );
+        Err("windows_required".into())
+    }
+}
+
 #[cfg(any(test, windows))]
-mod api;
+pub(crate) mod api;
 
 #[cfg(any(test, windows))]
 fn document_requires_body(view: &markiro_proto::chz_aggregation::ShiftAggregation) -> bool {
@@ -232,7 +418,7 @@ mod tests {
 }
 
 #[cfg(windows)]
-mod windows {
+pub(crate) mod windows {
     use super::*;
     use markiro_proto::chz_aggregation::{
         supported_product_group, valid_document_id, valid_inn, Event, ShiftAggregation,
@@ -243,7 +429,7 @@ mod windows {
 
     use markiro_proto::chz_code_checks::{Claim, ClaimRequest, Code, Update};
 
-    async fn post<T: Serialize>(
+    pub(crate) async fn post<T: Serialize>(
         device: &DeviceState,
         token: &str,
         path: &str,
@@ -347,7 +533,7 @@ mod windows {
         environment: Environment,
     }
 
-    fn signing_error(error: SignerError) -> Error {
+    pub(crate) fn signing_error(error: SignerError) -> Error {
         match error {
             SignerError::CryptoProviderMissing(_) => "provider_missing",
             SignerError::CertNotFound(_) | SignerError::CertExpired(_) => "certificate_unusable",
@@ -360,7 +546,7 @@ mod windows {
         .into()
     }
 
-    async fn office_get<T: serde::de::DeserializeOwned>(
+    pub(crate) async fn office_get<T: serde::de::DeserializeOwned>(
         device: &DeviceState,
         token: &str,
         path: &str,
@@ -385,6 +571,26 @@ mod windows {
             return Err("forbidden".into());
         }
         Ok(())
+    }
+
+    pub(crate) async fn authenticated_client(
+        device: &DeviceState,
+        office_token: &str,
+        environment: Environment,
+        thumbprint: &str,
+        use_power_of_attorney: bool,
+        silent: bool,
+    ) -> Result<(ChzClient, String, String), Error> {
+        require_office_admin(device, office_token).await?;
+        let org: markiro_proto::OrgProfile =
+            office_get(device, office_token, "/v1/office/org").await?;
+        let inn = org.inn.filter(|inn| valid_inn(inn)).ok_or("invalid_inn")?;
+        let client = ChzClient::new(environment).map_err(|_| "chz_unreachable")?;
+        let token = client
+            .authenticate_for_check(&inn, use_power_of_attorney, thumbprint, silent)
+            .await
+            .map_err(signing_error)?;
+        Ok((client, token.token, inn))
     }
 
     pub(super) async fn check_connection(

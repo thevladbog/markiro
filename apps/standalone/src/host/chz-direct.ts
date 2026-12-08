@@ -1,0 +1,82 @@
+import { z } from "zod";
+
+import { chzCommand, chzEnvironmentSchema, type ChzConnection } from "./chz-aggregation.js";
+import type { ChzOrderConnection } from "./chz-documents.js";
+
+export type ChzSource = "shift" | "box" | "pallet";
+export type ChzDirectKind =
+  "application" | "introduction" | "disaggregation" | "add_members" | "remove_members";
+
+export const chzDirectPreview = z.object({
+  digest: z.string(),
+  group: z.string(),
+  inn: z.string(),
+  productionDate: z.string(),
+  sscc: z.string().nullable(),
+  count: z.number().int().nonnegative(),
+});
+export type ChzDirectPreview = z.infer<typeof chzDirectPreview>;
+
+export const chzDirectAttempt = z.object({
+  id: z.uuid(),
+  environment: chzEnvironmentSchema,
+  sourceId: z.uuid(),
+  shiftId: z.uuid(),
+  documentKind: z.string(),
+  participantInn: z.string(),
+  productGroup: z.string(),
+  omsId: z.uuid().nullable(),
+  status: z.string(),
+  externalId: z.string().nullable(),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+  count: z.number().int().positive(),
+  errors: z.array(z.string()),
+});
+export type ChzDirectAttempt = z.infer<typeof chzDirectAttempt>;
+
+export interface ChzSubmissionParameters {
+  expirationDate?: string;
+  alcoholVolume?: string;
+  tnved?: string;
+  certificate?: { kind: string; number: string; date: string };
+  expectedMembers?: string[];
+  expectedLocalMembers?: string[];
+}
+
+export function sendChzDocument(
+  officeToken: string,
+  request: ChzConnection & {
+    sourceKind: ChzSource;
+    sourceId: string;
+    digest: string;
+    kind: ChzDirectKind;
+    parameters: ChzSubmissionParameters;
+    suz: ChzOrderConnection | null;
+  },
+) {
+  return chzCommand("chz_direct_send", { officeToken, request }, chzDirectAttempt);
+}
+
+export function refreshChzDocument(
+  officeToken: string,
+  id: string,
+  connection: ChzConnection,
+  suz: ChzOrderConnection | null,
+) {
+  return chzCommand(
+    "chz_direct_refresh",
+    {
+      officeToken,
+      id,
+      thumbprint: connection.thumbprint,
+      usePowerOfAttorney: connection.usePowerOfAttorney,
+      suz,
+    },
+    chzDirectAttempt,
+  );
+}
+
+export function confirmChzDocumentAbsent(officeToken: string, id: string) {
+  return chzCommand("chz_direct_confirm_absent", { officeToken, id }, chzDirectAttempt);
+}

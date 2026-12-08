@@ -1,7 +1,7 @@
 import type { ChzDocumentFilters, ChzDocumentRow } from "../../../host/chz-documents.js";
 import { civilDaysBetween, civilToday, isCivilDate } from "../../../lib/civil-date.js";
 
-export const DOCUMENT_TYPES = ["order", "production", "aggregation"] as const;
+export const DOCUMENT_TYPES = ["order", "production", "aggregation", "other"] as const;
 export const DOCUMENT_STATES = [
   "pending",
   "ready",

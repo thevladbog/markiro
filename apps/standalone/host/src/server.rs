@@ -729,6 +729,31 @@ fn protected_routes() -> Router<AppState> {
             get(crate::routes::office_chz_documents::list),
         )
         .route(
+            "/v1/office/chz-direct/{kind}/{id}/preview",
+            get(crate::routes::office_chz_direct::preview),
+        )
+        .route(
+            "/v1/office/chz-direct/{kind}/{id}/source",
+            get(crate::routes::office_chz_direct::source),
+        )
+        .route(
+            "/v1/office/chz-direct",
+            post(crate::routes::office_chz_direct::reserve),
+        )
+        .route(
+            "/v1/office/chz-direct/{id}",
+            get(crate::routes::office_chz_direct::details)
+                .post(crate::routes::office_chz_direct::update),
+        )
+        .route(
+            "/v1/office/chz-documents/remote",
+            post(crate::routes::office_chz_documents::import_remote),
+        )
+        .route(
+            "/v1/office/chz-documents/remote/{id}",
+            get(crate::routes::office_chz_documents::remote_details),
+        )
+        .route(
             "/v1/office/chz-documents/aggregation/{id}",
             get(crate::routes::office_chz_documents::aggregation),
         )

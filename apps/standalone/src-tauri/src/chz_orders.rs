@@ -18,7 +18,7 @@ pub(crate) use journal::Journal;
 #[cfg(any(test, windows))]
 mod payload;
 #[cfg(windows)]
-mod windows;
+pub(crate) mod windows;
 
 #[derive(Serialize)]
 #[serde(untagged)]
@@ -47,10 +47,10 @@ impl From<&'static str> for Error {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) struct Connection {
-    environment: Environment,
-    thumbprint: String,
-    use_power_of_attorney: bool,
-    oms_id: Uuid,
+    pub(crate) environment: Environment,
+    pub(crate) thumbprint: String,
+    pub(crate) use_power_of_attorney: bool,
+    pub(crate) oms_id: Uuid,
     oms_connection: Uuid,
 }
 

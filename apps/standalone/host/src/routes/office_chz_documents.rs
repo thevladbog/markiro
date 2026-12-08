@@ -1,15 +1,17 @@
 use axum::{extract::State, Json};
-use markiro_proto::chz_aggregation::Environment;
+use markiro_proto::chz_aggregation::{valid_document_id, Environment};
+use markiro_proto::chz_remote_documents::ImportRemoteDocuments;
 use serde::{Deserialize, Serialize};
 use sqlx::{QueryBuilder, Sqlite};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::{
-    audit::actions,
+    audit::{self, actions, Entry, Outcome},
     auth::OfficeContext,
     clock::format_timestamp,
-    error::{ApiError, ApiPath, ApiQuery},
+    db::begin_write,
+    error::{ApiError, ApiJson, ApiPath, ApiQuery},
     server::AppState,
 };
 
@@ -43,7 +45,7 @@ WITH documents AS (
                CASE s.number_origin WHEN 'station' THEN '/S' WHEN 'handheld' THEN '/M' ELSE '' END AS shift_number,
            r.level,
            NULL AS expires_at, NULL AS expiry_kind, NULL AS buffer_status,
-           NULL AS received_count, NULL AS quantity
+           NULL AS received_count, NULL AS quantity, NULL AS remote_kind, NULL AS direct
     FROM chz_aggregation_reports AS r
     JOIN shifts AS s ON s.id = r.shift_id
     JOIN products AS p ON p.id = s.product_id
@@ -80,8 +82,49 @@ WITH documents AS (
                    AND o.product_group IN ('milk','chemistry') THEN 'none'
                ELSE 'unknown'
            END,
-           o.buffer_status, o.received_count, o.quantity
+           o.buffer_status, o.received_count, o.quantity, NULL, NULL
     FROM chz_orders AS o CROSS JOIN site WHERE site.id = 1
+    UNION ALL
+    SELECT d.id,
+           CASE WHEN d.kind IN ('AGGREGATION_DOCUMENT', 'REAGGREGATION_DOCUMENT', 'DISAGGREGATION_DOCUMENT')
+                THEN 'aggregation'
+                WHEN d.kind LIKE 'LP_INTRODUCE_GOODS%' OR d.kind IN ('UTILISATION','UTILISATION_REPORT')
+                THEN 'production' ELSE 'other' END,
+           d.environment,
+           CASE WHEN d.status IN ('CHECKED_OK', 'ACCEPTED') THEN 'registered'
+                WHEN d.status IN ('CHECKED_NOT_OK','PARSE_ERROR','PROCESSING_ERROR','REJECTED')
+                THEN 'rejected' ELSE 'pending' END,
+           d.created_at, d.received_at, d.external_id,
+           NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, d.kind, NULL
+      FROM chz_remote_documents d JOIN org_profile org ON org.id = 1 AND org.inn = d.participant_inn
+     WHERE NOT EXISTS (
+         SELECT 1 FROM chz_aggregation_reports r
+          WHERE r.environment = d.environment AND r.document_id = d.external_id
+            AND r.participant_inn=d.participant_inn AND r.product_group=d.product_group
+     ) AND NOT EXISTS (
+         SELECT 1 FROM chz_direct_attempts direct
+          WHERE direct.environment=d.environment AND direct.external_id=d.external_id
+            AND direct.participant_inn=d.participant_inn AND direct.product_group=d.product_group
+     )
+    UNION ALL
+    SELECT d.id,
+           CASE WHEN d.document_kind IN ('UTILISATION','LP_INTRODUCE_GOODS') THEN 'production'
+                ELSE 'aggregation' END,
+           d.environment,
+           CASE WHEN d.status IN ('CHECKED_OK','SUCCESS') THEN 'registered'
+                WHEN d.status = 'cancelled' THEN 'cancelled'
+                WHEN d.status IN ('rejected','REJECTED','CHECKED_NOT_OK','PARSE_ERROR','PROCESSING_ERROR')
+                THEN 'rejected'
+                WHEN d.status IN ('sending','unknown') THEN 'reconcile'
+                ELSE 'pending' END,
+           d.created_at, d.updated_at, d.external_id,
+           COALESCE(json_extract(s.snapshot, '$.product.name'), p.name),
+           COALESCE(json_extract(s.snapshot, '$.product.gtin14'), p.gtin14),
+           s.id, s.number_month_key || '-' || printf('%03d', s.number_seq) ||
+               CASE s.number_origin WHEN 'station' THEN '/S' WHEN 'handheld' THEN '/M' ELSE '' END,
+           NULL, NULL, NULL, NULL, NULL, d.count, d.document_kind, 1
+      FROM chz_direct_attempts d JOIN shifts s ON s.id=d.shift_id
+      JOIN products p ON p.id=s.product_id JOIN org_profile org ON org.id=1 AND org.inn=d.participant_inn
 )"#;
 
 const PAGE_SIZE: u32 = 50;
@@ -92,6 +135,7 @@ enum Kind {
     Order,
     Aggregation,
     Production,
+    Other,
 }
 
 impl Kind {
@@ -100,6 +144,7 @@ impl Kind {
             Self::Order => "order",
             Self::Aggregation => "aggregation",
             Self::Production => "production",
+            Self::Other => "other",
         }
     }
 }
@@ -162,6 +207,10 @@ pub struct DocumentRow {
     buffer_status: Option<String>,
     received_count: Option<u32>,
     quantity: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    remote_kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    direct: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -219,7 +268,14 @@ fn filtered(
     if let Some(search) = search {
         query.push(" AND (");
         let mut columns = query.separated(" OR ");
-        for field in ["id", "external_id", "gtin", "shift_id", "shift_number"] {
+        for field in [
+            "id",
+            "external_id",
+            "gtin",
+            "shift_id",
+            "shift_number",
+            "remote_kind",
+        ] {
             columns
                 .push("instr(lower(")
                 .push_unseparated(field)
@@ -323,7 +379,7 @@ pub async fn aggregation(
     let id = id.to_string();
     let mut tx = state.pool.begin().await.map_err(ApiError::internal)?;
     let document: DocumentRow = sqlx::query_as(&format!(
-        "{DOCUMENTS} SELECT * FROM documents WHERE type = 'aggregation' AND id = ?"
+        "{DOCUMENTS} SELECT * FROM documents WHERE type = 'aggregation' AND remote_kind IS NULL AND id = ?"
     ))
     .bind(&id)
     .fetch_optional(&mut *tx)
@@ -394,4 +450,156 @@ pub async fn order_history(
     .await
     .map_err(ApiError::internal)?;
     Ok(Json(history))
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteDetails {
+    external_id: String,
+    environment: String,
+    product_group: String,
+    kind: String,
+    status: String,
+    created_at: String,
+    received_at: String,
+    #[serde(skip_serializing)]
+    errors_json: String,
+    #[sqlx(skip)]
+    errors: Vec<String>,
+}
+
+pub async fn remote_details(
+    State(state): State<AppState>,
+    context: OfficeContext,
+    ApiPath(id): ApiPath<Uuid>,
+) -> Result<Json<RemoteDetails>, ApiError> {
+    context.require_admin()?;
+    let mut doc: RemoteDetails = sqlx::query_as(
+        "SELECT d.* FROM chz_remote_documents d JOIN org_profile org
+             ON org.id=1 AND org.inn=d.participant_inn WHERE d.id=?",
+    )
+    .bind(id.to_string())
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(ApiError::internal)?
+    .ok_or_else(|| ApiError::not_found("document not found"))?;
+    doc.errors = serde_json::from_str(&doc.errors_json).map_err(ApiError::internal)?;
+    Ok(Json(doc))
+}
+
+pub async fn import_remote(
+    State(state): State<AppState>,
+    context: OfficeContext,
+    ApiJson(batch): ApiJson<ImportRemoteDocuments>,
+) -> Result<Json<u64>, ApiError> {
+    context.require_admin()?;
+    if batch.documents.len() > 50 {
+        return Err(ApiError::validation(
+            "documents",
+            "expected up to 50 documents",
+        ));
+    }
+    let mut tx = begin_write(&state.pool).await.map_err(ApiError::internal)?;
+    context.require_admin_in(&mut tx).await?;
+    let inn: Option<String> = sqlx::query_scalar("SELECT inn FROM org_profile WHERE id=1")
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(ApiError::internal)?;
+    if inn.as_deref() != Some(&batch.participant_inn) {
+        return Err(ApiError::validation(
+            "participantInn",
+            "organization changed",
+        ));
+    }
+    let group: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM chz_product_groups WHERE alias=?)")
+            .bind(&batch.product_group)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(ApiError::internal)?;
+    if !group {
+        return Err(ApiError::validation(
+            "productGroup",
+            "unknown product group",
+        ));
+    }
+    let mut changed = 0;
+    for document in batch.documents {
+        let wire_id = |value: &str| valid_document_id(value) && value.len() <= 80;
+        let number_valid = !document.number.is_empty()
+            && document.number.len() <= 250
+            && document
+                .number
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.'));
+        if !batch.direction.matches(&document, &batch.participant_inn)
+            || !number_valid
+            || !wire_id(&document.kind)
+            || !wire_id(&document.status)
+        {
+            return Err(ApiError::validation(
+                "documents",
+                "invalid document identity",
+            ));
+        }
+        let parse = |value: &str| {
+            OffsetDateTime::parse(value, &Rfc3339)
+                .map(format_timestamp)
+                .map_err(|_| ApiError::validation("documents", "invalid document timestamp"))
+        };
+        let created = parse(&document.doc_date)?;
+        let received = parse(
+            document
+                .received_at
+                .as_deref()
+                .unwrap_or(&document.doc_date),
+        )?;
+        let mut errors = document.errors.unwrap_or_default();
+        if errors.is_empty() {
+            errors.extend(document.download_desc);
+        }
+        let errors = errors
+            .into_iter()
+            .take(20)
+            .map(|s| s.chars().take(1000).collect::<String>())
+            .filter(|s| !s.trim().is_empty())
+            .collect::<Vec<_>>();
+        let errors = serde_json::to_string(&errors).map_err(ApiError::internal)?;
+        changed += sqlx::query(
+            "INSERT INTO chz_remote_documents (id,environment,participant_inn,product_group,external_id,
+                  kind,status,created_at,received_at,errors_json) VALUES (?,?,?,?,?,?,?,?,?,?)
+             ON CONFLICT(environment,participant_inn,product_group,external_id) DO UPDATE SET
+                 status=excluded.status, received_at=excluded.received_at, errors_json=excluded.errors_json
+             WHERE received_at <= excluded.received_at AND (
+                 status != excluded.status OR received_at != excluded.received_at
+                 OR errors_json != excluded.errors_json
+             )",
+        ).bind(Uuid::new_v4().to_string())
+            .bind(batch.environment.as_str()).bind(&batch.participant_inn)
+            .bind(&batch.product_group).bind(&document.number).bind(&document.kind)
+            .bind(&document.status).bind(created).bind(received).bind(errors)
+            .execute(&mut *tx).await.map_err(ApiError::internal)?.rows_affected();
+    }
+    if changed > 0 {
+        audit::record(
+            &mut tx,
+            &format_timestamp(state.clock.now()),
+            Entry {
+                actor: context.actor(),
+                action: actions::CHZ_DOCUMENT_SYNC,
+                target_type: Some("chz_documents"),
+                target_id: None,
+                outcome: Outcome::Ok,
+                details: serde_json::json!({
+                    "environment": batch.environment.as_str(),
+                    "productGroup": batch.product_group,
+                    "changed": changed
+                }),
+            },
+        )
+        .await
+        .map_err(ApiError::internal)?;
+    }
+    tx.commit().await.map_err(ApiError::internal)?;
+    Ok(Json(changed))
 }

@@ -766,3 +766,96 @@ async fn document_registry_retains_attempts_and_links_them_to_their_shift() {
     let read = empty(with_session(request("GET", path), &admin.key, &token));
     assert_eq!(admin.app.send(read).await.0, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn external_document_sync_preserves_status_and_deduplicates_by_contour() {
+    let admin = admin().await;
+    let sync = "/v1/office/chz-documents/remote";
+    let payload = json!({
+        "environment":"sandbox", "participantInn":"7707083893", "productGroup":"milk", "direction":"outgoing",
+        "documents":[{
+            "number":"test-document.xml", "type":"LP_INTRODUCE_GOODS", "status":"CHECKED_NOT_OK",
+            "docDate":"2026-12-09T01:00:00Z", "receivedAt":"2026-12-09T01:00:01Z",
+            "senderInn":"7707083893", "errors":["Ошибка в карточке товара"]
+        }]
+    });
+    let (status, count) = admin.call("POST", sync, Some(payload.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{count}");
+    assert_eq!(count, json!(1));
+    let (status, count) = admin.call("POST", sync, Some(payload)).await;
+    assert_eq!(status, StatusCode::OK, "{count}");
+    assert_eq!(count, json!(0));
+    let (status, list) = admin
+        .call(
+            "GET",
+            "/v1/office/chz-documents?type=production&environment=sandbox",
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list["total"], 1);
+    let doc = &list["rows"][0];
+    assert_eq!(doc["externalId"], "test-document.xml");
+    assert_eq!(doc["remoteKind"], "LP_INTRODUCE_GOODS");
+    assert_eq!(doc["state"], "rejected");
+    let (status, record) = admin
+        .call(
+            "GET",
+            &format!("{sync}/{}", doc["id"].as_str().unwrap()),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{record}");
+    assert_eq!(record["errors"], json!(["Ошибка в карточке товара"]));
+}
+
+#[tokio::test]
+async fn direct_pack_reservation_is_exclusive_before_external_submission() {
+    let admin = admin().await;
+    let shift = closed_shift(&admin, true).await;
+    let box_id = box_id(1);
+    let path = format!("/v1/office/chz-direct/box/{box_id}/preview");
+    let (status, review) = admin.call("GET", &path, None).await;
+    assert_eq!(status, StatusCode::OK, "{review}");
+    assert_eq!(review["count"], 1);
+    let id = Uuid::new_v4();
+    let mut entry = json!({
+        "id":id, "environment":"sandbox", "sourceKind":"box", "sourceId":box_id,
+        "kind":"add_members", "digest":review["digest"], "count":1
+    });
+    let url = "/v1/office/chz-direct";
+    let (status, result) = admin.call("POST", url, Some(entry.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["shiftId"], shift);
+    assert_eq!(result["status"], "sending");
+    entry["id"] = json!(Uuid::new_v4());
+    let (status, result) = admin.call("POST", url, Some(entry.clone())).await;
+    assert!(!status.is_success(), "{result}");
+    let (status, result) = admin
+        .call(
+            "POST",
+            &format!("{url}/{id}"),
+            Some(json!({"state":"unknown"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["status"], "unknown");
+    let (status, result) = admin.call("POST", url, Some(entry)).await;
+    assert!(!status.is_success(), "{result}");
+    let (status, list) = admin
+        .call("GET", "/v1/office/chz-documents?type=aggregation", None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list["rows"][0]["direct"], true);
+    assert_eq!(list["rows"][0]["state"], "reconcile");
+
+    let (status, released) = admin
+        .call(
+            "POST",
+            &format!("{url}/{id}"),
+            Some(json!({"state":"confirmed_absent"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{released}");
+    assert_eq!(released["status"], "cancelled");
+}

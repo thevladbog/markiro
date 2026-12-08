@@ -25,6 +25,7 @@ import { useOfficeSession } from "../../office-session.js";
 import { LoadError } from "../../page-state.js";
 import { groupLabel } from "../../products/product-list.js";
 import { activeFirstByName } from "../../records.js";
+import { CatalogStatus } from "../CatalogStatus.js";
 import { orderErrorText, readChzOrderConnection, useChzConnectionKey } from "../connection.js";
 import { orderFormat, serialNumbers } from "./model.js";
 import {
@@ -238,6 +239,14 @@ export function NewChzOrderPage() {
                     <Badge>{groupLabel(groups.data, product.chzProductGroupCode, t)}</Badge>
                   )}
                 </div>
+              )}
+              {product !== undefined && connection !== null && (
+                <CatalogStatus
+                  key={product.gtin14}
+                  gtin={product.gtin14}
+                  environment={connection.environment}
+                  inOrder
+                />
               )}
               {product?.chzProductGroupCode === null && (
                 <Alert tone="warn" title={t("office.chzDocuments.form.missingGroupTitle")}>

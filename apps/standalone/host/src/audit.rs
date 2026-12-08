@@ -130,6 +130,8 @@ pub mod actions {
     pub const CHZ_CODE_CHECK: &str = "chz.code_check";
     pub const CHZ_AGGREGATION: &str = "chz.aggregation";
     pub const CHZ_ORDER: &str = "chz.order";
+    pub const CHZ_DOCUMENT_SYNC: &str = "chz.documents.sync";
+    pub const CHZ_DIRECT_DOCUMENT: &str = "chz.document";
     pub const CHZ_ORDER_PRINT: &str = "chz.order.print";
     /// The office stored a file it generated on the host (migration `0029`):
     /// a part of an export, a disaggregation file or a printed form. The

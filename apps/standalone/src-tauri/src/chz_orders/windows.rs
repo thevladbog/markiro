@@ -13,13 +13,13 @@ use super::{
     *,
 };
 
-struct Suz {
+pub(crate) struct Suz {
     client: Client,
     session: Session,
 }
 
 impl Suz {
-    async fn connect(connection: &Connection, inn: &str) -> Result<Self, Error> {
+    pub(crate) async fn connect(connection: &Connection, inn: &str) -> Result<Self, Error> {
         if connection.oms_id.is_nil() || connection.oms_connection.is_nil() {
             return Err("chz_order_connection_mismatch".into());
         }
@@ -43,6 +43,25 @@ impl Suz {
             )
             .await?;
         Ok(Self { client, session })
+    }
+
+    pub(crate) async fn apply(
+        &self,
+        body: Vec<u8>,
+        signature: HeaderValue,
+    ) -> Result<Option<Uuid>, &'static str> {
+        match self.client.apply(&self.session, body, signature).await {
+            Submission::Accepted(id) => Ok(Some(id)),
+            Submission::Unknown => Ok(None),
+            Submission::Rejected(reason) => Err(reason),
+        }
+    }
+
+    pub(crate) async fn application_status(
+        &self,
+        id: Uuid,
+    ) -> Result<(String, Vec<String>), &'static str> {
+        self.client.application_status(&self.session, id).await
     }
 
     async fn for_order(connection: &Connection, order: &Order) -> Result<Self, Error> {

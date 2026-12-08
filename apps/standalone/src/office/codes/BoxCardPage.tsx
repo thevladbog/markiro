@@ -1,3 +1,4 @@
+import { PackReconciliation } from "../chz/PackReconciliation.js";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useParams } from "react-router";
@@ -135,6 +136,25 @@ export function BoxCardPage() {
         }
       />
       {disassembly.notice}
+      {box.sscc !== null && box.closedAt !== null && (
+        <PackReconciliation
+          key={box.sscc}
+          sscc={box.sscc}
+          {...(box.shift.status === "closed" ? { source: { id: box.id, kind: "box" } } : {})}
+          disassembled={box.disassembledAt !== null}
+          codes={
+            box.disassembledAt !== null
+              ? []
+              : box.items
+                  .filter((item) => item.leftAt === null && item.state === "packed")
+                  .map((item) => `01${item.gtin14}21${item.serial}`)
+          }
+          complete={
+            box.disassembledAt !== null || (!box.itemsCapped && box.digestMatches !== false)
+          }
+        />
+      )}
+
       <div className="shift-cell">
         <PackStateChip state={state} kind="box" />
         {state === "closed" && box.digestMatches === false && (

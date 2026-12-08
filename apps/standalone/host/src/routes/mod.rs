@@ -27,6 +27,7 @@ pub mod office_auth;
 pub mod office_boxes;
 pub mod office_cards;
 pub mod office_chz_aggregation;
+pub mod office_chz_direct;
 mod office_chz_document;
 pub mod office_chz_documents;
 pub mod office_chz_orders;

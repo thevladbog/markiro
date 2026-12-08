@@ -54,6 +54,8 @@ pub const BUSINESS_TABLES: &[&str] = &[
     "chz_code_check_sources",
     "chz_restore_checks",
     "chz_aggregation_reports",
+    "chz_direct_attempts",
+    "chz_remote_documents",
     "shifts",
     "sscc_blocks",
     "export_file_chunks",
@@ -120,6 +122,18 @@ pub async fn require_chz_settled(conn: &mut SqliteConnection) -> Result<(), ApiE
         return Err(ApiError::conflict(
             "chz_aggregation_pending",
             "release or reconcile the pending True API attempts before replacement",
+        ));
+    }
+    let pending_direct: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM chz_direct_attempts WHERE status IN ('sending','unknown'))",
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(ApiError::internal)?;
+    if pending_direct {
+        return Err(ApiError::conflict(
+            "chz_direct_pending",
+            "reconcile the pending document before replacement",
         ));
     }
     // A replacement changes the dataset epoch while keeping the order tables.
