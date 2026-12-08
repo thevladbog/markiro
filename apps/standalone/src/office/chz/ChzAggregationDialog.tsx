@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Checkbox, DefinitionGrid, Input, Modal, Select } from "@markiro/ui";
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -77,6 +78,7 @@ export function ChzAggregationDialog({
   const { t } = useTranslation();
   const id = useId();
   const session = useOfficeSession();
+  const queryClient = useQueryClient();
   const settingsKey = useChzConnectionKey();
   const [connection] = useState(() => readChzConnection(settingsKey));
   const environment = connection?.environment ?? "sandbox";
@@ -164,7 +166,10 @@ export function ChzAggregationDialog({
     } catch (error) {
       setFailure(chzErrorCode(error));
     } finally {
-      if (next !== "preview") await status.refetch();
+      if (next !== "preview") {
+        await status.refetch();
+        await queryClient.invalidateQueries({ queryKey: ["office", "chz-documents"] });
+      }
       if (next === "submit") setPrepared(undefined);
       inFlight.current = false;
       setOperation(undefined);
@@ -323,7 +328,14 @@ export function ChzAggregationDialog({
               </Alert>
             )}
             {canRelease && <Alert tone="warn">{t("office.chz.releaseNotice")}</Alert>}
-            {report != null && <ReportStatus report={report} environment={environment} />}
+            {report != null && (
+              <>
+                <ReportStatus report={report} environment={environment} />
+                <Link to={`/chz-documents/aggregation/${report.attemptId}`} onClick={onClose}>
+                  {t("office.chz.showDocument")}
+                </Link>
+              </>
+            )}
             {canRecover && (
               <Input
                 id={id + "-document"}

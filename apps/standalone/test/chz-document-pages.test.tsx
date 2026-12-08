@@ -1,0 +1,309 @@
+import { QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router";
+import { afterEach, expect, it, vi } from "vitest";
+
+import productFixture from "../proto/fixtures/office-product.json";
+import { officeProductSchema } from "../src/host/protocol.js";
+import type { ChzDocumentRow, ChzOrder } from "../src/host/chz-documents.js";
+import { ChzDocumentsPage } from "../src/office/chz/documents/ChzDocumentsPage.js";
+import { ChzOrderPage } from "../src/office/chz/documents/ChzOrderPage.js";
+import { NewChzOrderPage } from "../src/office/chz/documents/NewChzOrderPage.js";
+import { saveChzConnection } from "../src/office/chz/connection.js";
+import { createOfficeQueryClient } from "../src/office/office-query.js";
+import { OfficeSessionProvider } from "../src/office/office-session.js";
+import { fakeHostApi, fakeOfficeSession } from "./support/office.js";
+
+const id = "77777777-7777-4777-8777-777777777777";
+const productId = "22222222-2222-4222-8222-222222222222";
+const createdAt = "2026-12-01T10:00:00Z";
+const row: ChzDocumentRow = {
+  id,
+  type: "order",
+  environment: "sandbox",
+  state: "registered",
+  createdAt,
+  updatedAt: createdAt,
+  externalId: null,
+  productName: "Молоко 3,2%",
+  gtin: "04600682000013",
+  shiftId: null,
+  shiftNumber: null,
+  level: null,
+  expiresAt: null,
+  expiryKind: "none",
+  bufferStatus: null,
+};
+
+const receivedOrder: ChzOrder = {
+  id,
+  productId,
+  gtin: "04600682000013",
+  productName: "Молоко 3,2%",
+  productGroup: "milk",
+  participantInn: "7707083893",
+  environment: "sandbox",
+  omsId: "99999999-9999-4999-8999-999999999999",
+  quantity: 18,
+  templateId: 20,
+  releaseMethod: "PRODUCTION",
+  paymentType: 1,
+  serialNumbers: [],
+  status: "complete",
+  orderId: "88888888-8888-4888-8888-888888888888",
+  receivedCount: 18,
+  bufferStatus: "EXHAUSTED",
+  availableCount: 0,
+  receiveNeedsReconciliation: false,
+  receiveAttemptId: null,
+  attemptId: "99998888-8888-4888-8888-888888888888",
+  receiveQuantity: null,
+  blockIds: [],
+  receiptDeadlines: [],
+  expiresAt: null,
+  reportDueAt: null,
+  rejectionReason: null,
+  epoch: "77887788-7788-4788-8788-778877887788",
+  createdAt,
+  updatedAt: createdAt,
+};
+
+function mount(api: ReturnType<typeof fakeHostApi>, url: string) {
+  return render(
+    <MemoryRouter initialEntries={[url]}>
+      <QueryClientProvider client={createOfficeQueryClient()}>
+        <OfficeSessionProvider value={fakeOfficeSession({ api })}>
+          <Routes>
+            <Route path="/chz-documents" element={<ChzDocumentsPage />} />
+            <Route path="/chz-documents/new" element={<NewChzOrderPage />} />
+            <Route path="/chz-documents/orders/:id" element={<ChzOrderPage />} />
+          </Routes>
+        </OfficeSessionProvider>
+      </QueryClientProvider>
+    </MemoryRouter>,
+  );
+}
+
+afterEach(() => {
+  localStorage.clear();
+});
+
+it("restores server registry filters and table position when returning from an order", async () => {
+  const api = fakeHostApi({
+    listChzDocuments: vi.fn(async () => ({ rows: [row], total: 70, page: 2, pageCount: 4 })),
+    getChzOrder: vi.fn(async (): Promise<ChzOrder> => ({ ...receivedOrder })),
+    getChzOrderHistory: vi.fn(async () => []),
+  });
+  const url =
+    "/chz-documents?tab=order&state=registered&environment=sandbox&q=04600682000013&page=2";
+  mount(api, url);
+  const link = await screen.findByRole("link", { name: /Заказ кодов ЗК-77777777/u });
+  fireEvent.click(link);
+  await screen.findByRole("heading", { name: "Заказ кодов ЗК-77777777" });
+  fireEvent.click(screen.getByRole("link", { name: "К документам ЧЗ" }));
+  const restored = await screen.findByRole("link", { name: /Заказ кодов ЗК-77777777/u });
+  await waitFor(() => expect(document.activeElement).toBe(restored));
+  expect(screen.getByRole("tab", { name: "Заказы кодов" }).getAttribute("aria-selected")).toBe(
+    "true",
+  );
+  expect(api.listChzDocuments).toHaveBeenLastCalledWith(expect.any(String), {
+    type: "order",
+    state: "registered",
+    environment: "sandbox",
+    query: "04600682000013",
+    page: 2,
+  });
+});
+
+it("lets operators choose a file format and saves stored codes without consulting СУЗ", async () => {
+  const api = fakeHostApi({
+    getChzOrder: vi.fn(async (): Promise<ChzOrder> => ({ ...receivedOrder })),
+    getChzOrderHistory: vi.fn(async () => []),
+    exportChzOrder: vi.fn(async () => ({
+      segments: ["Выгрузки", "Заказы кодов", id],
+      path: "Выгрузки/Заказы кодов/Заказ",
+      files: ["Коды маркировки.csv"],
+    })),
+  });
+  mount(api, `/chz-documents/orders/${id}`);
+  fireEvent.click(await screen.findByRole("button", { name: "Выгрузить коды" }));
+  fireEvent.click(screen.getByRole("radio", { name: "CSV" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Без криптохвоста" }));
+  fireEvent.click(screen.getByRole("button", { name: "Сохранить файл" }));
+  await screen.findByText("Файл с кодами сохранён.");
+  expect(screen.getByText("Выгрузки/Заказы кодов/Заказ")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Открыть папку" })).toBeTruthy();
+  expect(api.exportChzOrder).toHaveBeenCalledWith(expect.any(String), id, "csv", false);
+  expect(api.receiveChzOrder).not.toHaveBeenCalled();
+});
+
+const connection = {
+  environment: "sandbox",
+  thumbprint: "CB017E101EDCBA9876543210EFABCD123456ABCD",
+  usePowerOfAttorney: false,
+} as const;
+const oms = {
+  omsId: receivedOrder.omsId,
+  omsConnection: "99339933-9933-4933-8933-993399339933",
+};
+function saveTestConnection() {
+  const { user } = fakeOfficeSession();
+  saveChzConnection("markiro.standalone.chz.local." + user.id, connection, { sandbox: oms });
+}
+
+it("restores a pending receipt through the saved order without requesting a new block", async () => {
+  saveTestConnection();
+  const api = fakeHostApi({
+    getChzOrder: vi.fn(async (): Promise<ChzOrder> => ({
+      ...receivedOrder,
+      status: "submitted",
+      receivedCount: 3,
+      bufferStatus: "CLOSED",
+      receiveNeedsReconciliation: true,
+    })),
+    receiveChzOrder: vi.fn(async (): Promise<ChzOrder> => ({ ...receivedOrder })),
+    getChzOrderHistory: vi.fn(async () => []),
+  });
+  mount(api, `/chz-documents/orders/${id}`);
+  fireEvent.click(await screen.findByRole("button", { name: "Сверить получение" }));
+  await screen.findByText("Сохранено кодов: 15.");
+  expect(api.receiveChzOrder).toHaveBeenCalledWith(
+    expect.any(String),
+    id,
+    { ...connection, ...oms },
+    true,
+  );
+});
+
+it("uses the only permitted code format and submits after confirming the product and contour", async () => {
+  saveTestConnection();
+  const product = officeProductSchema.parse({
+    ...productFixture,
+    id: productId,
+    name: receivedOrder.productName,
+    gtin14: receivedOrder.gtin,
+    chzProductGroupCode: 2,
+  });
+  const api = fakeHostApi({
+    listProducts: vi.fn(async () => [product]),
+    listProductGroups: vi.fn(async () => []),
+    getChzOrderOptions: vi.fn(async () => ({
+      productId,
+      gtin: product.gtin14,
+      productGroup: "milk",
+      participantInn: receivedOrder.participantInn,
+      formats: [{ templateId: 20, name: "Молочная продукция" }],
+      serialLength: 5,
+    })),
+    createChzOrder: vi.fn(async (): Promise<ChzOrder> => ({
+      ...receivedOrder,
+      status: "reserved",
+    })),
+    submitChzOrder: vi.fn(async (): Promise<ChzOrder> => ({ ...receivedOrder })),
+    getChzOrder: vi.fn(async (): Promise<ChzOrder> => ({ ...receivedOrder })),
+    getChzOrderHistory: vi.fn(async () => []),
+  });
+  mount(api, "/chz-documents/new");
+  fireEvent.click(screen.getByRole("combobox", { name: "Товар из каталога" }));
+  await screen.findByRole("option", { name: /Молоко 3,2%/u });
+  fireEvent.change(screen.getByRole("searchbox", { name: "Название или GTIN" }), {
+    target: { value: product.gtin14 },
+  });
+  fireEvent.click(screen.getByRole("option", { name: /Молоко 3,2%/u }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Количество кодов" }), {
+    target: { value: "18" },
+  });
+  const review = screen.getByRole("button", { name: "Проверить заказ" });
+  await waitFor(() => expect(review).toHaveProperty("disabled", false));
+  expect(screen.queryByRole("combobox", { name: "Формат кода" })).toBeNull();
+  fireEvent.click(review);
+  expect(api.createChzOrder).not.toHaveBeenCalled();
+  await screen.findByRole("dialog", { name: "Подтвердите параметры заказа" });
+  fireEvent.click(screen.getByRole("button", { name: "Подписать и отправить" }));
+  await screen.findByRole("heading", { name: "Заказ кодов ЗК-77777777" });
+  expect(api.createChzOrder).toHaveBeenCalledWith(expect.any(String), {
+    id: expect.any(String),
+    productId,
+    environment: "sandbox",
+    omsId: oms.omsId,
+    quantity: 18,
+    templateId: 20,
+    releaseMethod: "PRODUCTION",
+    paymentType: 1,
+    serialNumbers: [],
+  });
+  expect(api.submitChzOrder).toHaveBeenCalledWith(expect.any(String), id, {
+    ...connection,
+    ...oms,
+  });
+});
+
+it("cancels a prepared order after confirmation without a SUZ connection", async () => {
+  const reserved: ChzOrder = {
+    ...receivedOrder,
+    status: "reserved",
+    orderId: null,
+    receivedCount: 0,
+    availableCount: null,
+    bufferStatus: null,
+  };
+  const api = fakeHostApi({
+    getChzOrder: vi.fn(async () => reserved),
+    getChzOrderHistory: vi.fn(async () => []),
+    cancelChzOrder: vi.fn(async (): Promise<ChzOrder> => ({ ...reserved, status: "cancelled" })),
+  });
+  mount(api, `/chz-documents/orders/${id}`);
+  fireEvent.click(await screen.findByRole("button", { name: "Отменить подготовленный заказ" }));
+  expect(api.cancelChzOrder).not.toHaveBeenCalled();
+  await screen.findByRole("dialog", { name: "Отменить подготовленный заказ?" });
+  fireEvent.click(screen.getByRole("button", { name: "Отменить заказ" }));
+  await screen.findByText("Отменён");
+  expect(api.cancelChzOrder).toHaveBeenCalledWith(expect.any(String), id);
+  expect(api.submitChzOrder).not.toHaveBeenCalled();
+});
+
+it("shows both dates when a partially received order has an earlier application deadline", async () => {
+  const partial: ChzOrder = {
+    ...receivedOrder,
+    status: "submitted",
+    receivedCount: 6,
+    availableCount: 12,
+    bufferStatus: "ACTIVE",
+    expiresAt: "2099-12-25T10:00:00Z",
+    reportDueAt: "2099-12-18T10:00:00Z",
+    paymentType: 2,
+  };
+  const api = fakeHostApi({
+    getChzOrder: vi.fn(async () => partial),
+    getChzOrderHistory: vi.fn(async () => []),
+  });
+  mount(api, `/chz-documents/orders/${id}`);
+  await screen.findByText("Отчёт о нанесении до 18.12.2099");
+  expect(screen.getByText("Получить до 25.12.2099")).toBeTruthy();
+});
+
+it("shows per-block deadlines only when saved blocks have distinct application dates", async () => {
+  const blockA = "99998888-8888-4888-8888-888888888888";
+  const blockB = "88887777-7777-4777-8777-777777777777";
+  const api = fakeHostApi({
+    getChzOrder: vi.fn(async (): Promise<ChzOrder> => ({
+      ...receivedOrder,
+      paymentType: 2,
+      reportDueAt: "2099-12-18T21:00:00Z",
+      blockIds: [blockA, blockB],
+      receiptDeadlines: [
+        { blockId: blockA, count: 6, reportDueAt: "2099-12-18T21:00:00Z" },
+        { blockId: blockB, count: 12, reportDueAt: null },
+      ],
+    })),
+    getChzOrderHistory: vi.fn(async () => []),
+  });
+  mount(api, `/chz-documents/orders/${id}`);
+  const summary = await screen.findByText("Сроки по полученным блокам");
+  const disclosure = summary.closest("details");
+  expect(disclosure?.open).toBe(false);
+  if (disclosure !== null) disclosure.open = true;
+  const table = screen.getByRole("table", { name: "Сроки по полученным блокам" });
+  expect(table.textContent).toContain("18.12.2099");
+  expect(table.textContent).toContain("Срок неизвестен");
+});

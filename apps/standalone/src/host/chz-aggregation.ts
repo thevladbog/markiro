@@ -129,20 +129,25 @@ interface Target extends ChzConnection {
 }
 
 export class ChzError extends Error {
-  constructor(readonly code: string) {
+  constructor(
+    readonly code: string,
+    readonly remoteOrderId?: string,
+  ) {
     super(code);
     this.name = "ChzError";
   }
 }
 
-async function command<T>(
+export async function chzCommand<T>(
   name: string,
   input: Record<string, unknown>,
   schema: z.ZodType<T>,
 ): Promise<T> {
   const raw: unknown = await invoke(name, input).catch((error: unknown) => {
-    const native = z.object({ code: z.string() }).safeParse(error);
-    if (native.success) throw new ChzError(native.data.code);
+    const native = z
+      .object({ code: z.string(), remoteOrderId: z.uuid().optional() })
+      .safeParse(error);
+    if (native.success) throw new ChzError(native.data.code, native.data.remoteOrderId);
     const host = z.object({ host: hostResponseSchema }).safeParse(error);
     if (host.success) {
       const failure = errorBodySchema.safeParse(host.data.host.body);
@@ -165,13 +170,13 @@ async function command<T>(
 
 export const chz = {
   runCodeCheck: (officeToken: string, connection: ChzConnection, shiftId: string | null) =>
-    command("chz_run_code_check", { officeToken, ...connection, shiftId }, z.boolean()),
+    chzCommand("chz_run_code_check", { officeToken, ...connection, shiftId }, z.boolean()),
   certificates: (officeToken: string) =>
-    command("chz_certificates", { officeToken }, certificatesSchema),
+    chzCommand("chz_certificates", { officeToken }, certificatesSchema),
   checkConnection: (officeToken: string, connection: ChzConnection) =>
-    command("chz_check_connection", { officeToken, ...connection }, z.null()),
+    chzCommand("chz_check_connection", { officeToken, ...connection }, z.null()),
   submit: (target: Target, document: ChzDocument, expectedProductGroup: string) =>
-    command("chz_submit", { ...target, document, expectedProductGroup }, resultSchema),
+    chzCommand("chz_submit", { ...target, document, expectedProductGroup }, resultSchema),
   refresh: (target: Target, documentId: string | null) =>
-    command("chz_refresh", { ...target, documentId }, resultSchema),
+    chzCommand("chz_refresh", { ...target, documentId }, resultSchema),
 };

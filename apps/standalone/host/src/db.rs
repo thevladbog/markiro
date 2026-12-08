@@ -100,6 +100,9 @@ async fn backfill_chz_restore_checks(pool: &SqlitePool) -> Result<(), sqlx::Erro
 }
 
 pub(crate) async fn mark_chz_after_restore(conn: &mut SqliteConnection) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE site SET chz_order_restore_epoch = restore_epoch WHERE id = 1 AND restore_epoch IS NOT NULL")
+        .execute(&mut *conn)
+        .await?;
     sqlx::query("UPDATE chz_code_check_sources SET generation = generation + 1")
         .execute(&mut *conn)
         .await?;

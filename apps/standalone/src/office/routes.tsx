@@ -1,8 +1,12 @@
 import { WarehousePalletCardPage } from "./codes/WarehousePalletCardPage.js";
-import { Navigate, type RouteObject } from "react-router";
+import { Navigate, Outlet, type RouteObject } from "react-router";
 
 import { BackupsPage } from "./backups/BackupsPage.js";
 import { ChzSettingsPage } from "./chz/ChzSettingsPage.js";
+import { ChzDocumentsPage } from "./chz/documents/ChzDocumentsPage.js";
+import { NewChzOrderPage } from "./chz/documents/NewChzOrderPage.js";
+import { ChzOrderPage } from "./chz/documents/ChzOrderPage.js";
+import { ChzAggregationRecordPage } from "./chz/documents/ChzAggregationRecordPage.js";
 import { BoxCardPage } from "./codes/BoxCardPage.js";
 import { BoxesTab } from "./codes/BoxesTab.js";
 import { CodeSearchPage } from "./codes/CodeSearchPage.js";
@@ -127,6 +131,20 @@ export const officeRoutes: RouteObject[] = [
             <ChzSettingsPage />
           </RequireRole>
         ),
+      },
+      {
+        path: "chz-documents",
+        element: (
+          <RequireRole roles={["admin"]}>
+            <Outlet />
+          </RequireRole>
+        ),
+        children: [
+          { index: true, element: <ChzDocumentsPage /> },
+          { path: "new", element: <NewChzOrderPage /> },
+          { path: "orders/:id", element: <ChzOrderPage /> },
+          { path: "aggregation/:id", element: <ChzAggregationRecordPage /> },
+        ],
       },
       { path: "backups", element: <BackupsPage /> },
       { path: "about", element: <AboutPage /> },

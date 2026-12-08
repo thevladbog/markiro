@@ -668,3 +668,68 @@ async fn pallet_preview_and_reserve_report_bad_composition_before_missing_covera
         assert_eq!(body["error"]["details"]["constraint"], "PALLET_NOT_CLOSED");
     }
 }
+
+#[tokio::test]
+async fn document_registry_retains_attempts_and_links_them_to_their_shift() {
+    let admin = admin().await;
+    let shift = closed_shift(&admin, true).await;
+    let route = route(&shift, "sandbox", "boxes");
+    let source = preview(&admin, &route).await;
+    let first = Uuid::new_v4();
+    assert_post(&admin, &route, reserve(first, &source), StatusCode::OK).await;
+    assert_post(
+        &admin,
+        &route,
+        json!({"event": "release", "attemptId": first}),
+        StatusCode::OK,
+    )
+    .await;
+    let second = Uuid::new_v4();
+    assert_post(&admin, &route, reserve(second, &source), StatusCode::OK).await;
+    let path = "/v1/office/chz-documents";
+    let (status, list) = admin
+        .call(
+            "GET",
+            &format!("{path}?type=aggregation&environment=sandbox&query={shift}"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list["total"], 2);
+    assert!(list["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["id"] == json!(first)));
+
+    let (status, details) = admin
+        .call("GET", &format!("{path}/aggregation/{first}"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{details}");
+    assert_eq!(details["document"]["shiftId"], shift);
+    assert_eq!(details["document"]["environment"], "sandbox");
+    assert_eq!(details["document"]["state"], "cancelled");
+    assert_eq!(details["history"][1]["event"], "released");
+
+    let lower = details["document"]["updatedAt"].as_str().unwrap();
+    let (status, found) = admin
+        .call("GET", &format!("{path}?query={first}&from={lower}"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{found}");
+    assert_eq!(found["total"], 1);
+    let (status, excluded) = admin
+        .call("GET", &format!("{path}?query={first}&to={lower}"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{excluded}");
+    assert_eq!(excluded["total"], 0);
+
+    let (_, test_contour) = admin
+        .call("GET", &format!("{path}?environment=production"), None)
+        .await;
+    assert_eq!(test_contour["total"], 0);
+    let password = Uuid::new_v4().to_string();
+    seed_office_user(&admin.app, "registry-tech", "technologist", &password).await;
+    let token = login(&admin.app, &admin.key, "registry-tech", &password).await;
+    let read = empty(with_session(request("GET", path), &admin.key, &token));
+    assert_eq!(admin.app.send(read).await.0, StatusCode::FORBIDDEN);
+}

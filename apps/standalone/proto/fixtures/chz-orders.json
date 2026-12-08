@@ -1,0 +1,131 @@
+{
+  "options": {
+    "productId": "12345678-1000-4000-8000-1234567890ab",
+    "gtin": "04600682000013",
+    "productGroup": "milk",
+    "participantInn": "7707083893",
+    "formats": [
+      {
+        "templateId": 20,
+        "name": "Короткий код"
+      }
+    ],
+    "serialLength": 5
+  },
+  "reserve": {
+    "id": "12345678-1000-4000-8000-1234567890cd",
+    "productId": "12345678-1000-4000-8000-1234567890ab",
+    "environment": "sandbox",
+    "omsId": "cdf12109-10d3-11e6-8b6f-0050569977a1",
+    "quantity": 2,
+    "templateId": 20,
+    "releaseMethod": "PRODUCTION",
+    "paymentType": 2,
+    "serialNumbers": ["ABC12", "ABC34"]
+  },
+  "order": {
+    "id": "12345678-1000-4000-8000-1234567890cd",
+    "productId": "12345678-1000-4000-8000-1234567890ab",
+    "environment": "sandbox",
+    "omsId": "cdf12109-10d3-11e6-8b6f-0050569977a1",
+    "quantity": 2,
+    "templateId": 20,
+    "releaseMethod": "PRODUCTION",
+    "paymentType": 2,
+    "serialNumbers": ["ABC12", "ABC34"],
+    "productName": "Молоко 3,2% 0,9 л",
+    "gtin": "04600682000013",
+    "productGroup": "milk",
+    "participantInn": "7707083893",
+    "status": "submitted",
+    "orderId": "b024ae09-ef7c-449e-b461-05d8eb116c79",
+    "receivedCount": 1,
+    "epoch": "-/-",
+    "attemptId": "12345678-1000-4000-8000-1234567890ef",
+    "receiveAttemptId": null,
+    "receiveQuantity": null,
+    "receiveNeedsReconciliation": false,
+    "blockIds": ["012cc7b0-c9e4-4511-8058-2de1f97a87b0"],
+    "bufferStatus": "ACTIVE",
+    "availableCount": null,
+    "expiresAt": "2026-10-25T21:00:00Z",
+    "reportDueAt": "2026-10-21T21:00:00Z",
+    "rejectionReason": null,
+    "createdAt": "2026-09-21T14:13:20Z",
+    "updatedAt": "2026-09-21T14:13:20Z",
+    "receiptDeadlines": [
+      {
+        "blockId": "012cc7b0-c9e4-4511-8058-2de1f97a87b0",
+        "count": 1,
+        "reportDueAt": "2026-10-21T21:00:00Z"
+      }
+    ]
+  },
+  "transition": {
+    "sendAllowed": false,
+    "receiveAllowed": false,
+    "order": {
+      "id": "12345678-1000-4000-8000-1234567890cd",
+      "productId": "12345678-1000-4000-8000-1234567890ab",
+      "environment": "sandbox",
+      "omsId": "cdf12109-10d3-11e6-8b6f-0050569977a1",
+      "quantity": 2,
+      "templateId": 20,
+      "releaseMethod": "PRODUCTION",
+      "paymentType": 2,
+      "serialNumbers": ["ABC12", "ABC34"],
+      "productName": "Молоко 3,2% 0,9 л",
+      "gtin": "04600682000013",
+      "productGroup": "milk",
+      "participantInn": "7707083893",
+      "status": "submitted",
+      "orderId": "b024ae09-ef7c-449e-b461-05d8eb116c79",
+      "receivedCount": 1,
+      "epoch": "-/-",
+      "attemptId": "12345678-1000-4000-8000-1234567890ef",
+      "receiveAttemptId": null,
+      "receiveQuantity": null,
+      "receiveNeedsReconciliation": false,
+      "blockIds": ["012cc7b0-c9e4-4511-8058-2de1f97a87b0"],
+      "bufferStatus": "ACTIVE",
+      "availableCount": null,
+      "expiresAt": "2026-10-25T21:00:00Z",
+      "reportDueAt": "2026-10-21T21:00:00Z",
+      "rejectionReason": null,
+      "createdAt": "2026-09-21T14:13:20Z",
+      "updatedAt": "2026-09-21T14:13:20Z",
+      "receiptDeadlines": [
+        {
+          "blockId": "012cc7b0-c9e4-4511-8058-2de1f97a87b0",
+          "count": 1,
+          "reportDueAt": "2026-10-21T21:00:00Z"
+        }
+      ]
+    }
+  },
+  "linkOrder": {
+    "kind": "linkOrder",
+    "epoch": "-/-",
+    "attemptId": "12345678-1000-4000-8000-1234567890ef",
+    "orderId": "b024ae09-ef7c-449e-b461-05d8eb116c79",
+    "productionOrderId": "12345678-1000-4000-8000-1234567890cd"
+  },
+  "saveBlock": {
+    "kind": "saveBlock",
+    "epoch": "-/-",
+    "orderId": "b024ae09-ef7c-449e-b461-05d8eb116c79",
+    "attemptId": "12345678-1000-4000-8000-123456789012",
+    "blockId": "012cc7b0-c9e4-4511-8058-2de1f97a87b0",
+    "codes": ["0104600682000013215ABC12\u001d93VXQI"],
+    "receivedAt": "2026-09-21T14:13:20Z"
+  },
+  "codesPage": {
+    "codes": [
+      {
+        "raw": "0104600682000013215ABC12\u001d93VXQI",
+        "cis": "0104600682000013215ABC12"
+      }
+    ],
+    "nextAfter": null
+  }
+}

@@ -91,6 +91,15 @@ export function crumbTrail(pathname: string, search = ""): OfficeCrumb[] {
       { labelKey: "office.header.cards.shift" },
     ];
   }
+  if (pathname.startsWith("/chz-documents/")) {
+    return [
+      { labelKey: "office.chz.documents", to: "/chz-documents" },
+      {
+        labelKey:
+          pathname === "/chz-documents/new" ? "office.chz.newOrderCrumb" : "office.chz.recordCrumb",
+      },
+    ];
+  }
   if (/^\/codes\/(?:box|pallet|warehouse-pallet)\//.test(pathname)) {
     const box = pathname.startsWith("/codes/box/");
     return [

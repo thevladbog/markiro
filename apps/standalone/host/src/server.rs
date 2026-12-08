@@ -721,6 +721,36 @@ fn protected_routes() -> Router<AppState> {
             get(crate::routes::chz_code_checks::codes),
         )
         .route(
+            "/v1/office/chz-documents/orders/{id}/history",
+            get(crate::routes::office_chz_documents::order_history),
+        )
+        .route(
+            "/v1/office/chz-documents",
+            get(crate::routes::office_chz_documents::list),
+        )
+        .route(
+            "/v1/office/chz-documents/aggregation/{id}",
+            get(crate::routes::office_chz_documents::aggregation),
+        )
+        .route(
+            "/v1/office/chz-orders",
+            post(crate::routes::office_chz_orders::reserve),
+        )
+        .route(
+            "/v1/office/chz-orders/options/{product_id}",
+            get(crate::routes::office_chz_orders::options),
+        )
+        .route(
+            "/v1/office/chz-orders/{id}",
+            get(crate::routes::office_chz_orders::get)
+                .post(crate::routes::office_chz_orders::transition)
+                .delete(crate::routes::office_chz_orders::cancel_reserve),
+        )
+        .route(
+            "/v1/office/chz-orders/{id}/codes",
+            get(crate::routes::office_chz_orders::codes),
+        )
+        .route(
             "/v1/office/shifts/{id}/chz-aggregation/{environment}/{level}",
             get(crate::routes::office_chz_aggregation::get)
                 .post(crate::routes::office_chz_aggregation::record)
