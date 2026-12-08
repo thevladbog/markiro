@@ -1,4 +1,4 @@
-import { Alert, Button, DefinitionGrid, Input, Modal, Select } from "@markiro/ui";
+import { Alert, Button, Checkbox, DefinitionGrid, Input, Modal, Select } from "@markiro/ui";
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
@@ -84,6 +84,7 @@ export function ChzAggregationDialog({
   const [level, setLevel] = useState<ChzLevel>("boxes");
   const [prepared, setPrepared] = useState<{ document: ChzDocument; productGroup: string }>();
   const [documentId, setDocumentId] = useState("");
+  const [journalCheckedFor, setJournalCheckedFor] = useState<string>();
   const [failure, setFailure] = useState<string>();
   const [result, setResult] = useState<ChzOperationResult>();
   const [operation, setOperation] = useState<Operation>();
@@ -105,6 +106,8 @@ export function ChzAggregationDialog({
   const restoreCheck = view?.restoreCheckRequired === true;
   const unlinkedAttempt = report?.state === "sending" || report?.state === "unknown";
   const canConfirmAbsence = restoreCheck && (noActiveReport || unlinkedAttempt);
+  const restoreTarget = [shift.id, environment, level, report?.attemptId].join(":");
+  const journalChecked = journalCheckedFor === restoreTarget;
   const canSend = noActiveReport && !restoreCheck;
   const canRelease = !restoreCheck && report?.canRelease === true;
   const canRecover = canConfirmAbsence || (!canRelease && unlinkedAttempt);
@@ -134,7 +137,8 @@ export function ChzAggregationDialog({
         await session.call((token) =>
           session.api.releaseChzAggregation(token, shift.id, environment, level, attemptId),
         );
-      } else if (next === "confirmNoDocument" && canConfirmAbsence) {
+      } else if (next === "confirmNoDocument" && canConfirmAbsence && journalChecked) {
+        setJournalCheckedFor(undefined);
         const attemptId = unlinkedAttempt ? report.attemptId : undefined;
         await session.call((token) =>
           session.api.confirmNoRestoredChzAggregation(
@@ -209,7 +213,7 @@ export function ChzAggregationDialog({
               {canConfirmAbsence && (
                 <Button
                   variant="secondary"
-                  disabled={!canContinue || documentId.trim() !== ""}
+                  disabled={!canContinue || !journalChecked || documentId.trim() !== ""}
                   onClick={() => void run("confirmNoDocument")}
                 >
                   {t("office.chz.confirmNoDocument")}
@@ -288,6 +292,7 @@ export function ChzAggregationDialog({
               onValueChange={(value) => {
                 setLevel(value);
                 setDocumentId("");
+                setJournalCheckedFor(undefined);
                 setFailure(undefined);
                 setResult(undefined);
               }}
@@ -327,6 +332,16 @@ export function ChzAggregationDialog({
                 maxLength={150}
                 disabled={busy}
                 onChange={(event) => setDocumentId(event.target.value)}
+              />
+            )}
+            {canConfirmAbsence && connection !== null && documentId.trim() === "" && (
+              <Checkbox
+                label={t("office.chz.restoreJournalChecked")}
+                checked={journalChecked}
+                disabled={!canContinue}
+                onCheckedChange={(checked) =>
+                  setJournalCheckedFor(checked ? restoreTarget : undefined)
+                }
               />
             )}
             {otherReport != null && (

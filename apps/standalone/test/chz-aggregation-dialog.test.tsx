@@ -281,6 +281,15 @@ it("confirms absence against the restored sending attempt shown in the journal",
   );
   const confirm = await screen.findByRole("button", { name: "Проверил журнал: отчёта нет" });
   expect(screen.queryByRole("button", { name: "Снять резерв отправки" })).toBeNull();
+  expect(confirm).toHaveProperty("disabled", true);
+  fireEvent.click(confirm);
+  expect(api.confirmNoRestoredChzAggregation).not.toHaveBeenCalled();
+  fireEvent.click(
+    screen.getByRole("checkbox", {
+      name: "Я закрыл Автоном на всех рабочих местах, с которых могли отправлять отчёты, и затем проверил журнал.",
+    }),
+  );
+  expect(confirm).toHaveProperty("disabled", false);
   fireEvent.click(confirm);
   await waitFor(() =>
     expect(api.confirmNoRestoredChzAggregation).toHaveBeenCalledWith(
