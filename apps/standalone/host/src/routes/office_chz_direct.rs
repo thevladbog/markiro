@@ -483,7 +483,8 @@ pub async fn update(
         }
 
         Update::Submitted { number }
-            if matches!(attempt.status.as_str(), "sending" | "unknown" | "cancelled")
+            if original_sender
+                && matches!(attempt.status.as_str(), "sending" | "unknown" | "cancelled")
                 && post_started
                 && attempt.external_id.is_none()
                 && valid_document_id(&number) =>
@@ -491,13 +492,14 @@ pub async fn update(
             ("submitted".to_owned(), Some(number), Vec::new())
         }
         Update::Rejected { reason }
-            if matches!(attempt.status.as_str(), "sending" | "unknown")
+            if original_sender
+                && matches!(attempt.status.as_str(), "sending" | "unknown")
                 && attempt.external_id.is_none()
                 && post_started =>
         {
             ("rejected".to_owned(), None, vec![reason])
         }
-        Update::Unknown {} if attempt.status == "sending" => {
+        Update::Unknown {} if original_sender && attempt.status == "sending" => {
             ("unknown".to_owned(), None, Vec::new())
         }
         Update::SenderStopped {

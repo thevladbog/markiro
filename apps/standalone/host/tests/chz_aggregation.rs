@@ -1042,6 +1042,17 @@ async fn an_admin_on_another_device_can_attest_a_stopped_sender() {
         .await
         .0
         .is_success());
+    for outcome in [
+        json!({"state":"unknown"}),
+        json!({"state":"rejected","reason":"unexpected receipt"}),
+        json!({"state":"submitted","number":"unexpected-document"}),
+    ] {
+        let (status, error) = call_other(outcome).await;
+        assert!(!status.is_success(), "{error}");
+    }
+    let (_, active) = admin.call("GET", &path, None).await;
+    assert_eq!(active["status"], "sending");
+
     assert!(!call_other(json!({"state":"confirmed_absent"}))
         .await
         .0
