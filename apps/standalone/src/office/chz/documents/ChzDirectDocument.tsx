@@ -406,6 +406,10 @@ export function ChzDirectDocumentPage() {
           {error ?? t("office.chzDirect.uncertain")}
         </Alert>
       )}
+      {doc.status === "PARTIALLY" && <Alert tone="warn">{t("office.chzDirect.partialHelp")}</Alert>}
+      {doc.status === "FAILED" && doc.errors.length === 0 && (
+        <Alert tone="error">{t("office.chzDirect.failedHelp")}</Alert>
+      )}
       {mayRecover && (
         <Card>
           <p>{t("office.chzDirect.recoverHelp")}</p>

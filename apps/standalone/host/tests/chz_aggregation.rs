@@ -840,6 +840,126 @@ async fn external_document_sync_preserves_status_and_deduplicates_by_contour() {
 }
 
 #[tokio::test]
+async fn cancelled_remote_documents_stay_cancelled_after_sync_replay() {
+    let admin = admin().await;
+    let sync = "/v1/office/chz-documents/remote";
+    let accepted = json!({
+        "environment":"sandbox", "participantInn":"7707083893", "productGroup":"milk", "direction":"outgoing",
+        "documents":[{
+            "number":"shipment-1", "type":"LP_SHIP_GOODS", "status":"ACCEPTED",
+            "docDate":"2026-12-09T01:00:00Z", "receivedAt":"2026-12-09T01:00:01Z",
+            "senderInn":"7707083893"
+        }]
+    });
+    let mut cancelled = accepted.clone();
+    cancelled["documents"][0]["status"] = json!("CANCELLED");
+    assert_eq!(
+        assert_post(&admin, sync, accepted.clone(), StatusCode::OK).await,
+        1
+    );
+    assert_eq!(
+        assert_post(&admin, sync, cancelled, StatusCode::OK).await,
+        1
+    );
+    let list_path = "/v1/office/chz-documents?state=cancelled";
+    let (status, list) = admin.call("GET", list_path, None).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list["total"], 1);
+    assert_eq!(assert_post(&admin, sync, accepted, StatusCode::OK).await, 0);
+    let (_, list) = admin.call("GET", list_path, None).await;
+    assert_eq!(list["rows"][0]["externalId"], "shipment-1");
+}
+
+async fn accepted_application(admin: &Admin) -> (String, Value) {
+    let shift = closed_shift(admin, true).await;
+    // The test fixture closes a milk shift. Take a chemistry snapshot for this СУЗ operation.
+    sqlx::query("UPDATE shifts SET snapshot=json_set(snapshot,'$.product.chzProductGroupCode',35) WHERE id=?")
+        .bind(&shift).execute(&admin.app.state.pool).await.unwrap();
+    let base = "/v1/office/chz-direct";
+    let (status, preview) = admin
+        .call("GET", &format!("{base}/shift/{shift}/preview"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    let id = Uuid::new_v4();
+    let payload = json!({
+        "id":id, "environment":"sandbox", "sourceKind":"shift", "sourceId":shift,
+        "kind":"application", "digest":preview["digest"], "count":1,
+        "omsId":Uuid::new_v4(), "payloadDigest":"a".repeat(64)
+    });
+    assert_post(admin, base, payload.clone(), StatusCode::OK).await;
+    let path = format!("{base}/{id}");
+    assert_post(admin, &path, json!({"state":"begin_post"}), StatusCode::OK).await;
+    assert_post(
+        admin,
+        &path,
+        json!({"state":"submitted","number":Uuid::new_v4()}),
+        StatusCode::OK,
+    )
+    .await;
+    (path, payload)
+}
+
+#[tokio::test]
+async fn suz_failed_application_is_rejected_and_allows_a_new_attempt() {
+    let admin = admin().await;
+    let (path, mut payload) = accepted_application(&admin).await;
+    assert_post(
+        &admin,
+        &path,
+        json!({"state":"observed","status":"FAILED","errors":[]}),
+        StatusCode::OK,
+    )
+    .await;
+    let (_, list) = admin
+        .call(
+            "GET",
+            "/v1/office/chz-documents?type=production&state=rejected",
+            None,
+        )
+        .await;
+    assert_eq!(list["total"], 1);
+    payload["id"] = json!(Uuid::new_v4());
+    assert_post(&admin, "/v1/office/chz-direct", payload, StatusCode::OK).await;
+}
+
+#[tokio::test]
+async fn suz_partially_processed_application_requires_reconciliation_before_resending() {
+    let admin = admin().await;
+    let (path, mut payload) = accepted_application(&admin).await;
+    assert_post(
+        &admin,
+        &path,
+        json!({"state":"observed","status":"PARTIALLY","errors":[]}),
+        StatusCode::OK,
+    )
+    .await;
+    let (_, list) = admin
+        .call(
+            "GET",
+            "/v1/office/chz-documents?type=production&state=reconcile",
+            None,
+        )
+        .await;
+    assert_eq!(list["total"], 1);
+    let current = assert_post(
+        &admin,
+        &path,
+        json!({"state":"observed","status":"PENDING","errors":[]}),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(current["status"], "PARTIALLY");
+    payload["id"] = json!(Uuid::new_v4());
+    assert_post(
+        &admin,
+        "/v1/office/chz-direct",
+        payload,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn direct_pack_reservation_is_exclusive_before_external_submission() {
     let admin = admin().await;
     let shift = closed_shift(&admin, true).await;

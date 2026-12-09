@@ -308,7 +308,7 @@ pub async fn reserve(
            WHERE environment=? AND participant_inn=? AND source_kind=? AND source_id=?
              AND ((document_kind=? AND source_kind='shift' AND status IN ('CHECKED_OK','ACCEPTED','SUCCESS'))
                   OR status NOT IN ('CHECKED_OK','ACCEPTED','SUCCESS','rejected','REJECTED',
-                                    'CHECKED_NOT_OK','PARSE_ERROR','PROCESSING_ERROR','cancelled')))",
+                                    'CHECKED_NOT_OK','PARSE_ERROR','PROCESSING_ERROR','FAILED','cancelled')))",
     )
     .bind(request.environment.as_str())
     .bind(&source.inn)
