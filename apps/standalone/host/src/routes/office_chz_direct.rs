@@ -526,7 +526,9 @@ pub async fn update(
         Update::Observed { status, errors }
             if attempt.external_id.is_some() && valid_document_id(&status) =>
         {
-            if terminal(&attempt.status) && !terminal(&status) {
+            if (attempt.status == "CANCELLED" && status != "CANCELLED")
+                || (terminal(&attempt.status) && !terminal(&status))
+            {
                 return Ok(Json(attempt));
             }
             (status, attempt.external_id.clone(), errors)

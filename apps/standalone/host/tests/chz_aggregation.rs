@@ -1115,13 +1115,52 @@ async fn direct_pack_reservation_is_exclusive_before_external_submission() {
         .execute(&admin.app.state.pool)
         .await
         .unwrap();
-    assert_eq!(assert_post(&admin, sync, batch, StatusCode::OK).await, 0);
+    assert_eq!(
+        assert_post(&admin, sync, batch.clone(), StatusCode::OK).await,
+        0
+    );
     let (_, details) = admin.call("GET", &route, None).await;
     assert_eq!(details["errors"], json!(["Детали при сверке"]));
     assert_eq!(
         audit_trail(&admin.app, "chz.documents.sync").await.len(),
         events.len()
     );
+
+    assert_post(
+        &admin,
+        &route,
+        json!({"state":"observed","status":"CANCELLED","errors":[]}),
+        StatusCode::OK,
+    )
+    .await;
+    batch["documents"][0]["receivedAt"] = json!("2027-01-02T10:00:00Z");
+    assert_eq!(
+        assert_post(&admin, sync, batch.clone(), StatusCode::OK).await,
+        1
+    );
+    let (_, details) = admin.call("GET", &route, None).await;
+    assert_eq!(details["status"], "CANCELLED");
+
+    batch["documents"][0]["status"] = json!("CANCELLED");
+    assert_eq!(assert_post(&admin, sync, batch, StatusCode::OK).await, 1);
+    let (_, cancelled) = admin
+        .call(
+            "GET",
+            "/v1/office/chz-documents?type=aggregation&environment=sandbox&state=cancelled",
+            None,
+        )
+        .await;
+    assert_eq!(cancelled["total"], 1);
+    assert_eq!(cancelled["rows"][0]["id"], json!(id));
+
+    let stale = assert_post(
+        &admin,
+        &route,
+        json!({"state":"observed","status":"CHECKED_OK","errors":[]}),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(stale["status"], "CANCELLED");
 }
 
 #[tokio::test]
