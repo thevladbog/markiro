@@ -17,6 +17,8 @@ CREATE TABLE chz_direct_restored_shifts (
     shift_id TEXT PRIMARY KEY REFERENCES shifts(id) ON DELETE CASCADE
 );
 
+-- The backup migration can arrive out of order. An active restore is
+-- reconciled by the host after all migrations have provisioned its columns.
 INSERT INTO chz_direct_restored_shifts (shift_id)
 SELECT shifts.id FROM shifts CROSS JOIN site WHERE site.id=1
-  AND COALESCE(site.restore_epoch,site.chz_order_restore_epoch) IS NOT NULL;
+  AND site.chz_order_restore_epoch IS NOT NULL;
