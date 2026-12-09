@@ -31,6 +31,7 @@ describe("legal document registry", () => {
       "MKR-INS-14",
       "MKR-INS-15",
       "MKR-INS-16",
+      "MKR-INS-17",
       "MKR-LIC-01",
       "MKR-PD-02",
       "MKR-ADV-01",
@@ -150,9 +151,14 @@ describe("legal document registry", () => {
     expect(findLegalRelease("MKR-INS-12").effectiveDate).toBe("2026-11-13");
     expect(findLegalRelease("MKR-INS-13").effectiveDate).toBe("2026-10-30");
     expect(findLegalRelease("MKR-INS-14").effectiveDate).toBe("2026-11-13");
-    expect(new Set(LEGAL_RELEASES.flatMap(({ routes }) => Object.values(routes))).size).toBe(40);
+    expect(new Set(LEGAL_RELEASES.flatMap(({ routes }) => Object.values(routes))).size).toBe(41);
     expect(findLegalRelease("MKR-INS-15").effectiveDate).toBe("2026-11-13");
     expect(findLegalRelease("MKR-INS-16").effectiveDate).toBe("2026-11-13");
+    expect(findLegalRelease("MKR-INS-17")).toMatchObject({
+      effectiveDate: "2026-12-09",
+      revision: "2026.12/01",
+      routes: { ru: "/instruktsii/chestny-znak/" },
+    });
     expect(findLegalRelease("MKR-PD-02").revision).toBe("2026.10/01");
     expect(findLegalRelease("MKR-PD-02", "2026.08/01")).toBe(LEGAL_RELEASES[1]);
   });
@@ -271,15 +277,13 @@ describe("legal document registry", () => {
     expect(legalReleaseLocales("MKR-INS-13")).toEqual(["ru", "en"]);
     expect(legalDocumentKind("MKR-INS-14")).toBe("instruction");
     expect(legalReleaseLocales("MKR-INS-14")).toEqual(["ru", "en"]);
+    expect(legalReleaseLocales("MKR-INS-17")).toEqual(["ru"]);
   });
 
   it("requires paired routes for every published instruction and for legal releases", () => {
     // Every published instruction is in
     // INSTRUCTION_EN_PUBLISHED, so each one now carries the same paired-route
-    // obligation as a legal document. The set's other branch -- a Russian-only
-    // instruction -- has no code left to exercise it; the next instruction
-    // added will re-enter it, and `legalReleaseLocales` above pins what the
-    // set membership means either way.
+    // obligation as a legal document. MKR-INS-17 exercises the Russian-only branch.
     const ruOnlyLegal = cloneReleases();
     delete (ruOnlyLegal[0] as { routes: { en?: string } }).routes.en;
     expect(() => validateLegalRegistry(ruOnlyLegal)).toThrow(/must define routes exactly for/);

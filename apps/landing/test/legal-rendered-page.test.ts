@@ -160,6 +160,7 @@ describe("rendered legal pages", () => {
               "MKR-PD-01",
               "MKR-PUB-01",
               ...instructions,
+              "MKR-INS-17",
             ]
           : ["MKR-DPA-01", "MKR-BRD-01", "MKR-PD-02", "MKR-PD-01", ...instructions];
       expect(codes).toEqual(expectedCodes);
@@ -233,10 +234,9 @@ describe("rendered legal pages", () => {
   it("lists all localized immutable artifacts in each registry", () => {
     for (const route of ["/legal/", "/en/legal/"] as const) {
       const document = documents.get(route);
-      // Instructions are bilingual; the new offer and optional consent templates
-      // are published only in the Russian registry.
-      const pdfCount = route === "/legal/" ? 20 : 16;
-      const shaCount = route === "/legal/" ? 23 : 18;
+      // The Chestny Znak guide and several legal documents are published only in Russian.
+      const pdfCount = route === "/legal/" ? 21 : 16;
+      const shaCount = route === "/legal/" ? 24 : 18;
       expect(document?.querySelectorAll('a[download$=".pdf"]')).toHaveLength(pdfCount);
       expect(document?.querySelectorAll('a[download$=".docx"]')).toHaveLength(
         route === "/legal/" ? 3 : 2,

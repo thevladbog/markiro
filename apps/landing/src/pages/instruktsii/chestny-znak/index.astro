@@ -1,0 +1,19 @@
+---
+import chzDocuments from "@markiro/legal-documents/assets/instructions/mkr-ins-17/ru/chz-documents.png?url";
+import chzSettings from "@markiro/legal-documents/assets/instructions/mkr-ins-17/ru/chz-settings.png?url";
+import printLabels from "@markiro/legal-documents/assets/instructions/mkr-ins-17/ru/print-labels.png?url";
+import productCatalog from "@markiro/legal-documents/assets/instructions/mkr-ins-17/ru/product-catalog.png?url";
+import productionDocument from "@markiro/legal-documents/assets/instructions/mkr-ins-17/ru/production-document.png?url";
+import InstructionDocument from "../../../components/InstructionDocument.astro";
+import { getLegalDocumentPage } from "../../../content/legal-pages";
+
+const images = {
+  "chz-documents": { src: chzDocuments, width: 1440, height: 960 },
+  "chz-settings": { src: chzSettings, width: 1440, height: 960 },
+  "print-labels": { src: printLabels, width: 1440, height: 900 },
+  "product-catalog": { src: productCatalog, width: 1440, height: 960 },
+  "production-document": { src: productionDocument, width: 1440, height: 960 },
+};
+---
+
+<InstructionDocument page={getLegalDocumentPage("MKR-INS-17", "ru")} images={images} />

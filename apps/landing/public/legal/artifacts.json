@@ -520,6 +520,22 @@
     }
   },
   {
+    "code": "MKR-INS-17",
+    "revision": "2026.12/01",
+    "effectiveDate": "2026-12-09",
+    "locale": "ru",
+    "kind": "pdfa-2b",
+    "fileName": "markiro_mkr-ins-17_2026.12-01_ru.pdf",
+    "bytes": 657732,
+    "sha256": "ea78c0181a59c4674d81a3b6c0ec1226ac232b757bd1fd00a7540a84ad586d8f",
+    "mediaType": "application/pdf",
+    "generator": {
+      "docx": "9.7.1",
+      "libreOffice": "26.2.5",
+      "veraPdf": "1.30.2"
+    }
+  },
+  {
     "code": "MKR-LIC-01",
     "revision": "2026.10/01",
     "effectiveDate": "2026-10-30",

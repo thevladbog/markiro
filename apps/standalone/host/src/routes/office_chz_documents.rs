@@ -100,7 +100,9 @@ WITH documents AS (
            d.environment,
            CASE WHEN d.status IN ('CHECKED_OK', 'ACCEPTED','SUCCESS') THEN 'registered'
                 WHEN d.status IN ('CHECKED_NOT_OK','PARSE_ERROR','PROCESSING_ERROR','REJECTED')
-                THEN 'rejected' ELSE 'pending' END,
+                THEN 'rejected'
+                WHEN d.status = 'CANCELLED' THEN 'cancelled'
+                ELSE 'pending' END,
            d.created_at, d.received_at, d.external_id,
            NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, d.kind, NULL
       FROM chz_remote_documents d JOIN org_profile org ON org.id = 1 AND org.inn = d.participant_inn
@@ -121,10 +123,10 @@ WITH documents AS (
                 ELSE 'aggregation' END,
            d.environment,
            CASE WHEN d.status IN ('CHECKED_OK','ACCEPTED','SUCCESS') THEN 'registered'
-                WHEN d.status = 'cancelled' THEN 'cancelled'
-                WHEN d.status IN ('rejected','REJECTED','CHECKED_NOT_OK','PARSE_ERROR','PROCESSING_ERROR')
+                WHEN d.status IN ('cancelled','CANCELLED') THEN 'cancelled'
+                WHEN d.status IN ('rejected','REJECTED','CHECKED_NOT_OK','PARSE_ERROR','PROCESSING_ERROR','FAILED')
                 THEN 'rejected'
-                WHEN d.status IN ('sending','unknown') THEN 'reconcile'
+                WHEN d.status IN ('sending','unknown','PARTIALLY') THEN 'reconcile'
                 ELSE 'pending' END,
            d.created_at, d.updated_at, d.external_id,
            COALESCE(json_extract(s.snapshot, '$.product.name'), p.name),
@@ -145,6 +147,9 @@ pub(crate) const TERMINAL_DOCUMENT_STATUSES: &[&str] = &[
     "PARSE_ERROR",
     "PROCESSING_ERROR",
     "REJECTED",
+    "FAILED",
+    "PARTIALLY",
+    "CANCELLED",
 ];
 
 #[derive(Clone, Copy, Deserialize)]
@@ -615,6 +620,7 @@ pub async fn import_remote(
              ON CONFLICT(environment,participant_inn,product_group,external_id) DO UPDATE SET
                  status=excluded.status, received_at=excluded.received_at, errors_json=excluded.errors_json
              WHERE kind=excluded.kind AND received_at <= excluded.received_at
+               AND (status != 'CANCELLED' OR excluded.status = 'CANCELLED')
                AND (status NOT IN (SELECT value FROM json_each(?))
                     OR excluded.status IN (SELECT value FROM json_each(?)))
                AND (status != excluded.status OR received_at != excluded.received_at
@@ -637,6 +643,7 @@ pub async fn import_remote(
                AND local.document_kind=remote.kind AND local.oms_id IS NULL
                AND remote.environment=? AND remote.participant_inn=? AND remote.product_group=?
                AND remote.external_id=? AND remote.kind=?
+               AND (local.status != 'CANCELLED' OR remote.status = 'CANCELLED')
                AND (local.status NOT IN (SELECT value FROM json_each(?))
                     OR local.updated_at <= remote.received_at)
                AND (local.status NOT IN (SELECT value FROM json_each(?))

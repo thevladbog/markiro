@@ -43,6 +43,7 @@ const LEGAL_DOCUMENT_CODES = [
   "MKR-INS-14",
   "MKR-INS-15",
   "MKR-INS-16",
+  "MKR-INS-17",
 ] as const;
 const LEGAL_LOCALES = ["ru", "en"] as const;
 const SAFE_FILE_NAME =

@@ -101,6 +101,10 @@ const DESCRIPTION_BY_CODE = {
     ru: "Печатная инструкция по маркированным наборам в Маркиро Автоном: состав набора, производственная смена, сканирование, выгрузки и расформирование.",
     en: "Printable guide to marked sets in Markiro Autonom: set recipes, production shifts, scanning, exports, and disassembly.",
   },
+  "MKR-INS-17": {
+    ru: "Инструкция для офиса Маркиро Автоном. Подключение токена УКЭП, проверка кодов, документы Честного знака, заказ и печать кодов.",
+    en: "Markiro Autonom office guide in Russian covering signing, Chestny Znak documents, code orders and label printing.",
+  },
 } as const satisfies Record<LegalDocumentCode, Record<LegalLocale, string>>;
 
 export interface LegalDocumentPageDefinition {

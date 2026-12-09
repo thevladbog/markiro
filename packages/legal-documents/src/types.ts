@@ -24,7 +24,8 @@ export type LegalDocumentCode =
   | "MKR-INS-13"
   | "MKR-INS-14"
   | "MKR-INS-15"
-  | "MKR-INS-16";
+  | "MKR-INS-16"
+  | "MKR-INS-17";
 
 export type LegalDocumentKind = "legal" | "template" | "instruction";
 
