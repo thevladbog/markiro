@@ -120,6 +120,8 @@ android {
             // entry rather than the assertion. The report HTML stays on the
             // runner, so the log is the only thing anyone gets to read.
             all { test ->
+                // Use the same Maven Central endpoint as Gradle for instrumented SDK downloads.
+                test.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
                 // Bound Robolectric/Room state retained across classes instead of letting the
                 // entire suite accumulate in Gradle's default single 512 MiB test JVM.
                 test.maxHeapSize = "512m"
