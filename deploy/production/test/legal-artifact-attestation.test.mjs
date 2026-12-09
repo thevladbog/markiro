@@ -13,7 +13,7 @@ import {
 const root = new URL("../../../", import.meta.url);
 const releasedRoot = new URL("apps/landing/public/legal/", root);
 const releasedAttestation = new URL("deploy/production/legal-artifacts-attestation.json", root);
-const releaseId = "MKR-LEGAL-2026.11-45-2026-11-13";
+const releaseId = "MKR-LEGAL-2026.12-46-2026-12-09";
 const manifestSha256 = "b4ed53259e5eeab6e120cc4fdc040a8b2e34df7922cd740d4f95219968764913";
 const releasedPdfNames = [
   "markiro_mkr-adv-01_2026.10-01_ru.pdf",
@@ -45,6 +45,7 @@ const releasedPdfNames = [
   "markiro_mkr-ins-15_2026.11-01_ru.pdf",
   "markiro_mkr-ins-16_2026.11-01_en.pdf",
   "markiro_mkr-ins-16_2026.11-01_ru.pdf",
+  "markiro_mkr-ins-17_2026.12-01_ru.pdf",
   "markiro_mkr-lic-01_2026.10-01_ru.pdf",
   "markiro_mkr-pd-01_2026.08-01_en.pdf",
   "markiro_mkr-pd-01_2026.08-01_ru.pdf",
@@ -129,12 +130,12 @@ test("committed attestation independently binds the exact released PDF set", asy
     releasedPdfNames,
   );
   assert.equal(spy.calls.length, 1);
-  assert.equal(pdfaSpy.calls.length, 40);
+  assert.equal(pdfaSpy.calls.length, 41);
   assert.deepEqual(
     pdfaSpy.calls.map((pdfPath) => path.basename(pdfPath)),
     releasedPdfNames.map((_fileName, index) => `document-${index}.pdf`),
   );
-  assert.equal(spy.calls[0].pdfaValidatedFiles.size, 40);
+  assert.equal(spy.calls[0].pdfaValidatedFiles.size, 41);
   assert.deepEqual(
     [...spy.calls[0].pdfaValidatedFiles].sort(),
     (await readJson(work.attestationPath)).pdfs.map(({ fileName }) => fileName).sort(),

@@ -9,6 +9,7 @@ import { PRIVACY_CONTENT } from "./documents/privacy.js";
 import { STATION_EXCEPTIONS_CONTENT } from "./documents/station-exceptions.js";
 import { STATION_OPERATOR_SHIFT_CONTENT } from "./documents/station-operator-shift.js";
 import { STATION_WORK_CYCLE_CONTENT } from "./documents/station-work-cycle.js";
+import { STANDALONE_CHESTNY_ZNAK_CONTENT } from "./documents/standalone-chestny-znak.js";
 import { STANDALONE_BACKUPS_CONTENT } from "./documents/standalone-backups.js";
 import { STANDALONE_MARKED_SETS_CONTENT } from "./documents/standalone-marked-sets.js";
 import { STANDALONE_WAREHOUSE_CONTENT } from "./documents/standalone-warehouse.js";
@@ -49,6 +50,7 @@ const LEGAL_DOCUMENT_CODES = [
   "MKR-INS-14",
   "MKR-INS-15",
   "MKR-INS-16",
+  "MKR-INS-17",
 ] as const;
 const LEGAL_DOCUMENT_STATUSES = ["draft", "active", "superseded", "withdrawn"] as const;
 
@@ -73,6 +75,7 @@ export const LEGAL_DOCUMENT_KIND_BY_CODE = {
   "MKR-INS-14": "instruction",
   "MKR-INS-15": "instruction",
   "MKR-INS-16": "instruction",
+  "MKR-INS-17": "instruction",
 } as const satisfies Record<LegalDocumentCode, LegalDocumentKind>;
 
 export function legalDocumentKind(code: LegalDocumentCode): LegalDocumentKind {
@@ -80,8 +83,7 @@ export function legalDocumentKind(code: LegalDocumentCode): LegalDocumentKind {
 }
 
 // Instructions publish English incrementally: a code joins this set once its
-// translated content, English frames and landing page all exist. The whole
-// series is bilingual.
+// translated content, English frames and landing page all exist.
 const INSTRUCTION_EN_PUBLISHED: ReadonlySet<LegalDocumentCode> = new Set([
   "MKR-INS-01",
   "MKR-INS-02",
@@ -294,6 +296,14 @@ export const LEGAL_RELEASES = [
     },
   },
   {
+    code: "MKR-INS-17",
+    revision: "2026.12/01",
+    effectiveDate: "2026-12-09",
+    status: "active",
+    operatorProfileId: "operator-2026-10-30",
+    routes: { ru: "/instruktsii/chestny-znak/" },
+  },
+  {
     code: "MKR-LIC-01",
     revision: "2026.10/01",
     effectiveDate: "2026-10-30",
@@ -383,6 +393,7 @@ export const LEGAL_DOCUMENTS: readonly LegalDocumentSource[] = [
   { releaseKey: "MKR-INS-14/2026.11/01", content: HANDHELD_WAREHOUSE_CONTENT },
   { releaseKey: "MKR-INS-15/2026.11/01", content: STANDALONE_WAREHOUSE_CONTENT },
   { releaseKey: "MKR-INS-16/2026.11/01", content: STANDALONE_MARKED_SETS_CONTENT },
+  { releaseKey: "MKR-INS-17/2026.12/01", content: STANDALONE_CHESTNY_ZNAK_CONTENT },
 ];
 
 function compareLegalRevisions(left: LegalRevision, right: LegalRevision): number {

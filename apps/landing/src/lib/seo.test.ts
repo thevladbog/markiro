@@ -384,7 +384,7 @@ describe("SEO generators", () => {
       .sort()
       .at(-1);
 
-    expect(newest).toBe("2026-11-13");
+    expect(newest).toBe("2026-12-09");
     expect(sitemap).toMatch(
       new RegExp(`<loc>https://markiro\\.app/legal/</loc>[\\s\\S]*?<lastmod>${newest}</lastmod>`),
     );
