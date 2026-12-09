@@ -154,6 +154,49 @@ function saveTestConnection() {
   saveChzConnection("markiro.standalone.chz.local." + user.id, connection, { sandbox: oms });
 }
 
+it("keeps the previous sync cursor and its acknowledged changes when a later batch fails", async () => {
+  saveTestConnection();
+  const cursor = { id: "document-cursor", date: createdAt };
+  const invoke = vi
+    .fn<(command: string, args?: unknown) => Promise<unknown>>()
+    .mockResolvedValueOnce({ changed: 1, next: cursor })
+    .mockResolvedValueOnce({ changed: 2, next: null, failure: { code: "chz_unreachable" } })
+    .mockResolvedValueOnce({ changed: 3, next: null });
+  const api = fakeHostApi({
+    listProductGroups: vi.fn(async () => [{ code: 8, alias: "milk", name: "Молочная продукция" }]),
+    listChzDocuments: vi.fn(async () => ({ rows: [], total: 0, page: 1, pageCount: 1 })),
+  });
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+  try {
+    mount(api, "/chz-documents");
+    fireEvent.click(await screen.findByRole("button", { name: "Загрузить из ЧЗ" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "Товарная группа" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Молочная продукция" }));
+    fireEvent.click(screen.getByRole("button", { name: "Загрузить документы" }));
+    await screen.findByText("Добавлено или обновлено документов: 1");
+    const more = screen.getByRole("button", { name: "Загрузить ещё" });
+    fireEvent.click(more);
+    await screen.findByText("Добавлено или обновлено документов: 3");
+    await waitFor(() => expect(more).toHaveProperty("disabled", false));
+    fireEvent.click(more);
+    await screen.findByText("Добавлено или обновлено документов: 6");
+    expect(invoke).toHaveBeenNthCalledWith(
+      2,
+      "chz_sync_documents",
+      expect.objectContaining({ cursor }),
+      undefined,
+    );
+    expect(invoke).toHaveBeenNthCalledWith(
+      3,
+      "chz_sync_documents",
+      expect.objectContaining({ cursor }),
+      undefined,
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("restores a pending receipt through the saved order without requesting a new block", async () => {
   saveTestConnection();
   const api = fakeHostApi({

@@ -138,30 +138,34 @@ export class ChzError extends Error {
   }
 }
 
+export function decodeChzError(error: unknown): ChzError | HostError {
+  const native = z
+    .object({ code: z.string(), remoteOrderId: z.uuid().optional() })
+    .safeParse(error);
+  if (native.success) return new ChzError(native.data.code, native.data.remoteOrderId);
+  const host = z.object({ host: hostResponseSchema }).safeParse(error);
+  if (host.success) {
+    const failure = errorBodySchema.safeParse(host.data.host.body);
+    if (failure.success) {
+      return new HostError({
+        kind: "api",
+        code: failure.data.error.code,
+        message: failure.data.error.message,
+        status: host.data.host.status,
+        details: failure.data.error.details ?? {},
+      });
+    }
+  }
+  return new ChzError("invalid_response");
+}
+
 export async function chzCommand<T>(
   name: string,
   input: Record<string, unknown>,
   schema: z.ZodType<T>,
 ): Promise<T> {
   const raw: unknown = await invoke(name, input).catch((error: unknown) => {
-    const native = z
-      .object({ code: z.string(), remoteOrderId: z.uuid().optional() })
-      .safeParse(error);
-    if (native.success) throw new ChzError(native.data.code, native.data.remoteOrderId);
-    const host = z.object({ host: hostResponseSchema }).safeParse(error);
-    if (host.success) {
-      const failure = errorBodySchema.safeParse(host.data.host.body);
-      if (failure.success) {
-        throw new HostError({
-          kind: "api",
-          code: failure.data.error.code,
-          message: failure.data.error.message,
-          status: host.data.host.status,
-          details: failure.data.error.details ?? {},
-        });
-      }
-    }
-    throw new ChzError("invalid_response");
+    throw decodeChzError(error);
   });
   const result = schema.safeParse(raw);
   if (!result.success) throw new ChzError("invalid_response");

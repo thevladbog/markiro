@@ -13,7 +13,7 @@ import {
 const count = z.number().int().nonnegative();
 const timestamp = z.iso.datetime({ offset: true });
 const expiryKind = z.enum(["receive", "application", "none", "unknown"]);
-export const documentType = z.enum(["order", "aggregation", "production"]);
+export const documentType = z.enum(["order", "aggregation", "production", "other"]);
 export const documentState = z.enum([
   "pending",
   "ready",
@@ -71,6 +71,8 @@ export const chzDocumentRowSchema = z.object({
   expiresAt: timestamp.nullable(),
   expiryKind: expiryKind.nullable(),
   bufferStatus: z.string().nullable(),
+  remoteKind: z.string().optional(),
+  direct: z.boolean().optional(),
   receivedCount: count.nullable().optional(),
   quantity: count.nullable().optional(),
 });
@@ -101,6 +103,7 @@ export const chzAggregationRecordSchema = z.object({
   remoteStatus: z.string().nullable(),
   state: z.string(),
   history: chzDocumentHistorySchema,
+  errors: z.array(z.string()).optional(),
 });
 export type ChzAggregationRecord = z.infer<typeof chzAggregationRecordSchema>;
 
@@ -224,3 +227,37 @@ export const chzOrders = {
   export: (officeToken: string, orderId: string, format: "txt" | "csv", full: boolean) =>
     chzCommand("chz_order_export", { officeToken, orderId, format, full }, savedFolderSchema),
 };
+
+export const chzRemoteDetails = z.object({
+  externalId: z.string(),
+  environment: chzEnvironmentSchema,
+  productGroup: z.string(),
+  kind: z.string(),
+  status: z.string(),
+  createdAt: timestamp,
+  receivedAt: timestamp,
+  errors: z.array(z.string()),
+});
+
+export type ChzRemoteDetails = z.infer<typeof chzRemoteDetails>;
+const syncCursor = z.object({ id: z.string(), date: z.string() });
+export type ChzSyncCursor = z.infer<typeof syncCursor>;
+const syncResult = z.object({
+  changed: count,
+  next: syncCursor.nullable(),
+  failure: z.unknown().optional(),
+});
+
+export function syncChzDocuments(
+  officeToken: string,
+  connection: z.infer<typeof chzConnectionSchema>,
+  productGroup: string,
+  direction: "outgoing" | "incoming",
+  cursor: ChzSyncCursor | null,
+) {
+  return chzCommand(
+    "chz_sync_documents",
+    { officeToken, ...connection, productGroup, direction, cursor },
+    syncResult,
+  );
+}

@@ -126,6 +126,16 @@ pub(super) struct Block {
     pub block_date_time: Option<i64>,
 }
 
+#[cfg(windows)]
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Report {
+    oms_id: Uuid,
+    report_id: Uuid,
+    report_status: Option<String>,
+    error_reason: Option<String>,
+}
+
 #[derive(Deserialize)]
 struct Refusal {
     success: bool,
@@ -251,6 +261,129 @@ impl Client {
                 }
             }
             _ => Submission::Unknown,
+        }
+    }
+
+    #[cfg(windows)]
+    pub async fn apply(
+        &self,
+        session: &Session,
+        body: Vec<u8>,
+        mut signature: HeaderValue,
+    ) -> Submission {
+        signature.set_sensitive(true);
+        let Ok(response) = self
+            .request(Method::POST, "utilisation", session)
+            .header(CONTENT_TYPE, "application/json")
+            .header("X-Signature", signature)
+            .body(body)
+            .send()
+            .await
+        else {
+            return Submission::Unknown;
+        };
+        match response.status() {
+            StatusCode::OK => match bounded_json::<Report>(response).await {
+                Ok(report) if report.oms_id == session.oms_id && !report.report_id.is_nil() => {
+                    Submission::Accepted(report.report_id)
+                }
+                _ => Submission::Unknown,
+            },
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+                Submission::Rejected("authentication_refused")
+            }
+            StatusCode::TOO_MANY_REQUESTS => Submission::Rejected("chz_rate_limit"),
+            StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND | StatusCode::PAYLOAD_TOO_LARGE => {
+                if definitely_refused(response).await {
+                    Submission::Rejected("chz_order_rejected")
+                } else {
+                    Submission::Unknown
+                }
+            }
+            _ => Submission::Unknown,
+        }
+    }
+
+    #[cfg(windows)]
+    pub async fn application_status(
+        &self,
+        session: &Session,
+        report_id: Uuid,
+    ) -> Result<(String, Vec<String>), &'static str> {
+        let reply: Report = read(
+            self.request(Method::GET, "report/info", session)
+                .query(&[("reportId", report_id)]),
+        )
+        .await?;
+        if reply.oms_id != session.oms_id || reply.report_id != report_id {
+            return Err("chz_invalid_response");
+        }
+        Ok((
+            reply.report_status.ok_or("chz_invalid_response")?,
+            reply.error_reason.into_iter().collect(),
+        ))
+    }
+
+    #[cfg(any(windows, test))]
+    pub(crate) async fn verify_application_receipt(
+        &self,
+        session: &Session,
+        report_id: Uuid,
+        inn: &str,
+        digest: &str,
+    ) -> Result<(), &'static str> {
+        #[derive(Deserialize)]
+        struct Receipts {
+            results: Vec<Receipt>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Receipt {
+            source_doc_id: Uuid,
+            workflow: String,
+            details: Participant,
+            operations: Vec<Operation>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Participant {
+            participant_inn: String,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Operation {
+            operation_type: String,
+            doc_id: Option<Uuid>,
+            doc_hash: Option<String>,
+            details: serde_json::Value,
+        }
+        let receipt: Receipts = read(
+            self.request(Method::POST, "receipts/receipt/search", session)
+                .json(&serde_json::json!({"filter":{
+                    "sourceDocIds":[report_id], "workflowTypes":["REPORT_UTILIZE"]
+                }})),
+        )
+        .await?;
+        if receipt.results.iter().any(|receipt| {
+            receipt.source_doc_id == report_id
+                && receipt.workflow == "REPORT_UTILIZE"
+                && receipt.details.participant_inn == inn
+                && receipt.operations.iter().any(|op| {
+                    op.operation_type == "REPORT_UTILIZE_RECEIVED"
+                        && op.doc_id == Some(report_id)
+                        && op
+                            .doc_hash
+                            .as_deref()
+                            .is_some_and(|hash| hash.eq_ignore_ascii_case(digest))
+                        && op.details["omsId"]
+                            .as_str()
+                            .and_then(|id| Uuid::parse_str(id).ok())
+                            == Some(session.oms_id)
+                })
+        }) {
+            Ok(())
+        } else {
+            Err("chz_order_remote_mismatch")
         }
     }
 

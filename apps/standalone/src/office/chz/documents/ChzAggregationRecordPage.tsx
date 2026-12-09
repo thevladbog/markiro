@@ -44,6 +44,7 @@ export function ChzAggregationRecordPage() {
     aggregateCount,
     remoteStatus,
     history,
+    errors,
     state,
   } = record.data;
   const locationState: unknown = location.state;
@@ -81,6 +82,11 @@ export function ChzAggregationRecordPage() {
           {t("office.chzDocuments.detail.aggregationReconcile")} {shift}
         </Alert>
       )}
+      {errors?.map((message, index) => (
+        <Alert key={index} tone="error">
+          {t(`office.chzDocuments.error.${message}`, { defaultValue: message })}
+        </Alert>
+      ))}
       <div className="chz-documents__columns">
         <Card
           title={t("office.chzDocuments.detail.aggregationInfo")}

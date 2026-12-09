@@ -1,4 +1,12 @@
 import {
+  chzDirectAttempt,
+  chzDirectPreview,
+  chzDirectRestoreReview,
+  type ChzDirectAttempt,
+  type ChzDirectPreview,
+  type ChzSource,
+} from "./chz-direct.js";
+import {
   chz,
   ChzError,
   shiftAggregationSchema,
@@ -14,6 +22,8 @@ import {
   chzAggregationRecordSchema,
   chzDocumentHistorySchema,
   chzDocumentsPageSchema,
+  chzRemoteDetails,
+  type ChzRemoteDetails,
   chzDocumentsPath,
   chzOrderOptionsSchema,
   chzOrderSchema,
@@ -557,6 +567,16 @@ export interface HostApi {
   runChzCodeCheck: typeof chz.runCodeCheck;
   listChzDocuments: (token: string, filters?: ChzDocumentFilters) => Promise<ChzDocumentsPage>;
   getChzAggregationDocument: (token: string, id: string) => Promise<ChzAggregationRecord>;
+  getChzDirectPreview: (token: string, kind: ChzSource, id: string) => Promise<ChzDirectPreview>;
+  reviewChzDirectRestore: (
+    token: string,
+    kind: ChzSource,
+    id: string,
+    environment: ChzEnvironment,
+    digest: string,
+  ) => Promise<null>;
+  getChzDirectDocument: (token: string, id: string) => Promise<ChzDirectAttempt>;
+  getChzRemoteDocument: (token: string, id: string) => Promise<ChzRemoteDetails>;
   getChzOrderOptions: (token: string, productId: string) => Promise<ChzOrderOptions>;
   createChzOrder: (token: string, input: CreateChzOrder) => Promise<ChzOrder>;
   getChzOrder: (token: string, id: string) => Promise<ChzOrder>;
@@ -1526,6 +1546,27 @@ export function createHostApi(client: HostClient): HostApi {
       client.request("GET", `/v1/office/chz-documents/aggregation/${id}`, {
         officeToken,
         schema: chzAggregationRecordSchema,
+      }),
+    getChzDirectPreview: (officeToken, kind, id) =>
+      client.request("GET", `/v1/office/chz-direct/${kind}/${id}/preview`, {
+        officeToken,
+        schema: chzDirectPreview,
+      }),
+    reviewChzDirectRestore: (officeToken, kind, id, environment, digest) =>
+      client.request("POST", `/v1/office/chz-direct/${kind}/${id}/restore-review`, {
+        officeToken,
+        body: chzDirectRestoreReview.parse({ environment, digest }),
+        schema: z.null(),
+      }),
+    getChzDirectDocument: (officeToken, id) =>
+      client.request("GET", `/v1/office/chz-direct/${id}`, {
+        officeToken,
+        schema: chzDirectAttempt,
+      }),
+    getChzRemoteDocument: (officeToken, id) =>
+      client.request("GET", `/v1/office/chz-documents/remote/${id}`, {
+        officeToken,
+        schema: chzRemoteDetails,
       }),
     getChzOrderOptions: (officeToken, productId) =>
       client.request("GET", `/v1/office/chz-orders/options/${productId}`, {

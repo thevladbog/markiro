@@ -1,3 +1,4 @@
+import { PackReconciliation } from "../chz/PackReconciliation.js";
 import { DemoBadge } from "../demo/DemoBadge.js";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -129,6 +130,22 @@ export function WarehousePalletCardPage() {
       />
       {pallet.demo && <DemoBadge />}
       {disassembly.notice}
+      {pallet.sscc !== null && closed && !pallet.demo && (
+        <PackReconciliation
+          key={pallet.sscc}
+          sscc={pallet.sscc}
+          codes={pallet.members.flatMap((member) =>
+            member.sscc !== null && member.disassembledAt === null && member.removedAt === null
+              ? [member.sscc]
+              : [],
+          )}
+          complete={pallet.members.every(
+            (member) =>
+              member.sscc !== null || member.disassembledAt !== null || member.removedAt !== null,
+          )}
+        />
+      )}
+
       <PackStateChip kind="pallet" state={packState(pallet)} />
       <DefinitionGrid
         items={[

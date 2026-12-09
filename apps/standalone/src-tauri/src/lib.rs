@@ -3,6 +3,7 @@
 //! here, so certificate checks and the device key stay in Rust.
 
 mod chz_aggregation;
+mod chz_direct;
 mod chz_orders;
 pub mod connection;
 pub mod device;
@@ -180,7 +181,15 @@ async fn host_request(
     timeout_ms: Option<u64>,
 ) -> Result<HostResponse, String> {
     // Only the native СУЗ commands can report the outcome of an external order operation.
-    if method.eq_ignore_ascii_case("POST") && chz_orders::is_detail_route(&path) {
+    let route = path.split('?').next().unwrap_or(&path);
+    if (method.eq_ignore_ascii_case("POST")
+        && (chz_orders::is_detail_route(route)
+            || route == "/v1/office/chz-direct"
+            || (route.starts_with("/v1/office/chz-direct/")
+                && !route.ends_with("/restore-review"))
+            || route == "/v1/office/chz-documents/remote"))
+        || (route.starts_with("/v1/office/chz-direct/") && route.ends_with("/source"))
+    {
         return Err("invalid_request".to_owned());
     }
     state
@@ -391,6 +400,12 @@ pub fn invoke_handler<R: tauri::Runtime>(
         chz_aggregation::chz_certificates,
         chz_aggregation::chz_run_code_check,
         chz_aggregation::chz_check_connection,
+        chz_aggregation::chz_catalog_card,
+        chz_aggregation::chz_pack_contents,
+        chz_aggregation::chz_sync_documents,
+        chz_direct::chz_direct_send,
+        chz_direct::chz_direct_refresh,
+        chz_direct::chz_direct_confirm_absent,
         chz_aggregation::chz_submit,
         chz_aggregation::chz_refresh,
         chz_orders::chz_order_check_connection,

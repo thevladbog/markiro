@@ -1,3 +1,4 @@
+import { ChzProductionButton } from "../chz/documents/ChzDirectDocument.js";
 import { isShiftCloseReasonCode, type PlacardFormat } from "@markiro/domain";
 import { useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useId, useMemo, useState, type ReactNode } from "react";
@@ -439,6 +440,9 @@ export function ShiftDrawer({ id, onClose }: ShiftDrawerProps) {
             {t("office.chz.action")}
           </Button>
         )}
+      {user.role === "admin" && current.status === "closed" && !demo && !setAssembly && (
+        <ChzProductionButton shiftId={id} />
+      )}
       {user.role === "admin" && current.status === "closed" && !demo && (
         <Link {...chzDocumentsFromShift(navigationState, id)}>
           {t("office.chz.documentsFromShift")}

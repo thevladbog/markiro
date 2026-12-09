@@ -178,6 +178,12 @@ async fn host_backfills_checks_once_for_a_copy_restored_by_an_older_build() {
     .await
     .unwrap();
     assert_eq!(initial, ["production", "sandbox"]);
+    let restored_shift: String =
+        sqlx::query_scalar("SELECT shift_id FROM chz_direct_restored_shifts")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(restored_shift, id);
     sqlx::query("DELETE FROM chz_restore_checks WHERE shift_id = ? AND environment = 'sandbox'")
         .bind(id)
         .execute(&pool)
@@ -192,4 +198,29 @@ async fn host_backfills_checks_once_for_a_copy_restored_by_an_older_build() {
             .await
             .unwrap();
     assert_eq!(remaining, ["production"]);
+}
+
+#[tokio::test]
+async fn host_backfills_direct_holds_for_an_active_restore_without_a_sticky_epoch() {
+    use support::app::{admin, plan_shift, shift_body, shift_setup};
+
+    let admin = admin().await;
+    let setup = shift_setup(&admin).await;
+    let shift = plan_shift(&admin, shift_body(&setup)).await;
+    sqlx::query("UPDATE site SET restore_epoch='older-restore', chz_restore_backfill_pending=0")
+        .execute(&admin.app.state.pool)
+        .await
+        .unwrap();
+    let path = admin.app.dir().join("host.db");
+    admin.app.state.pool.close().await;
+    let pool = markiro_host::db::open(&path).await.unwrap();
+    let (shift_id, sticky_epoch): (String, String) = sqlx::query_as(
+        "SELECT held.shift_id, site.chz_order_restore_epoch FROM chz_direct_restored_shifts held
+         CROSS JOIN site WHERE site.id=1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(shift_id, shift["id"]);
+    assert_eq!(sticky_epoch, "older-restore");
 }

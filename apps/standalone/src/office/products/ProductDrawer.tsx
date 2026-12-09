@@ -8,6 +8,7 @@ import { Checkbox, Input, Select } from "@markiro/ui";
 import type { OfficeProduct } from "../../host/protocol.js";
 import { productCreate, productUpdate, type ProductInput } from "../../host/requests.js";
 import { gtinRule, toGroupCode, toGtin14 } from "../../lib/rules.js";
+import { CatalogStatus } from "../chz/CatalogStatus.js";
 import { usePalletSheets, useProductGroups, useTemplates } from "../catalog-queries.js";
 import { searchableSelect } from "../select-search.js";
 import { useFieldError, writeFailure, type AlertFailure } from "../form-errors.js";
@@ -258,6 +259,10 @@ export function ProductDrawer({ product, onClose, onSaved, onReload }: ProductDr
           {owner !== null && <p className="office-note">{ownerText(owner)}</p>}
         </div>
       </div>
+      {product !== null &&
+        product.demo !== true &&
+        gtin14 !== null &&
+        gtin14 === product.gtin14 && <CatalogStatus key={gtin14} gtin={gtin14} />}
       <Input
         label={t("office.products.fields.name")}
         {...fieldError(errors.name?.message)}

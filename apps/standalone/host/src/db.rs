@@ -79,17 +79,22 @@ pub async fn open_upgrading(
 /// The backup recovery columns can take migration 0011 out of order. Seed
 /// holds for databases already restored by older builds after all SQL migrations.
 async fn backfill_chz_restore_checks(pool: &SqlitePool) -> Result<(), sqlx::Error> {
-    let pending: bool =
-        sqlx::query_scalar("SELECT chz_restore_backfill_pending FROM site WHERE id = 1")
-            .fetch_one(pool)
-            .await?;
+    let pending: bool = sqlx::query_scalar(
+        "SELECT chz_restore_backfill_pending OR
+                (restore_epoch IS NOT NULL AND chz_order_restore_epoch IS NULL)
+             FROM site WHERE id = 1",
+    )
+    .fetch_one(pool)
+    .await?;
     if !pending {
         return Ok(());
     }
     let mut tx = begin_write(pool).await?;
     let restored: Option<bool> = sqlx::query_scalar(
         "UPDATE site SET chz_restore_backfill_pending = 0
-         WHERE id = 1 AND chz_restore_backfill_pending = 1 RETURNING restore_epoch IS NOT NULL",
+         WHERE id = 1 AND (chz_restore_backfill_pending = 1
+            OR (restore_epoch IS NOT NULL AND chz_order_restore_epoch IS NULL))
+         RETURNING restore_epoch IS NOT NULL",
     )
     .fetch_optional(&mut *tx)
     .await?;
@@ -108,6 +113,18 @@ pub(crate) async fn mark_chz_after_restore(conn: &mut SqliteConnection) -> Resul
         .await?;
     // A copy may have been taken before the office started the external POST.
     sqlx::query("UPDATE chz_aggregation_reports SET post_started = 1 WHERE state = 'sending'")
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query(
+        "UPDATE chz_direct_attempts SET status='unknown', post_started=1
+        WHERE status IN ('reserved','sending')",
+    )
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query("DELETE FROM chz_direct_restored_shifts")
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query("INSERT INTO chz_direct_restored_shifts (shift_id) SELECT id FROM shifts")
         .execute(&mut *conn)
         .await?;
     sqlx::query("DELETE FROM chz_restore_checks")

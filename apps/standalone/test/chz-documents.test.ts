@@ -1,4 +1,15 @@
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
+
+import directFixture from "../proto/fixtures/chz-direct.json";
+import remoteDetailsFixture from "../proto/fixtures/chz-remote-details.json";
+import { chzEnvironmentSchema } from "../src/host/chz-aggregation.js";
+import {
+  chzDirectAttempt,
+  chzDirectPreview,
+  chzDirectRestoreReview,
+} from "../src/host/chz-direct.js";
+import { chzRemoteDetails } from "../src/host/chz-documents.js";
 
 import {
   codeDeadline,
@@ -116,8 +127,79 @@ describe("registry URL state", () => {
   it("ignores invalid URL enums, page and non-calendar dates", () => {
     expect(
       registryFilters(
-        new URLSearchParams("tab=other&state=fake&environment=dev&from=2026-02-31&page=-3&q=++"),
+        new URLSearchParams(
+          "tab=unsupported&state=fake&environment=dev&from=2026-02-31&page=-3&q=++",
+        ),
       ),
     ).toEqual({ page: 1 });
   });
+});
+
+it("shares preview and production document shapes with the Rust protocol", () => {
+  expect(chzDirectPreview.parse(directFixture.preview)).toEqual(directFixture.preview);
+  expect(chzDirectAttempt.parse(directFixture.attempt)).toEqual(directFixture.attempt);
+  expect(chzDirectRestoreReview.parse(directFixture.restoreReview)).toEqual(
+    directFixture.restoreReview,
+  );
+});
+
+it("parses the exact synced document details returned by the host", () => {
+  expect(chzRemoteDetails.parse(remoteDetailsFixture)).toEqual(remoteDetailsFixture);
+});
+
+// Source and updates travel directly between native code and the host.
+it("pins the native direct-document wire contract in the shared fixture", () => {
+  const sha256 = z.string().regex(/^[0-9a-f]{64}$/u);
+  const errors = z.array(z.string());
+  const source = z.strictObject({
+    inn: z.string(),
+    group: z.string(),
+    gtin: z.string(),
+    productionDate: z.iso.date(),
+    shiftId: z.uuid(),
+    sscc: z.string().nullable(),
+    disassembled: z.boolean(),
+    codes: z.array(z.strictObject({ cis: z.string(), full: z.string().optional() })),
+    epoch: z.string(),
+  });
+  const reserve = z.strictObject({
+    id: z.uuid(),
+    environment: chzEnvironmentSchema,
+    sourceKind: z.enum(["shift", "box", "pallet"]),
+    sourceId: z.uuid(),
+    kind: z.enum([
+      "application",
+      "introduction",
+      "disaggregation",
+      "add_members",
+      "remove_members",
+    ]),
+    digest: sha256,
+    omsId: z.uuid().nullable(),
+    count: z.number().int().positive(),
+    payloadDigest: sha256,
+  });
+  const update = z.discriminatedUnion("state", [
+    z.strictObject({
+      state: z.enum(["begin_post", "abort_unsent", "interrupted", "unknown", "confirmed_absent"]),
+    }),
+    z.strictObject({ state: z.literal("submitted"), number: z.string() }),
+    z.strictObject({
+      state: z.literal("sender_stopped"),
+      stopped: z.boolean(),
+      absent: z.boolean(),
+    }),
+    z.strictObject({
+      state: z.literal("recovered"),
+      number: z.string(),
+      digest: sha256,
+      status: z.string(),
+      errors,
+    }),
+    z.strictObject({ state: z.literal("rejected"), reason: z.string() }),
+    z.strictObject({ state: z.literal("observed"), status: z.string(), errors }),
+  ]);
+  expect(source.parse(directFixture.source)).toEqual(directFixture.source);
+  expect(reserve.parse(directFixture.reserve)).toEqual(directFixture.reserve);
+  expect(z.array(update).parse(directFixture.updates)).toEqual(directFixture.updates);
 });

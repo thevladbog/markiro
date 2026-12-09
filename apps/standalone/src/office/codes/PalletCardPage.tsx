@@ -1,3 +1,4 @@
+import { PackReconciliation } from "../chz/PackReconciliation.js";
 import type { PlacardFormat } from "@markiro/domain";
 import { lazy, Suspense, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -139,6 +140,31 @@ export function PalletCardPage() {
         }
       />
       {disassembly.notice}
+      {pallet.sscc !== null && pallet.closedAt !== null && (
+        <PackReconciliation
+          key={pallet.sscc}
+          sscc={pallet.sscc}
+          {...(pallet.shift.status === "closed"
+            ? { source: { id: pallet.id, kind: "pallet" } }
+            : {})}
+          disassembled={pallet.disassembledAt !== null}
+          codes={
+            pallet.disassembledAt !== null
+              ? []
+              : pallet.members.flatMap((member) =>
+                  member.sscc !== null && member.disassembledAt === null ? [member.sscc] : [],
+                )
+          }
+          complete={
+            pallet.disassembledAt !== null ||
+            (!pallet.membersCapped &&
+              pallet.members.every(
+                (member) => member.sscc !== null || member.disassembledAt !== null,
+              ))
+          }
+        />
+      )}
+
       <div className="shift-cell">
         <PackStateChip state={state} kind="pallet" />
         <PalletCountTag pallet={pallet} differsLabel={t("office.palletCard.changedAfterClose")} />

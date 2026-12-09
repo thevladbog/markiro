@@ -16,6 +16,7 @@ import type { ChzDocumentRow } from "../../../host/chz-documents.js";
 import { OfficeIcon } from "../../OfficeIcon.js";
 import { DateRange, ListCard } from "../../list/ListCard.js";
 import { ListEmpty, ListError, ListNothing, ListSkeleton } from "../../list/ListStates.js";
+import { ChzSyncButton } from "./ChzRemoteDocuments.js";
 import { useOfficeQuery } from "../../office-query.js";
 import {
   codeDeadline,
@@ -41,6 +42,8 @@ import {
 const TABS = ["all", ...DOCUMENT_TYPES] as const;
 
 function rowPath(row: ChzDocumentRow): string | null {
+  if (row.direct === true) return `${DOCUMENTS_PATH}/direct/${row.id}`;
+  if (row.remoteKind !== undefined) return `${DOCUMENTS_PATH}/remote/${row.id}`;
   if (row.type === "order") return `${DOCUMENTS_PATH}/orders/${encodeURIComponent(row.id)}`;
   if (row.type === "aggregation")
     return `${DOCUMENTS_PATH}/aggregation/${encodeURIComponent(row.id)}`;
@@ -125,11 +128,19 @@ export function ChzDocumentsPage() {
       title: t("office.chzDocuments.columns.document"),
       render: (row) => {
         const path = rowPath(row);
-        const label = t(`office.chzDocuments.type.${row.type}`);
+        const category = t(`office.chzDocuments.type.${row.type}`);
+        const label =
+          row.remoteKind === undefined
+            ? category
+            : t(`office.chzDirect.type.${row.remoteKind}`, { defaultValue: category });
+        const number =
+          row.remoteKind === undefined
+            ? documentNumber(row.id, row.type)
+            : (row.externalId ?? row.id);
         const title = (
           <>
             <strong>{label}</strong>
-            <small className="font-mono">{documentNumber(row.id, row.type)}</small>
+            <small className="font-mono">{number}</small>
           </>
         );
         return path === null ? (
@@ -142,7 +153,7 @@ export function ChzDocumentsPage() {
             state={{ chzRegistry: previous, rowId: row.id }}
             aria-label={t("office.chzDocuments.openDocument", {
               label,
-              number: documentNumber(row.id, row.type),
+              number,
             })}
           >
             {title}
@@ -160,7 +171,7 @@ export function ChzDocumentsPage() {
           <span>
             {row.productName ??
               (row.shiftNumber === null
-                ? t("office.common.none")
+                ? (row.remoteKind ?? t("office.common.none"))
                 : t("office.chzDocuments.shift", { number: row.shiftNumber }))}
           </span>
           {row.type === "aggregation" && row.shiftNumber !== null && row.productName !== null && (
@@ -270,9 +281,12 @@ export function ChzDocumentsPage() {
       <PageHeader
         title={tableLabel}
         actions={
-          <NewOrderLink to={`${DOCUMENTS_PATH}/new`} state={{ chzRegistry: previous }}>
-            {t("office.chzDocuments.newOrder")}
-          </NewOrderLink>
+          <>
+            <ChzSyncButton />
+            <NewOrderLink to={`${DOCUMENTS_PATH}/new`} state={{ chzRegistry: previous }}>
+              {t("office.chzDocuments.newOrder")}
+            </NewOrderLink>
+          </>
         }
       />
       <DataTabs
