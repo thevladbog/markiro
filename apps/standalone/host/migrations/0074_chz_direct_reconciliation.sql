@@ -2,6 +2,10 @@ ALTER TABLE chz_direct_attempts ADD COLUMN source_digest TEXT;
 ALTER TABLE chz_direct_attempts ADD COLUMN payload_digest TEXT;
 ALTER TABLE chz_direct_attempts ADD COLUMN source_epoch TEXT;
 ALTER TABLE chz_direct_attempts ADD COLUMN post_started INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE chz_direct_attempts ADD COLUMN sender_device_id TEXT REFERENCES devices(id);
+
+-- Legacy reservations did not distinguish an issued grant from a request in flight.
+UPDATE chz_direct_attempts SET status='unknown' WHERE status='sending' AND external_id IS NULL;
 
 CREATE TABLE chz_direct_restore_reviews (
     source_kind TEXT NOT NULL,

@@ -113,14 +113,22 @@ pub(crate) async fn chz_direct_confirm_absent(
     journal: tauri::State<'_, Journal>,
     office_token: String,
     id: Uuid,
+    sender_stopped: Option<bool>,
 ) -> Result<Attempt, Error> {
     #[cfg(windows)]
     {
-        windows::confirm_absent(&state, &journal, &office_token, id).await
+        windows::confirm_absent(
+            &state,
+            &journal,
+            &office_token,
+            id,
+            sender_stopped.unwrap_or(false),
+        )
+        .await
     }
     #[cfg(not(windows))]
     {
-        let _ = (state, journal, office_token, id);
+        let _ = (state, journal, office_token, id, sender_stopped);
         Err("windows_required".into())
     }
 }
@@ -376,8 +384,11 @@ mod windows {
         if attempt.source_epoch.as_deref() != Some(receipt.source_epoch.as_str()) {
             return Err("chz_order_remote_mismatch".into());
         }
-        if attempt.external_id.is_some()
-            && matches!(receipt.update, Update::Interrupted {} | Update::Unknown {})
+        if (attempt.external_id.is_some() || attempt.status == "cancelled")
+            && matches!(
+                receipt.update,
+                Update::Interrupted {} | Update::Unknown {} | Update::Rejected { .. }
+            )
         {
             let _ = ledger.clear_direct(id).await;
             return Ok(attempt);
@@ -395,6 +406,7 @@ mod windows {
         journal: &Journal,
         office_token: &str,
         id: Uuid,
+        sender_stopped: bool,
     ) -> Result<Attempt, Error> {
         let _operation = journal.acquire().map_err(|_| "chz_order_busy")?;
         let mut ledger = journal
@@ -403,10 +415,20 @@ mod windows {
             .map_err(|_| "chz_order_journal_storage")?;
         let local: Attempt = office_get(device, office_token, &format!("{ROUTE}/{id}")).await?;
         let reconciled = replay(device, office_token, &mut ledger, local).await?;
-        if reconciled.external_id.is_some() {
+        if reconciled.external_id.is_some()
+            || matches!(reconciled.status.as_str(), "cancelled" | "rejected")
+        {
             return Ok(reconciled);
         }
-        update_attempt(device, office_token, id, &Update::ConfirmedAbsent {}).await
+        let update = if sender_stopped && reconciled.status == "sending" {
+            Update::SenderStopped {
+                stopped: true,
+                absent: true,
+            }
+        } else {
+            Update::ConfirmedAbsent {}
+        };
+        update_attempt(device, office_token, id, &update).await
     }
 
     #[allow(clippy::too_many_arguments)]

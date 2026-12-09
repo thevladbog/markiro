@@ -18,6 +18,11 @@ export const chzDirectPreview = z.object({
 });
 export type ChzDirectPreview = z.infer<typeof chzDirectPreview>;
 
+export const chzDirectRestoreReview = z.strictObject({
+  environment: chzEnvironmentSchema,
+  digest: z.string().regex(/^[0-9a-f]{64}$/u),
+});
+
 export const chzDirectAttempt = z.object({
   id: z.uuid(),
   environment: chzEnvironmentSchema,
@@ -31,6 +36,7 @@ export const chzDirectAttempt = z.object({
   externalId: z.string().nullable(),
   payloadDigest: z.string().optional(),
   sourceEpoch: z.string().optional(),
+  senderDeviceName: z.string().optional(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
   count: z.number().int().positive(),
@@ -82,6 +88,10 @@ export function refreshChzDocument(
   );
 }
 
-export function confirmChzDocumentAbsent(officeToken: string, id: string) {
-  return chzCommand("chz_direct_confirm_absent", { officeToken, id }, chzDirectAttempt);
+export function confirmChzDocumentAbsent(officeToken: string, id: string, senderStopped: boolean) {
+  return chzCommand(
+    "chz_direct_confirm_absent",
+    { officeToken, id, senderStopped },
+    chzDirectAttempt,
+  );
 }

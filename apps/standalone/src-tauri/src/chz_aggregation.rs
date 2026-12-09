@@ -290,6 +290,20 @@ pub(crate) struct SyncCursor {
 pub(crate) struct SyncResult {
     changed: u64,
     next: Option<SyncCursor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    failure: Option<Error>,
+}
+
+#[cfg(windows)]
+fn sync_failed(changed: u64, failure: Error) -> Result<SyncResult, Error> {
+    if changed == 0 {
+        return Err(failure);
+    }
+    Ok(SyncResult {
+        changed,
+        next: None,
+        failure: Some(failure),
+    })
 }
 
 // Reserve space for the batch envelope and keep its JSON under Axum's 2 MiB limit.
@@ -387,26 +401,36 @@ pub(crate) async fn chz_sync_documents(
                 direction,
                 documents,
             };
-            let response = windows::post(
+            let result = windows::post(
                 &state,
                 &office_token,
                 "/v1/office/chz-documents/remote",
                 &request,
             )
-            .await?;
-            changed += response
-                .body
-                .and_then(|body| body.as_u64())
-                .ok_or("invalid_response")?;
+            .await
+            .and_then(|response| {
+                response
+                    .body
+                    .and_then(|body| body.as_u64())
+                    .ok_or_else(|| Error::from("invalid_response"))
+            });
+            match result {
+                Ok(count) => changed += count,
+                Err(failure) => return sync_failed(changed, failure),
+            }
         }
         if page.next_page
             && next
                 .as_ref()
                 .is_none_or(|next| cursor.as_ref().is_some_and(|prior| prior.id == next.id))
         {
-            return Err("chz_invalid_response".into());
+            return sync_failed(changed, "chz_invalid_response".into());
         }
-        Ok(SyncResult { changed, next })
+        Ok(SyncResult {
+            changed,
+            next,
+            failure: None,
+        })
     }
     #[cfg(not(windows))]
     {

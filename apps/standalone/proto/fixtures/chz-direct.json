@@ -24,7 +24,8 @@
     "count": 20,
     "errors": ["Код не прошёл проверку"],
     "payloadDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-    "sourceEpoch": "dataset:restore"
+    "sourceEpoch": "dataset:restore",
+    "senderDeviceName": "Офис № 1"
   },
   "source": {
     "inn": "7707083893",
@@ -88,6 +89,15 @@
       "state": "observed",
       "status": "CHECKED_NOT_OK",
       "errors": ["Код не прошёл проверку"]
+    },
+    {
+      "state": "sender_stopped",
+      "stopped": true,
+      "absent": true
     }
-  ]
+  ],
+  "restoreReview": {
+    "environment": "production",
+    "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
 }

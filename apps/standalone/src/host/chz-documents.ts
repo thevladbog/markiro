@@ -242,7 +242,11 @@ export const chzRemoteDetails = z.object({
 export type ChzRemoteDetails = z.infer<typeof chzRemoteDetails>;
 const syncCursor = z.object({ id: z.string(), date: z.string() });
 export type ChzSyncCursor = z.infer<typeof syncCursor>;
-const syncResult = z.object({ changed: count, next: syncCursor.nullable() });
+const syncResult = z.object({
+  changed: count,
+  next: syncCursor.nullable(),
+  failure: z.unknown().optional(),
+});
 
 export function syncChzDocuments(
   officeToken: string,

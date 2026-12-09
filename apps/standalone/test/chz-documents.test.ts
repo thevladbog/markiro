@@ -4,7 +4,11 @@ import { z } from "zod";
 import directFixture from "../proto/fixtures/chz-direct.json";
 import remoteDetailsFixture from "../proto/fixtures/chz-remote-details.json";
 import { chzEnvironmentSchema } from "../src/host/chz-aggregation.js";
-import { chzDirectAttempt, chzDirectPreview } from "../src/host/chz-direct.js";
+import {
+  chzDirectAttempt,
+  chzDirectPreview,
+  chzDirectRestoreReview,
+} from "../src/host/chz-direct.js";
 import { chzRemoteDetails } from "../src/host/chz-documents.js";
 
 import {
@@ -134,6 +138,9 @@ describe("registry URL state", () => {
 it("shares preview and production document shapes with the Rust protocol", () => {
   expect(chzDirectPreview.parse(directFixture.preview)).toEqual(directFixture.preview);
   expect(chzDirectAttempt.parse(directFixture.attempt)).toEqual(directFixture.attempt);
+  expect(chzDirectRestoreReview.parse(directFixture.restoreReview)).toEqual(
+    directFixture.restoreReview,
+  );
 });
 
 it("parses the exact synced document details returned by the host", () => {
@@ -177,6 +184,11 @@ it("pins the native direct-document wire contract in the shared fixture", () => 
       state: z.enum(["begin_post", "abort_unsent", "interrupted", "unknown", "confirmed_absent"]),
     }),
     z.strictObject({ state: z.literal("submitted"), number: z.string() }),
+    z.strictObject({
+      state: z.literal("sender_stopped"),
+      stopped: z.boolean(),
+      absent: z.boolean(),
+    }),
     z.strictObject({
       state: z.literal("recovered"),
       number: z.string(),

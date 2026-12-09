@@ -326,6 +326,7 @@ export function ChzDirectDocumentPage() {
   const connection = readChzConnection(settingsKey);
   const [refreshing, setRefreshing] = useState(false);
   const [confirmAbsent, setConfirmAbsent] = useState(false);
+  const [senderStopped, setSenderStopped] = useState(false);
   const [recoveryNumber, setRecoveryNumber] = useState("");
   const [error, setError] = useState<string>();
   const queryKey = [...DOCUMENTS_QUERY, "direct", id];
@@ -342,14 +343,16 @@ export function ChzDirectDocumentPage() {
   const doc = query.data;
   const uncertain = doc.status === "sending" || doc.status === "unknown";
   const mayRecover = doc.externalId === null && (uncertain || doc.status === "cancelled");
-  const mayRelease = doc.status === "reserved" || doc.status === "unknown";
+  const sending = doc.status === "sending";
+  const mayRelease =
+    doc.externalId === null && (doc.status === "reserved" || doc.status === "unknown" || sending);
   const type = doc.documentKind;
   const label = t(`office.chzDirect.type.${type}`, { defaultValue: type });
   async function release() {
     setError(undefined);
     try {
       const updated = await session.call((officeToken) =>
-        confirmChzDocumentAbsent(officeToken, id),
+        confirmChzDocumentAbsent(officeToken, id, sending && senderStopped),
       );
       client.setQueryData(queryKey, updated);
       void client.invalidateQueries({ queryKey: DOCUMENTS_QUERY });
@@ -422,20 +425,43 @@ export function ChzDirectDocumentPage() {
       )}
       {mayRelease && (
         <div>
-          <Button variant="secondary" onClick={() => setConfirmAbsent(true)}>
-            {t("office.chzDirect.confirmAbsent")}
+          <Button
+            variant="secondary"
+            onClick={() => {
+              setSenderStopped(false);
+              setConfirmAbsent(true);
+            }}
+          >
+            {t(sending ? "office.chzDirect.recoverOtherOffice" : "office.chzDirect.confirmAbsent")}
           </Button>
         </div>
       )}
       {confirmAbsent && (
         <FormDialog
-          title={t("office.chzDirect.confirmAbsent")}
+          title={t(
+            sending ? "office.chzDirect.recoverOtherOffice" : "office.chzDirect.confirmAbsent",
+          )}
           submitLabel={t("office.chzDirect.markAbsent")}
+          submitDisabled={sending && !senderStopped}
           onSubmit={release}
           onClose={() => setConfirmAbsent(false)}
           alert={error === undefined ? undefined : <Alert tone="error">{error}</Alert>}
         >
-          <p>{t("office.chzDirect.confirmAbsentHelp")}</p>
+          {sending ? (
+            <>
+              {doc.senderDeviceName !== undefined && (
+                <p>{t("office.chzDirect.senderDevice", { name: doc.senderDeviceName })}</p>
+              )}
+              <p>{t("office.chzDirect.senderStoppedHelp")}</p>
+              <Checkbox
+                label={t("office.chzDirect.senderStoppedConfirmed")}
+                checked={senderStopped}
+                onCheckedChange={setSenderStopped}
+              />
+            </>
+          ) : (
+            <p>{t("office.chzDirect.confirmAbsentHelp")}</p>
+          )}
         </FormDialog>
       )}
       <Card>

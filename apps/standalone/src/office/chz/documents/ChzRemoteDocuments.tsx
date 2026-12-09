@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useParams } from "react-router";
 
+import { decodeChzError } from "../../../host/chz-aggregation.js";
 import { syncChzDocuments, type ChzSyncCursor } from "../../../host/chz-documents.js";
 import { FormDialog } from "../../FormDialog.js";
 import { useProductGroups } from "../../catalog-queries.js";
@@ -44,7 +45,7 @@ function SyncDialog({
   const [changed, setChanged] = useState<number>();
   const [error, setError] = useState<string>();
   const [syncing, setSyncing] = useState(false);
-  const done = cursor === null && changed !== undefined;
+  const [done, setDone] = useState(false);
   return (
     <FormDialog
       title={t("office.chzSync.open")}
@@ -57,12 +58,20 @@ function SyncDialog({
         setSyncing(true);
         setError(undefined);
         try {
-          const result = await session.call((officeToken) =>
-            syncChzDocuments(officeToken, connection, group, direction, cursor),
-          );
-          setCursor(result.next);
-          setChanged((previous) => (previous ?? 0) + result.changed);
-          void client.invalidateQueries({ queryKey: DOCUMENTS_QUERY });
+          await session.call(async (officeToken) => {
+            const result = await syncChzDocuments(
+              officeToken,
+              connection,
+              group,
+              direction,
+              cursor,
+            );
+            setChanged((previous) => (previous ?? 0) + result.changed);
+            void client.invalidateQueries({ queryKey: DOCUMENTS_QUERY });
+            if (result.failure !== undefined) throw decodeChzError(result.failure);
+            setCursor(result.next);
+            setDone(result.next === null);
+          });
         } catch (failure) {
           setError(orderErrorText(t, failure));
         } finally {
@@ -84,6 +93,7 @@ function SyncDialog({
             onValueChange={(value) => {
               setGroup(value);
               setCursor(null);
+              setDone(false);
               setChanged(undefined);
               setError(undefined);
             }}
@@ -106,6 +116,7 @@ function SyncDialog({
               if (value !== "incoming" && value !== "outgoing") return;
               setDirection(value);
               setCursor(null);
+              setDone(false);
               setChanged(undefined);
               setError(undefined);
             }}

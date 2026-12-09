@@ -4,9 +4,9 @@ use axum::http::StatusCode;
 use serde_json::{json, Value};
 use support::app::{
     admin, audit_trail, box_closed, box_id, close_from_office, empty, fact, instant, issue_block,
-    issue_pallet_block, login, ok_scan, open_pallet_floor, pallet_closed, pallet_id, plan_shift,
-    receipts, record_id, request, seed_office_user, shift_body, shift_setup, with_device,
-    with_session, Admin,
+    issue_pallet_block, login, ok_scan, open_pallet_floor, pair_device, pallet_closed, pallet_id,
+    plan_shift, receipts, record_id, request, seed_office_user, shift_body, shift_setup,
+    with_device, with_session, Admin,
 };
 use uuid::Uuid;
 
@@ -947,7 +947,7 @@ async fn direct_pack_reservation_is_exclusive_before_external_submission() {
     let (_, details) = admin.call("GET", &route, None).await;
     assert_eq!(details["status"], "IN_PROGRESS");
     batch["environment"] = json!("sandbox");
-    assert_post(&admin, sync, batch, StatusCode::OK).await;
+    assert_post(&admin, sync, batch.clone(), StatusCode::OK).await;
     let (_, details) = admin.call("GET", &route, None).await;
     assert_eq!(details["status"], "CHECKED_NOT_OK");
     assert_eq!(details["errors"], json!(["Ошибка в реестре ЧЗ"]));
@@ -961,6 +961,146 @@ async fn direct_pack_reservation_is_exclusive_before_external_submission() {
     assert_eq!(list["total"], 1);
     assert_eq!(list["rows"][0]["id"], json!(id));
     assert_eq!(list["rows"][0]["state"], "rejected");
+
+    // A linked local attempt can pick up an already archived snapshot.
+    sqlx::query("UPDATE chz_direct_attempts SET status='submitted',errors_json='[]' WHERE id=?")
+        .bind(id.to_string())
+        .execute(&admin.app.state.pool)
+        .await
+        .unwrap();
+    let before = audit_trail(&admin.app, "chz.documents.sync").await.len();
+    let changed = assert_post(&admin, sync, batch.clone(), StatusCode::OK).await;
+    assert_eq!(changed, 1);
+    let events = audit_trail(&admin.app, "chz.documents.sync").await;
+    assert_eq!(events.len(), before + 1);
+    assert_eq!(events.last().unwrap().1.as_deref(), Some(admin.id.as_str()));
+    assert_eq!(
+        events.last().unwrap().6,
+        json!({
+            "environment":"sandbox","productGroup":"milk","changed":1,"localUpdates":1
+        })
+    );
+
+    assert_post(
+        &admin,
+        &route,
+        json!({
+            "state":"observed", "status":"CHECKED_NOT_OK", "errors":["Детали при сверке"]
+        }),
+        StatusCode::OK,
+    )
+    .await;
+    sqlx::query("UPDATE chz_direct_attempts SET updated_at='2027-01-01T10:00:00Z' WHERE id=?")
+        .bind(id.to_string())
+        .execute(&admin.app.state.pool)
+        .await
+        .unwrap();
+    assert_eq!(assert_post(&admin, sync, batch, StatusCode::OK).await, 0);
+    let (_, details) = admin.call("GET", &route, None).await;
+    assert_eq!(details["errors"], json!(["Детали при сверке"]));
+    assert_eq!(
+        audit_trail(&admin.app, "chz.documents.sync").await.len(),
+        events.len()
+    );
+}
+
+#[tokio::test]
+async fn an_admin_on_another_device_can_attest_a_stopped_sender() {
+    let admin = admin().await;
+    closed_shift(&admin, true).await;
+    let box_id = box_id(1);
+    let url = "/v1/office/chz-direct";
+    let (_, preview) = admin
+        .call("GET", &format!("{url}/box/{box_id}/preview"), None)
+        .await;
+    let id = Uuid::new_v4();
+    let mut entry = json!({
+        "id":id, "environment":"sandbox", "sourceKind":"box", "sourceId":box_id,
+        "kind":"add_members", "digest":preview["digest"], "count":1,
+        "payloadDigest":"a".repeat(64)
+    });
+    let reserved = assert_post(&admin, url, entry.clone(), StatusCode::OK).await;
+    assert!(reserved["senderDeviceName"].is_string());
+    let path = format!("{url}/{id}");
+    let (_, key) = pair_device(&admin.app, "office").await;
+    let password = Uuid::new_v4().to_string();
+    let other_id = seed_office_user(&admin.app, "other-admin", "admin", &password).await;
+    let token = login(&admin.app, &key, "other-admin", &password).await;
+
+    let call_other = |event| {
+        admin.app.send(support::app::json(
+            with_session(request("POST", &path), &key, &token),
+            event,
+        ))
+    };
+    assert!(!call_other(json!({"state":"begin_post"}))
+        .await
+        .0
+        .is_success());
+    assert_post(&admin, &path, json!({"state":"begin_post"}), StatusCode::OK).await;
+    assert!(!call_other(json!({"state":"interrupted"}))
+        .await
+        .0
+        .is_success());
+    assert!(!call_other(json!({"state":"confirmed_absent"}))
+        .await
+        .0
+        .is_success());
+    assert!(
+        !call_other(json!({"state":"sender_stopped","stopped":true,"absent":false}))
+            .await
+            .0
+            .is_success()
+    );
+    let (status, cancelled) =
+        call_other(json!({"state":"sender_stopped","stopped":true,"absent":true})).await;
+    assert_eq!(status, StatusCode::OK, "{cancelled}");
+    assert_eq!(cancelled["status"], "cancelled");
+    let sender: String =
+        sqlx::query_scalar("SELECT sender_device_id FROM chz_direct_attempts WHERE id=?")
+            .bind(id.to_string())
+            .fetch_one(&admin.app.state.pool)
+            .await
+            .unwrap();
+    let audit = audit_trail(&admin.app, "chz.document").await.pop().unwrap();
+    assert_eq!(
+        audit,
+        (
+            "office_user".into(),
+            Some(other_id),
+            "chz.document".into(),
+            Some("chz_direct_document".into()),
+            Some(id.to_string()),
+            "ok".into(),
+            json!({"status":"cancelled","senderStopped":true,"senderDeviceId":sender}),
+        )
+    );
+    let next = Uuid::new_v4();
+    entry["id"] = json!(next);
+    let next_path = format!("{url}/{next}");
+    assert_post(&admin, url, entry, StatusCode::OK).await;
+    assert_post(
+        &admin,
+        &next_path,
+        json!({"state":"begin_post"}),
+        StatusCode::OK,
+    )
+    .await;
+    assert_post(
+        &admin,
+        &next_path,
+        json!({"state":"unknown"}),
+        StatusCode::OK,
+    )
+    .await;
+    let rejected = assert_post(
+        &admin,
+        &next_path,
+        json!({"state":"rejected","reason":"invalid report"}),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(rejected["status"], "rejected");
 }
 
 #[tokio::test]

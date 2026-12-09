@@ -141,6 +141,10 @@ pub enum Update {
     },
     Unknown {},
     ConfirmedAbsent {},
+    SenderStopped {
+        stopped: bool,
+        absent: bool,
+    },
     Observed {
         status: String,
         errors: Vec<String>,
@@ -163,6 +167,8 @@ pub struct Attempt {
     pub payload_digest: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_epoch: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sender_device_name: Option<String>,
     pub external_id: Option<String>,
     pub created_at: String,
     pub updated_at: String,
@@ -183,7 +189,12 @@ mod tests {
         assert_eq!(serde_json::to_value(attempt).unwrap(), wire["attempt"]);
         let source: Source = serde_json::from_value(wire["source"].clone()).unwrap();
         let reserve: Reserve = serde_json::from_value(wire["reserve"].clone()).unwrap();
+        let restore: RestoreReview = serde_json::from_value(wire["restoreReview"].clone()).unwrap();
         let updates: Vec<Update> = serde_json::from_value(wire["updates"].clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(restore).unwrap(),
+            wire["restoreReview"]
+        );
         assert_eq!(serde_json::to_value(source).unwrap(), wire["source"]);
         assert_eq!(serde_json::to_value(reserve).unwrap(), wire["reserve"]);
         assert_eq!(serde_json::to_value(updates).unwrap(), wire["updates"]);

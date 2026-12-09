@@ -567,6 +567,7 @@ pub async fn import_remote(
     }
     let terminal = serde_json::to_string(TERMINAL_DOCUMENT_STATUSES).map_err(ApiError::internal)?;
     let mut changed = 0;
+    let mut projected = 0;
     for document in batch.documents {
         let wire_id = |value: &str| valid_document_id(value) && value.len() <= 80;
         let number_valid = !document.number.is_empty()
@@ -608,7 +609,7 @@ pub async fn import_remote(
             .filter(|s| !s.trim().is_empty())
             .collect::<Vec<_>>();
         let errors = serde_json::to_string(&errors).map_err(ApiError::internal)?;
-        changed += sqlx::query(
+        let imported = sqlx::query(
             "INSERT INTO chz_remote_documents (id,environment,participant_inn,product_group,external_id,
                   kind,status,created_at,received_at,errors_json) VALUES (?,?,?,?,?,?,?,?,?,?)
              ON CONFLICT(environment,participant_inn,product_group,external_id) DO UPDATE SET
@@ -626,7 +627,7 @@ pub async fn import_remote(
             .execute(&mut *tx).await.map_err(ApiError::internal)?.rows_affected();
         // Copy the retained version, including when a local ID has just been attached
         // and a repeated import of an already stored snapshot returns zero changes.
-        sqlx::query(
+        let applied = sqlx::query(
             "UPDATE chz_direct_attempts AS local
              SET status=remote.status, errors_json=remote.errors_json,
                  updated_at=MAX(local.updated_at,remote.received_at)
@@ -637,14 +638,16 @@ pub async fn import_remote(
                AND remote.environment=? AND remote.participant_inn=? AND remote.product_group=?
                AND remote.external_id=? AND remote.kind=?
                AND (local.status NOT IN (SELECT value FROM json_each(?))
-                    OR local.status=remote.status OR local.updated_at <= remote.received_at)
+                    OR local.updated_at <= remote.received_at)
                AND (local.status NOT IN (SELECT value FROM json_each(?))
                     OR remote.status IN (SELECT value FROM json_each(?)))
                AND (local.status!=remote.status OR local.errors_json!=remote.errors_json)",
         ).bind(batch.environment.as_str()).bind(&batch.participant_inn)
             .bind(&batch.product_group).bind(&document.number).bind(&document.kind)
             .bind(&terminal).bind(&terminal).bind(&terminal)
-            .execute(&mut *tx).await.map_err(ApiError::internal)?;
+            .execute(&mut *tx).await.map_err(ApiError::internal)?.rows_affected();
+        changed += imported.max(applied);
+        projected += applied;
     }
     if changed > 0 {
         audit::record(
@@ -659,7 +662,8 @@ pub async fn import_remote(
                 details: serde_json::json!({
                     "environment": batch.environment.as_str(),
                     "productGroup": batch.product_group,
-                    "changed": changed
+                    "changed": changed,
+                    "localUpdates": projected
                 }),
             },
         )

@@ -1,6 +1,7 @@
 import {
   chzDirectAttempt,
   chzDirectPreview,
+  chzDirectRestoreReview,
   type ChzDirectAttempt,
   type ChzDirectPreview,
   type ChzSource,
@@ -1554,7 +1555,7 @@ export function createHostApi(client: HostClient): HostApi {
     reviewChzDirectRestore: (officeToken, kind, id, environment, digest) =>
       client.request("POST", `/v1/office/chz-direct/${kind}/${id}/restore-review`, {
         officeToken,
-        body: { environment, digest },
+        body: chzDirectRestoreReview.parse({ environment, digest }),
         schema: z.null(),
       }),
     getChzDirectDocument: (officeToken, id) =>

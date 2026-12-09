@@ -324,13 +324,13 @@ pub async fn reserve(
     let at = format_timestamp(state.clock.now());
     sqlx::query(
         "INSERT INTO chz_direct_attempts (id,environment,source_kind,source_id,shift_id,document_kind,
-          participant_inn,product_group,oms_id,status,created_at,updated_at,count,source_digest,payload_digest,source_epoch,post_started)
-         VALUES (?,?,?,?,?,?,?,?,?,'reserved',?,?,?,?,?,?,0)",
+          participant_inn,product_group,oms_id,status,created_at,updated_at,count,source_digest,payload_digest,source_epoch,post_started,sender_device_id)
+         VALUES (?,?,?,?,?,?,?,?,?,'reserved',?,?,?,?,?,?,0,?)",
     ).bind(request.id.to_string()).bind(request.environment.as_str()).bind(request.source_kind.as_str())
         .bind(request.source_id.to_string()).bind(source.shift_id.to_string()).bind(request.kind.api_type())
         .bind(source.inn).bind(source.group).bind(request.oms_id.map(|id| id.to_string()))
         .bind(&at).bind(&at).bind(request.count as i64)
-        .bind(&request.digest).bind(&request.payload_digest).bind(source.epoch)
+        .bind(&request.digest).bind(&request.payload_digest).bind(source.epoch).bind(&context.device_id)
         .execute(&mut *tx).await.map_err(ApiError::internal)?;
     log(&mut tx, &context, &at, request.id, "reserved").await?;
     let attempt = read_attempt(&mut tx, request.id).await?;
@@ -351,6 +351,7 @@ struct Stored {
     status: String,
     source_epoch: Option<String>,
     payload_digest: Option<String>,
+    sender_device_name: Option<String>,
     external_id: Option<String>,
     created_at: String,
     updated_at: String,
@@ -360,10 +361,15 @@ struct Stored {
 
 async fn read_attempt(db: &mut SqliteConnection, id: Uuid) -> Result<Attempt, ApiError> {
     let row: Stored = sqlx::query_as(
-        "SELECT d.* FROM chz_direct_attempts d JOIN org_profile org ON org.id=1 AND org.inn=d.participant_inn
-         WHERE d.id=?",
-    ).bind(id.to_string()).fetch_optional(db).await.map_err(ApiError::internal)?
-        .ok_or_else(|| ApiError::not_found("document not found"))?;
+        "SELECT d.*, sender.name AS sender_device_name FROM chz_direct_attempts d
+         JOIN org_profile org ON org.id=1 AND org.inn=d.participant_inn
+         LEFT JOIN devices sender ON sender.id=d.sender_device_id WHERE d.id=?",
+    )
+    .bind(id.to_string())
+    .fetch_optional(db)
+    .await
+    .map_err(ApiError::internal)?
+    .ok_or_else(|| ApiError::not_found("document not found"))?;
     let uuid = |text: &str| Uuid::parse_str(text).map_err(ApiError::internal);
     Ok(Attempt {
         id: uuid(&row.id)?,
@@ -377,6 +383,7 @@ async fn read_attempt(db: &mut SqliteConnection, id: Uuid) -> Result<Attempt, Ap
         status: row.status,
         source_epoch: row.source_epoch,
         payload_digest: row.payload_digest,
+        sender_device_name: row.sender_device_name,
         external_id: row.external_id,
         created_at: row.created_at,
         updated_at: row.updated_at,
@@ -405,14 +412,22 @@ pub async fn update(
     let mut tx = begin_write(&state.pool).await.map_err(ApiError::internal)?;
     context.require_admin_in(&mut tx).await?;
     let attempt = read_attempt(&mut tx, id).await?;
-    let post_started: bool =
-        sqlx::query_scalar("SELECT post_started FROM chz_direct_attempts WHERE id=?")
+    let (post_started, sender_device_id): (bool, Option<String>) =
+        sqlx::query_as("SELECT post_started,sender_device_id FROM chz_direct_attempts WHERE id=?")
             .bind(id.to_string())
             .fetch_one(&mut *tx)
             .await
             .map_err(ApiError::internal)?;
+    let original_sender = sender_device_id.as_deref() == Some(context.device_id.as_str());
+    let sender_stopped = matches!(
+        update,
+        Update::SenderStopped {
+            stopped: true,
+            absent: true
+        }
+    );
     let (status, number, errors) = match update {
-        Update::BeginPost {} if attempt.status == "reserved" => {
+        Update::BeginPost {} if attempt.status == "reserved" && original_sender => {
             let (kind, digest): (String, String) = sqlx::query_as(
                 "SELECT source_kind,source_digest FROM chz_direct_attempts WHERE id=?",
             )
@@ -442,14 +457,16 @@ pub async fn update(
                 .map_err(ApiError::internal)?;
             ("sending".to_owned(), None, Vec::new())
         }
-        Update::AbortUnsent {} | Update::Interrupted {} if attempt.status == "reserved" => {
+        Update::AbortUnsent {} | Update::Interrupted {}
+            if attempt.status == "reserved" && original_sender =>
+        {
             ("cancelled".to_owned(), None, Vec::new())
         }
         Update::AbortUnsent {} if attempt.status == "cancelled" => return Ok(Json(attempt)),
-        Update::Interrupted {} if attempt.status == "sending" => {
+        Update::Interrupted {} if attempt.status == "sending" && original_sender => {
             ("unknown".to_owned(), None, Vec::new())
         }
-        Update::Interrupted {} => return Ok(Json(attempt)),
+        Update::Interrupted {} if original_sender => return Ok(Json(attempt)),
         Update::Recovered {
             number,
             digest,
@@ -473,12 +490,26 @@ pub async fn update(
         {
             ("submitted".to_owned(), Some(number), Vec::new())
         }
-        Update::Rejected { reason } if attempt.status == "sending" => {
+        Update::Rejected { reason }
+            if matches!(attempt.status.as_str(), "sending" | "unknown")
+                && attempt.external_id.is_none()
+                && post_started =>
+        {
             ("rejected".to_owned(), None, vec![reason])
         }
         Update::Unknown {} if attempt.status == "sending" => {
             ("unknown".to_owned(), None, Vec::new())
         }
+        Update::SenderStopped {
+            stopped: true,
+            absent: true,
+        } if attempt.status == "sending" && attempt.external_id.is_none() && post_started => {
+            ("cancelled".to_owned(), None, Vec::new())
+        }
+        Update::SenderStopped {
+            stopped: true,
+            absent: true,
+        } if attempt.status == "cancelled" => return Ok(Json(attempt)),
         Update::ConfirmedAbsent {}
             if attempt.external_id.is_none()
                 && (attempt.status == "unknown"
@@ -529,7 +560,16 @@ pub async fn update(
         sqlx::query("UPDATE chz_direct_attempts SET status=?,external_id=?,errors_json=?,updated_at=? WHERE id=?")
             .bind(&status).bind(number).bind(serde_json::to_string(&errors).map_err(ApiError::internal)?)
             .bind(&at).bind(id.to_string()).execute(&mut *tx).await.map_err(ApiError::internal)?;
-        log(&mut tx, &context, &at, id, &status).await?;
+        if sender_stopped {
+            audit::record(&mut tx, &at, Entry {
+                actor: context.actor(), action: actions::CHZ_DIRECT_DOCUMENT,
+                target_type: Some("chz_direct_document"), target_id: Some(&id.to_string()),
+                outcome: Outcome::Ok,
+                details: json!({"status":status,"senderStopped":true,"senderDeviceId":sender_device_id}),
+            }).await.map_err(ApiError::internal)?;
+        } else {
+            log(&mut tx, &context, &at, id, &status).await?;
+        }
     }
     let updated = read_attempt(&mut tx, id).await?;
     tx.commit().await.map_err(ApiError::internal)?;
