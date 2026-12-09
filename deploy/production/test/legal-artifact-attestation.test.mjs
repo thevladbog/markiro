@@ -14,7 +14,7 @@ const root = new URL("../../../", import.meta.url);
 const releasedRoot = new URL("apps/landing/public/legal/", root);
 const releasedAttestation = new URL("deploy/production/legal-artifacts-attestation.json", root);
 const releaseId = "MKR-LEGAL-2026.12-46-2026-12-09";
-const manifestSha256 = "b4ed53259e5eeab6e120cc4fdc040a8b2e34df7922cd740d4f95219968764913";
+const manifestSha256 = "6ee5ad1b83a8859c421a1644e6ea31b8390880387090a2a1b508743cf7f34fb0";
 const releasedPdfNames = [
   "markiro_mkr-adv-01_2026.10-01_ru.pdf",
   "markiro_mkr-brd-01_2026.08-01_en.pdf",
