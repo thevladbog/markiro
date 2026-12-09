@@ -1539,7 +1539,8 @@ describe("rendered landing page", () => {
     const ruInstructionLinks = [...ruInstructions.querySelectorAll("[data-hub-item] a[href]")].map(
       (a) => a.getAttribute("href"),
     );
-    expect(ruInstructionLinks).toHaveLength(12);
+    expect(ruInstructionLinks).toHaveLength(13);
+    expect(ruInstructionLinks).toContain("/instruktsii/chestny-znak/");
     expect(ruInstructionLinks.every((href) => href?.startsWith("/instruktsii/"))).toBe(true);
     expect([...enInstructions.querySelectorAll("[data-hub-item] a[href]")]).toHaveLength(12);
 
@@ -1683,12 +1684,13 @@ describe("rendered landing page", () => {
     }
   });
 
-  it("describes all 24 published instruction editions using their visible content and PDFs", () => {
-    const codes = ["01", "02", "03", "04", "08", "09", "10", "12", "13", "14", "15", "16"];
+  it("describes every published instruction edition using its visible content and PDF", () => {
+    const bilingualCodes = ["01", "02", "03", "04", "08", "09", "10", "12", "13", "14", "15", "16"];
     for (const locale of ["ru", "en"]) {
       const hubRoute = locale === "ru" ? "/instruktsii/" : "/en/instructions/";
+      const codes = locale === "ru" ? [...bilingualCodes, "17"] : bilingualCodes;
       const links = instructionRoutes(hubRoute);
-      expect(links, hubRoute).toHaveLength(12);
+      expect(links, hubRoute).toHaveLength(codes.length);
       const foundCodes: string[] = [];
       for (const route of links) {
         const page = new JSDOM(
