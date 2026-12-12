@@ -186,6 +186,29 @@ async fn audit_print(
     .map_err(ApiError::internal)
 }
 
+async fn require_free_range(
+    conn: &mut SqliteConnection,
+    order: &str,
+    first: u32,
+    last: u32,
+) -> Result<(), ApiError> {
+    let pending: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM chz_order_print_jobs
+          WHERE order_local_id=? AND queue IS NOT NULL AND state IN ('preparing','queued','unknown')
+            AND first<=? AND first+quantity-1>=?)",
+    )
+    .bind(order)
+    .bind(last)
+    .bind(first)
+    .fetch_one(conn)
+    .await
+    .map_err(ApiError::internal)?;
+    if pending {
+        return Err(conflict("chz_print_pending"));
+    }
+    Ok(())
+}
+
 pub async fn transition(
     State(state): State<AppState>,
     context: OfficeContext,
@@ -247,15 +270,7 @@ pub async fn transition(
                 }));
             }
             if queue.is_some() {
-                let pending: bool = sqlx::query_scalar(
-                    "SELECT EXISTS(SELECT 1 FROM chz_order_print_jobs
-                      WHERE order_local_id=? AND queue IS NOT NULL AND state IN ('preparing','queued','unknown')
-                        AND first<=? AND first+quantity-1>=?)",
-                )
-                .bind(&order_id).bind(last).bind(first).fetch_one(&mut *tx).await.map_err(ApiError::internal)?;
-                if pending {
-                    return Err(conflict("chz_print_pending"));
-                }
+                require_free_range(&mut tx, &order_id, first, last).await?;
             }
             sqlx::query("INSERT INTO chz_order_print_jobs
                   (id,order_local_id,epoch,device_id,first,quantity,template,queue,state,created_at,updated_at,actor)
@@ -405,6 +420,12 @@ pub async fn confirm(
     )
     .bind(&id).bind(&at).bind(&context.user.name).bind(&order_id).bind(request.first).bind(last).bind(request.quantity)
     .execute(&mut *tx).await.map_err(ApiError::internal)?.rows_affected();
+    // Extending a partial confirmation must not change another job's
+    // reserved range after its last history check. Test after the insert
+    // so exact retries remain harmless. A conflict rolls back the insert.
+    if inserted > 0 && previous.job.state == "confirmed" {
+        require_free_range(&mut tx, &order_id, request.first, last).await?;
+    }
     if inserted > 0 || previous.job.state != "confirmed" {
         sqlx::query("UPDATE chz_order_print_jobs SET state='confirmed',updated_at=? WHERE id=?")
             .bind(&at)
