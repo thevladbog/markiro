@@ -923,6 +923,30 @@ async fn suz_failed_application_is_rejected_and_allows_a_new_attempt() {
 }
 
 #[tokio::test]
+async fn late_failure_cannot_release_a_successfully_processed_application() {
+    let admin = admin().await;
+    let (path, mut payload) = accepted_application(&admin).await;
+    for status in ["SUCCESS", "FAILED"] {
+        let doc = assert_post(
+            &admin,
+            &path,
+            json!({"state":"observed","status":status,"errors":[]}),
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(doc["status"], "SUCCESS");
+    }
+    payload["id"] = json!(Uuid::new_v4());
+    assert_post(
+        &admin,
+        "/v1/office/chz-direct",
+        payload,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn suz_partially_processed_application_requires_reconciliation_before_resending() {
     let admin = admin().await;
     let (path, mut payload) = accepted_application(&admin).await;
@@ -949,6 +973,15 @@ async fn suz_partially_processed_application_requires_reconciliation_before_rese
     )
     .await;
     assert_eq!(current["status"], "PARTIALLY");
+    let late = assert_post(
+        &admin,
+        &path,
+        json!({"state":"observed","status":"FAILED","errors":["Late response"]}),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(late["status"], "PARTIALLY");
+    assert_eq!(late["errors"], json!([]));
     payload["id"] = json!(Uuid::new_v4());
     assert_post(
         &admin,
@@ -1125,6 +1158,21 @@ async fn direct_pack_reservation_is_exclusive_before_external_submission() {
         audit_trail(&admin.app, "chz.documents.sync").await.len(),
         events.len()
     );
+
+    // A conflicting late failure, even in a newer import, cannot make the
+    // registered document eligible for a full resubmission.
+    assert_post(
+        &admin,
+        &route,
+        json!({"state":"observed","status":"CHECKED_OK","errors":[]}),
+        StatusCode::OK,
+    )
+    .await;
+    batch["documents"][0]["receivedAt"] = json!("2027-01-01T10:01:00Z");
+    assert_post(&admin, sync, batch.clone(), StatusCode::OK).await;
+    let (_, retained) = admin.call("GET", &route, None).await;
+    assert_eq!(retained["status"], "CHECKED_OK");
+    assert_eq!(retained["errors"], json!([]));
 
     assert_post(
         &admin,

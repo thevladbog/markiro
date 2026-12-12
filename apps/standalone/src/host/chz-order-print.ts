@@ -94,6 +94,7 @@ export const printEventSchema = z.discriminatedUnion("kind", [
 interface NativePrintRequest extends Omit<ConfirmPrint, "quantity"> {
   queue: string | null;
   template: PrintTemplate;
+  expectedConfirmedCount: number | null;
   pages: string[];
 }
 

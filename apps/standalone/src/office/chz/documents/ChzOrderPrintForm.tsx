@@ -180,6 +180,7 @@ export function ChzOrderPrintForm({
     { enabled: !pdf && range !== null },
   );
   const prior = duplicate.data?.rangeConfirmedCount ?? 0;
+  const canOutput = pdf || (proof.isSuccess && duplicate.isSuccess && !duplicate.isFetching);
   const maximum = Math.min(order.receivedCount, MAX_PRINT_CODES);
   const templateOptions = keys.map((value) => ({
     value,
@@ -193,8 +194,7 @@ export function ChzOrderPrintForm({
   }));
 
   async function submit() {
-    if (sending.current || range === null || dpi === undefined || (!pdf && !proof.isSuccess))
-      return;
+    if (sending.current || range === null || dpi === undefined || !canOutput) return;
     sending.current = true;
     setBusy(true);
     setError(undefined);
@@ -212,6 +212,7 @@ export function ChzOrderPrintForm({
           epoch: order.epoch,
           first: range.first,
           queue: pdf ? null : queue,
+          expectedConfirmedCount: pdf ? null : prior,
           template,
           pages,
         }),
@@ -222,6 +223,7 @@ export function ChzOrderPrintForm({
         result.error !== "chz_print_unrecorded"
       ) {
         setError(result.error);
+        if (result.error === "chz_print_history_changed") await duplicate.refetch();
       } else {
         onResult(result);
       }
@@ -305,7 +307,15 @@ export function ChzOrderPrintForm({
                     received: order.receivedCount,
                   })}
             </p>
-            {!pdf && prior > 0 && (
+            {!pdf && range !== null && duplicate.isError && (
+              <Alert tone="error">
+                {t("office.chzDocuments.print.errors.chz_print_history_unavailable")}
+                <Button variant="secondary" size="compact" onClick={() => void duplicate.refetch()}>
+                  {t("office.common.retry")}
+                </Button>
+              </Alert>
+            )}
+            {!pdf && duplicate.isSuccess && prior > 0 && (
               <Alert tone="warn">{t("office.chzDocuments.print.repeat", { count: prior })}</Alert>
             )}
           </div>
@@ -393,7 +403,7 @@ export function ChzOrderPrintForm({
           </Button>
           <Button
             loading={busy}
-            disabled={range === null || dpi === undefined || (!pdf && !proof.isSuccess)}
+            disabled={range === null || dpi === undefined || !canOutput}
             onClick={() => void submit()}
           >
             {t(pdf ? "office.chzDocuments.print.savePdf" : "office.chzDocuments.print.send")}

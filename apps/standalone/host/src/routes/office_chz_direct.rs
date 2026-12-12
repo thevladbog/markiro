@@ -526,7 +526,10 @@ pub async fn update(
         Update::Observed { status, errors }
             if attempt.external_id.is_some() && valid_document_id(&status) =>
         {
+            // Polls from different offices can finish out of order. An error
+            // must not unlock a full resend once any codes were processed.
             if (attempt.status == "CANCELLED" && status != "CANCELLED")
+                || (processed(&attempt.status) && !processed(&status))
                 || (terminal(&attempt.status) && !terminal(&status))
             {
                 return Ok(Json(attempt));
@@ -601,6 +604,10 @@ async fn log(
     )
     .await
     .map_err(ApiError::internal)
+}
+
+fn processed(status: &str) -> bool {
+    super::office_chz_documents::PROCESSED_DOCUMENT_STATUSES.contains(&status)
 }
 
 fn terminal(status: &str) -> bool {

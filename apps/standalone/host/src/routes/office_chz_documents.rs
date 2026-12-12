@@ -139,6 +139,13 @@ WITH documents AS (
 )"#;
 
 const PAGE_SIZE: u32 = 50;
+pub(crate) const PROCESSED_DOCUMENT_STATUSES: &[&str] = &[
+    "CHECKED_OK",
+    "ACCEPTED",
+    "SUCCESS",
+    "PARTIALLY",
+    "CANCELLED",
+];
 pub(crate) const TERMINAL_DOCUMENT_STATUSES: &[&str] = &[
     "CHECKED_OK",
     "ACCEPTED",
@@ -571,6 +578,8 @@ pub async fn import_remote(
         ));
     }
     let terminal = serde_json::to_string(TERMINAL_DOCUMENT_STATUSES).map_err(ApiError::internal)?;
+    let processed =
+        serde_json::to_string(PROCESSED_DOCUMENT_STATUSES).map_err(ApiError::internal)?;
     let mut changed = 0;
     let mut projected = 0;
     for document in batch.documents {
@@ -645,12 +654,15 @@ pub async fn import_remote(
                AND remote.external_id=? AND remote.kind=?
                AND (local.status != 'CANCELLED' OR remote.status = 'CANCELLED')
                AND (local.status NOT IN (SELECT value FROM json_each(?))
+                    OR remote.status IN (SELECT value FROM json_each(?)))
+               AND (local.status NOT IN (SELECT value FROM json_each(?))
                     OR local.updated_at <= remote.received_at)
                AND (local.status NOT IN (SELECT value FROM json_each(?))
                     OR remote.status IN (SELECT value FROM json_each(?)))
                AND (local.status!=remote.status OR local.errors_json!=remote.errors_json)",
         ).bind(batch.environment.as_str()).bind(&batch.participant_inn)
             .bind(&batch.product_group).bind(&document.number).bind(&document.kind)
+            .bind(&processed).bind(&processed)
             .bind(&terminal).bind(&terminal).bind(&terminal)
             .execute(&mut *tx).await.map_err(ApiError::internal)?.rows_affected();
         changed += imported.max(applied);
