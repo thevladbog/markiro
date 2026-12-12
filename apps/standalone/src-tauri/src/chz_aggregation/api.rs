@@ -295,6 +295,11 @@ impl ChzClient {
                 CodeResponses::List(rows) => rows,
                 CodeResponses::One(row) => vec![row],
             };
+            // The final check gates a signed write. A second result for the
+            // same CIS (even an error) cannot be masked by a positive one.
+            if rows.len() != batch.len() {
+                return Err("chz_source_codes_not_ready");
+            }
             let mut matching = std::collections::BTreeSet::new();
             for row in rows {
                 if row.error_number() == Some(504)
@@ -306,7 +311,7 @@ impl ChzClient {
                 {
                     return Err("chz_unreachable");
                 }
-                if row.error_number().is_some_and(|code| code != 0) {
+                if row.error_code.is_some() && row.error_number() != Some(0) {
                     continue;
                 }
                 let Some(info) = row.cis_info else { continue };
@@ -324,7 +329,9 @@ impl ChzClient {
                     }
                 }
             }
-            if codes.iter().any(|cis| !matching.contains(cis.as_str())) {
+            if matching.len() != batch.len()
+                || codes.iter().any(|cis| !matching.contains(cis.as_str()))
+            {
                 return Err("chz_source_codes_not_ready");
             }
         }
@@ -859,17 +866,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn production_requires_one_unambiguous_result_per_requested_code() {
+        let ready = json!({
+            "cisInfo": {
+                "requestedCis": REQUESTED_CIS, "status": "APPLIED",
+                "ownerInn": "7707083893", "emissionType": "LOCAL"
+            }
+        });
+        let mut other = ready.clone();
+        other["cisInfo"]["status"] = json!("INTRODUCED");
+        let mut malformed = ready.clone();
+        malformed["errorCode"] = json!("unavailable");
+        for (body, expected) in [
+            (json!([ready, other]), Err("chz_source_codes_not_ready")),
+            (json!([other, ready]), Err("chz_source_codes_not_ready")),
+            (json!([malformed]), Err("chz_source_codes_not_ready")),
+            (json!([ready]), Ok(())),
+        ] {
+            assert_eq!(production_check(body).await, expected);
+        }
+    }
+
+    #[tokio::test]
     async fn production_refuses_to_submit_a_single_code_that_is_already_inside_a_pack() {
+        let body = json!([{
+            "cisInfo": {
+                "requestedCis": REQUESTED_CIS, "status": "APPLIED", "ownerInn": "7707083893",
+                "emissionType": "LOCAL", "parent": "00046006820000000019"
+            }
+        }]);
+        assert_eq!(
+            production_check(body).await,
+            Err("chz_source_codes_not_ready")
+        );
+    }
+
+    async fn production_check(body: Value) -> Result<(), &'static str> {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/api/v3/true-api/cises/info"))
             .and(body_json(json!([REQUESTED_CIS])))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
-                "cisInfo": {
-                    "requestedCis": REQUESTED_CIS, "status": "APPLIED", "ownerInn": "7707083893",
-                    "emissionType": "LOCAL", "parent": "00046006820000000019"
-                }
-            }])))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
             .expect(1)
             .mount(&server)
             .await;
@@ -880,12 +917,9 @@ mod tests {
             "codes": [{ "cis": REQUESTED_CIS }], "disassembled": false, "epoch": ":"
         }))
         .unwrap();
-        assert_eq!(
-            client
-                .production_codes_ready("synthetic", &source, "APPLIED")
-                .await,
-            Err("chz_source_codes_not_ready")
-        );
+        client
+            .production_codes_ready("synthetic", &source, "APPLIED")
+            .await
     }
 
     #[tokio::test]

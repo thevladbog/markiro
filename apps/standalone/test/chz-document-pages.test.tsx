@@ -538,6 +538,66 @@ it("records the physical subrange selected by the operator", async () => {
   );
 });
 
+it("requires verified print history and refreshes the warning if another office printed", async () => {
+  const invoke = vi.fn(async (command: string) => {
+    if (command === "supports_windows_printing") return true;
+    if (command === "list_usb_printers") return [{ name: "Office queue", port: "USB002" }];
+    if (command === "chz_order_printer_dpi") return 203;
+    return null;
+  });
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+  try {
+    let count = 0;
+    const history = vi.fn(async () => ({
+      codes: [],
+      jobs: [],
+      confirmedCount: count,
+      rangeConfirmedCount: count,
+      firstPrintedAt: null,
+      moreCodes: false,
+      moreJobs: false,
+    }));
+    history.mockRejectedValueOnce(new Error("offline"));
+    const cis = "0104600682000013215ABC12";
+    const api = fakeHostApi({
+      getChzOrderPrintCodes: vi.fn(async () => [{ cis, raw: cis + "\u001d93VXQI" }]),
+      getChzOrderPrintHistory: history,
+      outputChzOrderPrint: vi.fn(async () => {
+        count = 1;
+        return { state: "failed" as const, error: "chz_print_history_changed", savedFolder: null };
+      }),
+    });
+    render(
+      <QueryClientProvider client={createOfficeQueryClient()}>
+        <OfficeSessionProvider value={fakeOfficeSession({ api })}>
+          <ChzOrderPrintForm
+            order={receivedOrder}
+            preset={{ first: 1, quantity: 1, template: "square20_v1", queue: "Office queue" }}
+            onClose={vi.fn()}
+            onResult={vi.fn()}
+          />
+        </OfficeSessionProvider>
+      </QueryClientProvider>,
+    );
+    await waitFor(() =>
+      expect(invoke.mock.calls.some(([cmd]) => cmd === "chz_order_check_print_label")).toBe(true),
+    );
+    const send = screen.getByRole("button", { name: "Отправить на печать" });
+    expect(send).toHaveProperty("disabled", true);
+    fireEvent.click(await screen.findByRole("button", { name: "Повторить" }));
+    await waitFor(() => expect(send).toHaveProperty("disabled", false));
+    fireEvent.click(send);
+    await screen.findByText(/Кодов с подтверждённой печатью в диапазоне: 1/u);
+    expect(api.outputChzOrderPrint).toHaveBeenCalledExactlyOnceWith(
+      expect.any(String),
+      id,
+      expect.objectContaining({ expectedConfirmedCount: 0 }),
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("requires an explicit replacement when the original Windows queue is missing", async () => {
   const invoke = vi.fn(async (command: string, _args?: unknown) => {
     if (command === "supports_windows_printing") return true;

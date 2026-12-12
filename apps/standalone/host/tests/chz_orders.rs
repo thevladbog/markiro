@@ -640,6 +640,9 @@ async fn print_ranges_are_retry_safe_and_keep_each_codes_first_confirmation() {
         StatusCode::OK,
     )
     .await;
+    // A replay of an already stored confirmation changes nothing.
+    let (status, _) = admin.call("PUT", &print, Some(confirm(job, 2, 1))).await;
+    assert_eq!(status, StatusCode::OK);
     post(
         &admin,
         &print,
@@ -667,6 +670,14 @@ async fn print_ranges_are_retry_safe_and_keep_each_codes_first_confirmation() {
         StatusCode::OK,
     )
     .await;
+    // A second office cannot extend an earlier partial confirmation
+    // between this grant's history check and the handoff to Windows.
+    let (status, error) = admin.call("PUT", &print, Some(confirm(job, 1, 2))).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{error}");
+    assert_eq!(error["error"]["details"]["constraint"], "chz_print_pending");
+    let range = get(&admin, &format!("{print}?first=1&quantity=1")).await;
+    assert_eq!(range["rangeConfirmedCount"], 0);
+    assert_eq!(range["confirmedCount"], 1);
     let (active, _) = admin
         .call("PUT", &print, Some(confirm(remainder, 1, 0)))
         .await;

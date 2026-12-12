@@ -26,7 +26,25 @@ pub(crate) struct PrintRequest {
     first: u32,
     template: String,
     queue: Option<String>,
+    expected_confirmed_count: Option<u32>,
     pages: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RangeHistory {
+    range_confirmed_count: u32,
+}
+
+fn check_range_history(
+    expected: Option<u32>,
+    history: Result<RangeHistory, Error>,
+) -> Result<(), &'static str> {
+    let history = history.map_err(|_| "chz_print_history_unavailable")?;
+    if expected != Some(history.range_confirmed_count) {
+        return Err("chz_print_history_changed");
+    }
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -169,9 +187,22 @@ pub(crate) async fn chz_order_print<R: tauri::Runtime>(
         return Err("chz_print_pending".into());
     }
 
+    // The host now holds the range against competing print jobs. Recheck
+    // first confirmations after the grant, including on older hosts. A
+    // failed check must still finish the job without touching the spooler.
+    let history_check = if input.queue.is_some() {
+        let path = format!("{route}?first={}&quantity={quantity}", input.first);
+        check_range_history(
+            input.expected_confirmed_count,
+            request(&state, &office_token, "GET", &path, None).await,
+        )
+    } else {
+        Ok(())
+    };
     let mut late = None;
-    let (result, spooler_id, error, saved_folder) = match input.queue {
-        Some(queue) => {
+    let (result, spooler_id, error, saved_folder) = match (input.queue, history_check) {
+        (_, Err(code)) => (PrintResult::Failed, None, Some(code), None),
+        (Some(queue), Ok(())) => {
             let name = format!("Markiro:{}", input.id);
             let dataset = state.dataset();
             let mut printing = tauri::async_runtime::spawn_blocking(move || {
@@ -199,7 +230,7 @@ pub(crate) async fn chz_order_print<R: tauri::Runtime>(
                 }
             }
         }
-        None => {
+        (None, Ok(())) => {
             let first = input.first;
             let end = u64::from(first) + quantity as u64 - 1;
             let job = input.id;
@@ -345,6 +376,34 @@ fn to_pdf(bytes: &[Vec<u8>]) -> Result<Vec<u8>, ()> {
 mod tests {
     use super::*;
     use crate::printer::sheet::blank_page_bytes;
+
+    #[test]
+    fn printer_request_records_how_many_reprints_the_operator_saw() {
+        let request = serde_json::from_value::<PrintRequest>(serde_json::json!({
+            "id": Uuid::new_v4(), "epoch": "-/-", "first": 1, "template": "square20_v1",
+            "queue": "Office queue", "pages": ["label"], "expectedConfirmedCount": 0
+        }));
+        let expected = request.unwrap().expected_confirmed_count;
+        let history = |count| {
+            Ok(RangeHistory {
+                range_confirmed_count: count,
+            })
+        };
+        assert_eq!(check_range_history(expected, history(0)), Ok(()));
+        assert_eq!(check_range_history(Some(1), history(1)), Ok(()));
+        assert_eq!(
+            check_range_history(expected, history(1)),
+            Err("chz_print_history_changed")
+        );
+        assert_eq!(
+            check_range_history(None, history(0)),
+            Err("chz_print_history_changed")
+        );
+        assert_eq!(
+            check_range_history(expected, Err("offline".into())),
+            Err("chz_print_history_unavailable")
+        );
+    }
 
     #[test]
     fn pdf_keeps_one_page_per_code_at_the_physical_label_size() {
