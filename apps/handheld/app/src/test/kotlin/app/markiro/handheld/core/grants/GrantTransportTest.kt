@@ -3,6 +3,7 @@ package app.markiro.handheld.core.grants
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.markiro.handheld.BuildConfig
 import app.markiro.handheld.core.network.StationApi
 import app.markiro.handheld.core.storage.*
 import kotlinx.coroutines.*
@@ -142,7 +143,7 @@ class GrantTransportTest {
             val firstBody=first.body.readUtf8()
             val body=Json.parseToJsonElement(firstBody).jsonObject
             assertEquals("offline-grants-readiness-v1",body["capability"]?.jsonPrimitive?.content)
-            assertEquals("handheld:0.1.0",body["clientBuild"]?.jsonPrimitive?.content)
+            assertEquals("handheld:${BuildConfig.VERSION_NAME}",body["clientBuild"]?.jsonPrimitive?.content)
             assertEquals(app.markiro.handheld.core.storage.HANDHELD_DATABASE_VERSION,body["storageRevision"]?.jsonPrimitive?.int)
             assertEquals("strict",body["installed"]?.jsonObject?.get("mode")?.jsonPrimitive?.content)
             assertEquals("approved",body["installed"]?.jsonObject?.get("policyRevision")?.jsonPrimitive?.content)
