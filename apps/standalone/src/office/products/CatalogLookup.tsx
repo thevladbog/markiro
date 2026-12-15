@@ -29,6 +29,7 @@ interface LookupProps {
   group: string;
   recipe?: string;
   hasPhoto: boolean;
+  submitting: boolean;
   keepEgais?: boolean;
   onApply: (change: CatalogChange) => void;
 }
@@ -205,6 +206,7 @@ function Compare({
             type="button"
             size="compact"
             disabled={
+              fields.submitting ||
               Object.keys(change).length === 0 ||
               (usePhoto && photo.isFetching) ||
               (change.photo !== undefined && photoWriting)
@@ -263,6 +265,7 @@ export function CatalogLookup(fields: LookupProps) {
       variant="secondary"
       size="compact"
       loading={busy}
+      disabled={fields.submitting}
       onClick={() => void lookup()}
     >
       {t(fields.product ? "office.catalogImport.update" : "office.catalogImport.load")}

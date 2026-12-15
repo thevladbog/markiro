@@ -129,19 +129,28 @@ export function CatalogStatus({
         throw new Error("invalid_inn");
       }
       const checkedAt = new Date().toISOString();
-      const card = await session.call((officeToken) =>
-        chzCommand(
-          "chz_catalog_card",
-          { ...saved, gtin, environment: target, officeToken, silent: !interactive.current },
-          catalogCard.nullable(),
-        ),
-      );
-      // A newer lookup can populate this same query during the native call.
-      const current = client.getQueryData<Result>(queryKey);
-      if (current && current.checkedAt > checkedAt) return current;
-      const data = { card, checkedAt };
-      persistResult(identity, data);
-      return data;
+      // A newer lookup can populate the same query while this check is pending.
+      // Neither its old answer nor its late error should replace that result.
+      const newerResult = () => {
+        const current = client.getQueryData<Result>(queryKey);
+        return current && current.checkedAt > checkedAt ? current : undefined;
+      };
+      try {
+        const card = await session.call((officeToken) =>
+          chzCommand(
+            "chz_catalog_card",
+            { ...saved, gtin, environment: target, officeToken, silent: !interactive.current },
+            catalogCard.nullable(),
+          ),
+        );
+        const data = newerResult() ?? { card, checkedAt };
+        persistResult(identity, data);
+        return data;
+      } catch (error) {
+        const current = newerResult();
+        if (current) return current;
+        throw error;
+      }
     },
   });
   if (session.user.role !== "admin" || (inOrder && saved === null)) return null;

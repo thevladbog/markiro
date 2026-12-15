@@ -105,7 +105,7 @@ export function ProductDrawer({ product, onClose, onSaved, onReload }: ProductDr
     setError,
     trigger,
     watch,
-    formState: { errors, isDirty },
+    formState: { errors, isDirty, isSubmitting },
   } = useForm<ProductFields>({
     resolver: zodResolver(productFieldsSchema),
     defaultValues: productFields(product),
@@ -264,6 +264,7 @@ export function ProductDrawer({ product, onClose, onSaved, onReload }: ProductDr
           groups={groups.data ?? []}
           name={watch("name")}
           group={group}
+          submitting={isSubmitting}
           hasPhoto={!!stagedPhoto || !!product?.photoChecksum}
           keepEgais={showsEgais(group) && !!egaisCode.trim()}
           onApply={(change) => {

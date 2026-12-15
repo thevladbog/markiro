@@ -181,8 +181,10 @@ export function CatalogImportDrawer({ products, groups, onClose, onRefresh }: Pr
             status = "photoFailed";
           }
         }
-        if (!mounted.current) return;
+        // The session's products list survives a role change that closes this
+        // drawer. Commit the acknowledged row, but start no further work.
         store(saved);
+        if (!mounted.current) return;
         results.set(gtin, status);
       }
       if (!mounted.current) return;

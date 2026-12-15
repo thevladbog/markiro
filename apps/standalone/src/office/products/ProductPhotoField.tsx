@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Alert, Button, FileDropZone } from "@markiro/ui";
@@ -165,16 +165,17 @@ function PhotoCard({
 type Problem = { kind: "picture"; message: string } | { kind: "write"; failure: AlertFailure };
 
 /** Turns a picked file into the photo, or says why it cannot be one (`undefined` after a newer pick). */
-function useEncoder(encode: PhotoEncoder) {
+function useEncoder(encode: PhotoEncoder, staged?: EncodedPhoto | null) {
   const { t } = useTranslation();
   // The latest picked file wins: a slow encode of an earlier one is dropped.
   const pick = useRef(0);
-  // A slow encode must not start a PUT after this picker was replaced.
-  useEffect(
+  // A catalogue selection can replace the staged image without remounting
+  // the picker. Invalidate previous encodes before the next user interaction.
+  useLayoutEffect(
     () => () => {
       pick.current += 1;
     },
-    [],
+    [staged],
   );
   const [picture, setPicture] = useState<string | null>(null);
   return {
@@ -224,7 +225,7 @@ function StagedProductPhoto({
   staged: EncodedPhoto | null;
   onStage?: (photo: EncodedPhoto | null) => void;
 }) {
-  const encoder = useEncoder(encode);
+  const encoder = useEncoder(encode, staged);
   return (
     <PhotoSection title={title}>
       {encoder.picture !== null && <Alert tone="error">{encoder.picture}</Alert>}

@@ -56,6 +56,7 @@ export function SetProductDrawer({
   const { stagedPhoto, setStagedPhoto } = useStagedProductPhoto(gtin14);
   const [selection, setSelection] = useState("");
   const [errors, setErrors] = useState<Partial<Record<Field, string>>>({});
+  const [submitting, setSubmitting] = useState(false);
   const [failure, setFailure] = useState<AlertFailure | null>(null);
   const available = new Map(
     products
@@ -117,6 +118,7 @@ export function SetProductDrawer({
     setErrors(next);
     if (!checkedGtin.success || !checkedName.success || !itemsValid) return;
 
+    setSubmitting(true);
     try {
       const saved = await save.mutateAsync({
         gtin14: toGtin14(checkedGtin.data),
@@ -152,6 +154,8 @@ export function SetProductDrawer({
       } else {
         setFailure(outcome);
       }
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -197,6 +201,7 @@ export function SetProductDrawer({
           products={products}
           name={name}
           group={group}
+          submitting={submitting}
           hasPhoto={!!stagedPhoto || !!product?.photoChecksum}
           recipe={recipeLabel(lines)}
           onApply={(change) => {

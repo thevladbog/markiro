@@ -2,6 +2,10 @@ import { gs1CheckDigit } from "@markiro/domain";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { ThemeProvider } from "@markiro/ui";
+import { Office } from "../src/office/Office.js";
+import { encodePhoto } from "../src/office/products/photo-encode.js";
+import { chooseValue } from "./support/select.js";
 import type * as PhotoEncode from "../src/office/products/photo-encode.js";
 import { proposal } from "../src/office/products/catalog-import.js";
 import fixture from "../proto/fixtures/office-product.json";
@@ -11,7 +15,13 @@ import {
   type ProductGroup,
 } from "../src/host/protocol.js";
 import { saveChzConnection } from "../src/office/chz/connection.js";
-import { fakeOfficeSession, renderOffice, ORG_PROFILE, TECHNOLOGIST } from "./support/office.js";
+import {
+  fakeOfficeSession,
+  renderOffice,
+  quietLabelRendering,
+  ORG_PROFILE,
+  TECHNOLOGIST,
+} from "./support/office.js";
 
 vi.mock("../src/office/products/photo-encode.js", async (importOriginal) => ({
   ...(await importOriginal<typeof PhotoEncode>()),
@@ -41,7 +51,7 @@ afterEach(() => {
   invoke.mockReset();
 });
 
-async function open(
+async function openSession(
   products: OfficeProduct[] = [milk],
   admin = true,
   pendingGroups?: Promise<ProductGroup[]>,
@@ -66,7 +76,7 @@ async function open(
   api.listTemplates.mockResolvedValue([]);
   api.listCounterparties.mockResolvedValue([]);
   api.getOrg.mockResolvedValue(ORG_PROFILE);
-  renderOffice(session);
+  const view = renderOffice(session);
   fireEvent.click(await screen.findByRole("link", { name: "Товары" }));
   await screen.findByRole("button", { name: "Добавить товар" });
   if (admin && !pendingGroups) {
@@ -77,7 +87,10 @@ async function open(
       ),
     );
   }
-  return api;
+  return { api, session, view };
+}
+async function open(...args: Parameters<typeof openSession>) {
+  return (await openSession(...args)).api;
 }
 
 it("waits for the local product groups before enabling bulk import", async () => {
@@ -427,33 +440,155 @@ it("reports a mismatched reply as a catalogue error and never offers a different
   expect(api.createProduct).not.toHaveBeenCalled();
 });
 
-it("keeps a newer imported status when the previous manual check finishes last", async () => {
-  await open();
-  let finish: (value: unknown) => void = () => undefined;
-  invoke
-    .mockReturnValueOnce(
-      new Promise<unknown>((resolve) => {
+it.each([false, true])(
+  "keeps a newer imported status when the previous manual check finishes last (failure=%s)",
+  async (failure) => {
+    await open();
+    let finish: (value: unknown) => void = () => undefined;
+    invoke
+      .mockReturnValueOnce(
+        new Promise<unknown>((resolve) => {
+          finish = resolve;
+        }),
+      )
+      .mockResolvedValueOnce([{ gtin: milk.gtin14, card }]);
+    const edit = "Изменить товар «" + milk.name + "»";
+    fireEvent.click(await screen.findByRole("button", { name: edit }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Проверить в ЧЗ" })).toHaveProperty(
+        "disabled",
+        false,
+      ),
+    );
+    click("Проверить в ЧЗ");
+    await waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
+    click("Обновить из ЧЗ");
+    await screen.findByText("Опубликована");
+    await act(async () =>
+      finish(
+        failure
+          ? Promise.reject({ code: "chz_unreachable" })
+          : { ...card, status: "archived", detailedStatuses: ["archived"] },
+      ),
+    );
+    click("Отмена");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    click(edit);
+    expect(within(screen.getByRole("dialog")).getByText("Опубликована")).toBeTruthy();
+    expect(screen.queryByText(/Честный знак не ответил/u)).toBeNull();
+  },
+);
+
+it("keeps the confirmed product after the importing user loses admin rights and stops the queue", async () => {
+  const { api, session, view } = await openSession();
+  let finish: (product: OfficeProduct) => void = () => undefined;
+  api.createProduct.mockReturnValueOnce(
+    new Promise<OfficeProduct>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  invoke.mockResolvedValueOnce([
+    { gtin, card },
+    { gtin: "04006381333931", card },
+  ]);
+  click("Импорт из ЧЗ");
+  enter("Список GTIN", gtin + " 04006381333931");
+  click("Найти товары");
+  fireEvent.click(await screen.findByRole("button", { name: "Создать товары (2)" }));
+  await waitFor(() => expect(api.createProduct).toHaveBeenCalledTimes(1));
+  view.rerender(
+    <ThemeProvider defaultTheme="dark">
+      <Office
+        session={{ ...session, user: { ...session.user, role: "technologist" } }}
+        labels={quietLabelRendering()}
+      />
+    </ThemeProvider>,
+  );
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await act(async () =>
+    finish({
+      ...milk,
+      id: "fb199d6c-a50c-41b8-a4ac-af7705ebb82a",
+      name: "Кефир импортированный",
+      gtin14: gtin,
+    }),
+  );
+  expect(await screen.findByText("Кефир импортированный")).toBeTruthy();
+  expect(api.createProduct).toHaveBeenCalledTimes(1);
+});
+
+it.each([false, true])(
+  "disables catalogue actions for the entire pending product save (set=%s)",
+  async (set) => {
+    const api = await open([{ ...milk, chzProductGroupCode: 35 }]);
+    let finish: (product: OfficeProduct) => void = () => undefined;
+    api.createProduct.mockReturnValueOnce(
+      new Promise<OfficeProduct>((resolve) => {
         finish = resolve;
       }),
-    )
-    .mockResolvedValueOnce([{ gtin: milk.gtin14, card }]);
-  const edit = "Изменить товар «" + milk.name + "»";
-  fireEvent.click(await screen.findByRole("button", { name: edit }));
-  await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Проверить в ЧЗ" })).toHaveProperty(
+    );
+    invoke.mockResolvedValueOnce([
+      {
+        gtin,
+        card: {
+          ...card,
+          group: 35,
+          isSet: set,
+          composition: set ? [{ gtin: milk.gtin14, quantity: 1 }] : [],
+        },
+      },
+    ]);
+    click(set ? "Добавить набор" : "Добавить товар");
+    enter(set ? "GTIN набора" : "GTIN", gtin);
+    enter(set ? "Название набора" : "Название", "Местное название");
+    if (set) {
+      chooseValue("Товар из каталога", milk.gtin14);
+      click("Добавить в состав");
+    }
+    click("Загрузить из ЧЗ");
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Перенести название" }));
+    const apply = screen.getByRole("button", { name: "Заполнить карточку" });
+    expect(apply).toHaveProperty("disabled", false);
+    click(set ? "Сохранить" : "Добавить");
+    await waitFor(() => expect(api.createProduct).toHaveBeenCalledTimes(1));
+    expect(apply).toHaveProperty("disabled", true);
+    expect(screen.getByRole("button", { name: "Загрузить из ЧЗ" })).toHaveProperty(
       "disabled",
-      false,
-    ),
+      true,
+    );
+    await act(async () => finish({ ...milk, gtin14: gtin }));
+  },
+);
+
+it("keeps the later catalogue photo when an earlier manual encode finishes last", async () => {
+  const api = await open();
+  invoke
+    .mockResolvedValueOnce([
+      { gtin, card: { ...card, photo: "https://национальный-каталог.рф/i/med/test.jpg" } },
+    ])
+    .mockResolvedValueOnce({ mediaType: "image/jpeg", dataBase64: "/9j/" });
+  api.createProduct.mockResolvedValueOnce({ ...milk, gtin14: gtin });
+  api.putProductPhoto.mockResolvedValueOnce({ photo: null });
+  click("Добавить товар");
+  enter("GTIN", gtin);
+  click("Загрузить из ЧЗ");
+  await screen.findByRole("checkbox", { name: "Добавить фото" });
+  let finish: (photo: PhotoEncode.EncodedPhoto) => void = () => undefined;
+  vi.mocked(encodePhoto).mockReturnValueOnce(
+    new Promise<PhotoEncode.EncodedPhoto>((resolve) => {
+      finish = resolve;
+    }),
   );
-  click("Проверить в ЧЗ");
-  await waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
-  click("Обновить из ЧЗ");
-  await screen.findByText("Опубликована");
-  await act(async () => finish({ ...card, status: "archived", detailedStatuses: ["archived"] }));
-  click("Отмена");
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  click(edit);
-  expect(within(screen.getByRole("dialog")).getByText("Опубликована")).toBeTruthy();
+  fireEvent.change(screen.getByTestId("file-drop-input"), {
+    target: { files: [new File(["manual"], "manual.jpg", { type: "image/jpeg" })] },
+  });
+  click("Заполнить карточку");
+  await act(async () =>
+    finish({ width: 2, height: 1, mediaType: "image/jpeg", dataBase64: "bWFudWFs" }),
+  );
+  click("Добавить");
+  await waitFor(() => expect(api.putProductPhoto).toHaveBeenCalledTimes(1));
+  expect(api.putProductPhoto.mock.calls[0]?.[2].dataBase64).toBe("/9j/");
 });
 
 it("does not stage an imported photo until the previous manual upload has settled", async () => {
