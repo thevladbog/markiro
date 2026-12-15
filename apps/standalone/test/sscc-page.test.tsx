@@ -1,8 +1,9 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import customCounters from "../proto/fixtures/sscc-state-custom.json";
 import { HostError } from "../src/host/client.js";
+import * as officeQueries from "../src/office/office-query.js";
 import { isExhausted } from "../src/office/sscc/counter-kind.js";
 import {
   fakeOfficeSession,
@@ -420,4 +421,63 @@ it("puts the active pair first, including for a technologist", async () => {
     "Короба",
     "Палеты",
   ]);
+});
+
+const editable = {
+  ...SSCC_STATE,
+  extensions: { box: 0, pallet: 1 },
+  extensionsRev: 7,
+  extensionsLocked: false,
+};
+
+async function openPollingPage(session: FakeOfficeSession) {
+  const client = officeQueries.createOfficeQueryClient();
+  const factory = vi.spyOn(officeQueries, "createOfficeQueryClient").mockReturnValue(client);
+  try {
+    session.api.getSscc.mockResolvedValue(editable);
+    await openSscc(session);
+    await screen.findByLabelText("Цифра расширения короба");
+    return client;
+  } finally {
+    factory.mockRestore();
+  }
+}
+
+it("keeps both edits when the background refresh fails", async () => {
+  const session = adminSession();
+  const client = await openPollingPage(session);
+  type("Цифра расширения короба", "2");
+  type("Номеров в блоке для коробов", "3456");
+  session.api.getSscc.mockRejectedValueOnce(new Error("offline"));
+  await act(async () => {
+    await client.refetchQueries({ queryKey: officeQueries.officeKeys.sscc });
+  });
+  await screen.findByRole("button", { name: /Повторить/ });
+  expect(screen.getByLabelText("Цифра расширения короба")).toHaveProperty("value", "2");
+  expect(screen.getByLabelText("Номеров в блоке для коробов")).toHaveProperty("value", "3456");
+});
+
+it("does not roll back a successful save when a previous poll returns late", async () => {
+  const session = adminSession();
+  const client = await openPollingPage(session);
+  let finish: (value: typeof editable) => void = () => {
+    throw new Error("poll missing");
+  };
+  const old = new Promise<typeof editable>((resolve) => {
+    finish = resolve;
+  });
+  session.api.getSscc.mockReturnValueOnce(old);
+  const key = officeQueries.officeKeys.sscc;
+  const poll = client.refetchQueries({ queryKey: key });
+  await waitFor(() => expect(session.api.getSscc).toHaveBeenCalledTimes(2));
+  type("Цифра расширения короба", "2");
+  const saved = { ...editable, extensionsRev: 8, extensions: { box: 2, pallet: 1 } };
+  session.api.putSsccExtensions.mockResolvedValue(saved);
+  fireEvent.click(screen.getByRole("button", { name: "Сохранить цифры" }));
+  await waitFor(() => expect(client.getQueryData(key)).toEqual(saved));
+  await act(async () => {
+    finish(editable);
+    await poll;
+  });
+  expect(client.getQueryData(key)).toEqual(saved);
 });

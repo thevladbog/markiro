@@ -702,7 +702,7 @@ pub(crate) async fn validate_close_serial(
     let issued: Option<(String, u8)> = sqlx::query_as(
         "SELECT b.issuer_prefix, b.extension FROM sscc_blocks b \
          JOIN sscc_counters c USING (issuer_prefix, extension) \
-         WHERE b.id = ? AND b.device_id = ? AND c.pallet_used = 1",
+         WHERE b.id = ? AND b.device_id = ? AND (c.pallet_used = 1 OR b.recovered_role_unknown = 1)",
     )
     .bind(block_id)
     .bind(device_id)

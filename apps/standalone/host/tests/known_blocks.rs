@@ -708,3 +708,91 @@ async fn a_pallet_block_raises_the_pallet_counter_and_leaves_the_box_counter() {
     assert_eq!(pallets(&admin).await, i64::try_from(from).unwrap() + 20);
     assert_eq!(box_counter(&admin).await, boxes);
 }
+
+#[tokio::test]
+async fn after_unreadable_history_a_known_prefix_recovers_an_unseen_digit_safely() {
+    let admin = admin().await;
+    restored(&admin).await;
+    sqlx::query("UPDATE sscc_counters SET history_incomplete=1 WHERE issuer_prefix=?")
+        .bind(PREFIX)
+        .execute(&admin.app.state.pool)
+        .await
+        .unwrap();
+    let lost = block(LOST, PREFIX, 3, 0, 199);
+    let (status, body) = send(
+        &admin,
+        &admin.key,
+        vec![
+            lost.clone(),
+            block(OTHER, PREFIX, 3, 190, 250),
+            block(
+                "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+                "460068299",
+                3,
+                1,
+                10,
+            ),
+            block("2a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", PREFIX, 4, 10, 9),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["results"][0]["outcome"], "registered");
+    assert_eq!(body["results"][1]["code"], "block_overlap");
+    assert_eq!(body["results"][2]["code"], "prefix_unknown");
+    assert_eq!(body["results"][3]["code"], "range_invalid");
+    let (next, recovered, pallet): (i64,bool,bool) = sqlx::query_as("SELECT next_serial,recovered_role_unknown,pallet_used FROM sscc_blocks JOIN sscc_counters USING(issuer_prefix,extension) WHERE id=?")
+        .bind(LOST).fetch_one(&admin.app.state.pool).await.unwrap();
+    assert_eq!((next, recovered, pallet), (100_000, true, false));
+    assert_eq!(
+        send(&admin, &admin.key, vec![lost]).await.1["results"][0]["outcome"],
+        "known"
+    );
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sscc_counters WHERE extension=4")
+        .fetch_one(&admin.app.state.pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[tokio::test]
+async fn a_warehouse_close_survives_the_loss_of_the_digit_assignment() {
+    use support::app::{instant, pair_handheld, shift_setup};
+    use support::handheld::{
+        accepted, added, box_sscc, closed_boxes, event, opened, product_of, receipts_of, PALLET_A,
+    };
+    let admin = admin().await;
+    let setup = shift_setup(&admin).await;
+    closed_boxes(&admin, &setup, 1).await;
+    let key = pair_handheld(&admin).await;
+    sqlx::query("UPDATE site SET restore_epoch='restore'")
+        .execute(&admin.app.state.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE sscc_counters SET history_incomplete=1")
+        .execute(&admin.app.state.pool)
+        .await
+        .unwrap();
+    let (_, response) = send(&admin, &key, vec![block(LOST, PREFIX, 3, 0, 199)]).await;
+    assert_eq!(
+        response["results"][0]["outcome"], "registered",
+        "{response}"
+    );
+    let sscc = markiro_proto::office_pallet_create::build_sscc(3, PREFIX, 40).unwrap();
+    let batch = [
+        opened(1, PALLET_A, product_of(&setup), &instant(100, 0)),
+        added(2, PALLET_A, &box_sscc(1500), &instant(101, 0)),
+        event(
+            3,
+            "warehouse_pallet_closed",
+            json!({
+                "palletId": PALLET_A, "sscc": sscc, "blockId": LOST, "serial": 40,
+                "openedAt": instant(100, 0), "closedAt": instant(110, 0), "boxCount": 1
+            }),
+        ),
+    ];
+    assert_eq!(
+        receipts_of(&admin, &key, &batch).await,
+        vec![accepted(1), accepted(2), accepted(3)]
+    );
+}

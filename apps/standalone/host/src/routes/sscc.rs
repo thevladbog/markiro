@@ -300,10 +300,35 @@ pub(crate) async fn ensure_counters(
     rev: i64,
 ) -> Result<(), ApiError> {
     for (digit, is_pallet) in [(pair.box_digit, false), (pair.pallet, true)] {
-        let start = i64::from(!is_pallet);
-        let changed = sqlx::query(
-            "INSERT INTO sscc_counters(issuer_prefix,extension,next_serial,rev,pallet_used)
-            VALUES (?1,?2,?3,?4,?5) ON CONFLICT(issuer_prefix,extension) DO UPDATE
+        ensure_counter(conn, prefix, digit, is_pallet, rev).await?;
+    }
+    Ok(())
+}
+
+/// Keep the recovery margin even when a digit did not exist in the backup.
+/// An existing counter never restarts, including after a change of role.
+pub(crate) async fn ensure_counter(
+    conn: &mut SqliteConnection,
+    prefix: &str,
+    digit: u8,
+    is_pallet: bool,
+    rev: i64,
+) -> Result<(), ApiError> {
+    let incomplete: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sscc_counters WHERE issuer_prefix=? AND history_incomplete=1)",
+    )
+    .bind(prefix)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(ApiError::internal)?;
+    let start = if incomplete {
+        crate::restore::unread_sscc_floor(0).min(validate::serial_capacity(prefix) as i64)
+    } else {
+        i64::from(!is_pallet)
+    };
+    let changed = sqlx::query(
+            "INSERT INTO sscc_counters(issuer_prefix,extension,next_serial,rev,pallet_used,history_incomplete)
+            VALUES (?1,?2,?3,?4,?5,?6) ON CONFLICT(issuer_prefix,extension) DO UPDATE
             SET pallet_used=1 WHERE excluded.pallet_used=1 AND pallet_used=0",
         )
         .bind(prefix)
@@ -311,14 +336,14 @@ pub(crate) async fn ensure_counters(
         .bind(start)
         .bind(rev)
         .bind(is_pallet)
+        .bind(incomplete)
         .execute(&mut *conn)
         .await
         .map_err(ApiError::internal)?;
-        // Existing counters already advanced during history import. Avoid scanning
-        // all imported labels on unrelated organization edits.
-        if changed.rows_affected() != 0 {
-            super::cloud_history::advance_sscc_counter(conn, rev, prefix, i64::from(digit)).await?;
-        }
+    // Existing counters already advanced during history import. Avoid scanning
+    // all imported labels on unrelated organization edits.
+    if changed.rows_affected() != 0 {
+        super::cloud_history::advance_sscc_counter(conn, rev, prefix, i64::from(digit)).await?;
     }
     Ok(())
 }
@@ -354,9 +379,14 @@ pub async fn put_extensions(
             before.extensions_rev.unwrap_or_default(),
         ));
     }
-    if before.extensions == Some(pair) {
+    let previous = before.extensions.unwrap_or_default();
+    let Some(mut details) = audit::update_details(&[
+        ("box", json!(previous.box_digit), json!(pair.box_digit)),
+        ("pallet", json!(previous.pallet), json!(pair.pallet)),
+    ]) else {
         return Ok(Json(before));
-    }
+    };
+    details["issuerPrefix"] = json!(before.current_issuer_prefix);
     let rev = next_revision(&mut tx).await.map_err(ApiError::internal)?;
     ensure_counters(&mut tx, &before.current_issuer_prefix, pair, rev).await?;
     sqlx::query("UPDATE org_profile SET box_extension=?, pallet_extension=?, rev=? WHERE id=1")
@@ -375,11 +405,7 @@ pub async fn put_extensions(
             target_type: Some("org_profile"),
             target_id: Some("1"),
             outcome: Outcome::Ok,
-            details: json!({
-                "before": before.extensions,
-                "after": pair,
-                "issuerPrefix": before.current_issuer_prefix
-            }),
+            details,
         },
     )
     .await

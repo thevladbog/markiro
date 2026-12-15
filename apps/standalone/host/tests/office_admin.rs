@@ -1138,5 +1138,5 @@ async fn changing_extensions_audits_the_organization_once() {
         assert_eq!(status, StatusCode::OK, "{result}");
     }
     assert_audit(&admin,"sscc.extensions.update","org_profile","1",
-        json!({"before":{"box":0,"pallet":1},"after":{"box":2,"pallet":3},"issuerPrefix":"460068200"})).await;
+        json!({"changed":["box","pallet"],"box":{"from":0,"to":2},"pallet":{"from":1,"to":3},"issuerPrefix":"460068200"})).await;
 }

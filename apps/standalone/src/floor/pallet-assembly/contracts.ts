@@ -72,6 +72,7 @@ export type AddPalletBoxResult =
       kind:
         | "duplicate"
         | "unknown_box"
+        | "palletCode"
         | "removed_box"
         | "different_product"
         | "unknown_product"

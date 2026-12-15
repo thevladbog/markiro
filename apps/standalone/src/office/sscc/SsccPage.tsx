@@ -67,7 +67,18 @@ function SsccContent() {
   const [saved, setSaved] = useState<"counter" | "blocks" | "extensions" | null>(null);
 
   if (sscc.isPending) return <PageLoading />;
-  if (sscc.isError) return <LoadError error={sscc.error} onRetry={() => void sscc.refetch()} />;
+  const failure = sscc.isError ? (
+    <LoadError error={sscc.error} onRetry={() => void sscc.refetch()} />
+  ) : null;
+  if (sscc.data === undefined) return failure;
+
+  // A read already in flight can contain the revision from before the write.
+  function publish(
+    update: SsccState | ((current: SsccState | undefined) => SsccState | undefined),
+  ) {
+    void queryClient.cancelQueries({ queryKey: officeKeys.sscc, exact: true });
+    queryClient.setQueryData<SsccState>(officeKeys.sscc, update);
+  }
 
   const state = sscc.data;
   const kindOf = (counter: SsccCounter) =>
@@ -147,6 +158,7 @@ function SsccContent() {
 
   return (
     <>
+      {failure}
       {state.extensions && state.extensionsRev !== undefined && (
         <Card title={t("office.sscc.extensionsTitle")} titleAs="h2">
           {saved === "extensions" && <Alert tone="ok">{t("office.common.saved")}</Alert>}
@@ -163,7 +175,7 @@ function SsccContent() {
               onReload={() => void sscc.refetch()}
               onSubmitStart={() => setSaved(null)}
               onSaved={(next) => {
-                queryClient.setQueryData(officeKeys.sscc, next);
+                publish(next);
                 setSaved("extensions");
               }}
             />
@@ -208,7 +220,7 @@ function SsccContent() {
             key={state.blockSizesRev}
             state={state}
             onSaved={(next) => {
-              queryClient.setQueryData(officeKeys.sscc, next);
+              publish(next);
               setSaved("blocks");
             }}
             onSubmitStart={() => setSaved(null)}
@@ -243,9 +255,7 @@ function SsccContent() {
           extensions={state.extensions}
           onClose={() => setEditing(null)}
           onSaved={(updated) => {
-            queryClient.setQueryData<SsccState>(officeKeys.sscc, (current) =>
-              current ? replaceCounter(current, updated) : current,
-            );
+            publish((current) => (current ? replaceCounter(current, updated) : current));
             setEditing(null);
             setSaved("counter");
           }}

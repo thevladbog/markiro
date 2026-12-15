@@ -223,7 +223,17 @@ export function createPalletAssemblyStore(context: PalletAssemblyContext): Palle
         [...owner, sscc],
         registryRow,
       );
-      if (cached === undefined) return { kind: "unknown_box" };
+      if (cached === undefined) {
+        // Only a registry miss needs the reverse lookup. A box can carry any digit.
+        const [pallet] = await local.query(
+          "SELECT 1 AS n FROM floor_pallets WHERE host_id=? AND device_id=? AND sscc=? " +
+            "UNION ALL SELECT 1 FROM pallet_assembly_pallets WHERE host_id=? AND device_id=? AND sscc=? " +
+            "UNION ALL SELECT 1 FROM pallet_registry_boxes WHERE host_id=? AND device_id=? AND json_extract(payload,'$.palletSscc')=? LIMIT 1",
+          [...owner, sscc, ...owner, sscc, ...owner, sscc],
+          z.object({ n: z.number() }),
+        );
+        return { kind: pallet === undefined ? "unknown_box" : "palletCode" };
+      }
       const box = boxRegistryItemSchema.parse(JSON.parse(cached.payload));
       if (box.kind === "remove") return { kind: "removed_box" };
       if (box.closedAt === undefined || box.productId === undefined) return { kind: "unknown_box" };

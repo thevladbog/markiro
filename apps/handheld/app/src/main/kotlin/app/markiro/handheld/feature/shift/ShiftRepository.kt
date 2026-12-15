@@ -257,8 +257,9 @@ class ShiftRepository(
         db.recovery.commit {
             // Keep the extension pair with the downloaded bundle, including offline restarts.
             val digits = MetaStore(db)
-            bundle.sscc?.let { digits.put(MetaStore.boxExtension(shiftId), it.extensionDigit.toString()) }
-            bundle.palletSscc?.let { digits.put(MetaStore.palletExtension(shiftId), it.extensionDigit.toString()) }
+            val frozen = bundle.hostSscc
+            (frozen?.box ?: bundle.sscc?.extensionDigit)?.let { digits.put(MetaStore.boxExtension(shiftId), it.toString()) }
+            (frozen?.pallet ?: bundle.palletSscc?.extensionDigit)?.let { digits.put(MetaStore.palletExtension(shiftId), it.toString()) }
             app.markiro.handheld.core.replacement.ReplacementReadiness(db).requireAdmission("shift", shiftId)
             if(cached?.enteredAt == null) db.grants.start(TaskKind.SHIFT,shiftId,"shift.enter:$shiftId")
             db.shiftDao().upsert(
@@ -272,7 +273,7 @@ class ShiftRepository(
                     palletLabelTemplateSpec = bundle.palletLabelTemplate?.spec?.toString(),
                     shelfLifeDays = bundle.product.shelfLifeDays,
                     egaisCode = bundle.product.egaisCode,
-                    ssccIssuerPrefix = bundle.sscc?.issuerPrefix,
+                    ssccIssuerPrefix = frozen?.issuerPrefix ?: bundle.sscc?.issuerPrefix,
                     ssccIssuerProblem = bundle.ssccIssuerProblem,
                     duplicateVerification = bundle.shift.validationPrint.verification,
                     duplicateTemplate = bundle.shift.validationPrint.snapshot?.spec?.toString(),

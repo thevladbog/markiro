@@ -21,6 +21,7 @@ import app.markiro.handheld.core.network.PalletLabelTemplatesDto
 import app.markiro.handheld.core.network.BundleSsccDto
 import app.markiro.handheld.core.network.OperatorDto
 import app.markiro.handheld.core.network.RosterResponse
+import app.markiro.handheld.core.network.FrozenSscc
 import app.markiro.handheld.core.network.ShiftBundleDto
 import app.markiro.handheld.core.network.ShiftDto
 import app.markiro.handheld.core.network.ShiftEntryRequest
@@ -124,6 +125,7 @@ class HostBackend(
             product = snapshot.product.toBundleProduct(),
             boxLabelTemplate = snapshot.boxTemplate.toBundleTemplate(),
             palletLabelTemplate = snapshot.palletTemplate?.toBundleTemplate(),
+            hostSscc = FrozenSscc(prefix, box, pallet),
             sscc = heldBlock(prefix, box),
             palletSscc = if (entered.palletsEnabled) heldBlock(prefix, pallet) else null,
         )
