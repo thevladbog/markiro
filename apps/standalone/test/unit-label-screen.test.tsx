@@ -1168,6 +1168,7 @@ describe("the entry", () => {
         "multi-station-v1",
         "lot-number",
         "set-assembly-v1",
+        "sscc-extensions-v1",
       ],
     });
   });

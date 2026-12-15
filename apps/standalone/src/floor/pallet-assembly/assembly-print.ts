@@ -20,13 +20,18 @@ import {
 } from "../warehouse/warehouse-templates.js";
 import type { PalletAssemblyPallet, PalletAssemblyStore } from "./contracts.js";
 
-const glnRow = z.object({ gln: z.string().nullable() });
+const glnRow = z.object({
+  gln: z.string().nullable(),
+  pallet_extension: z.number().int().min(0).max(9),
+});
 const preferenceRow = z.object({ default_pallet_template_id: z.string().nullable() });
 
-export async function assemblyIssuerPrefix(local: LocalExecutor): Promise<string | null> {
-  const [org] = await local.query("SELECT gln FROM ref_org", [], glnRow);
+export async function assemblyIssuer(local: LocalExecutor) {
+  const [org] = await local.query("SELECT gln,pallet_extension FROM ref_org", [], glnRow);
   const gln = org?.gln;
-  return gln != null && THIRTEEN_DIGITS.test(gln) ? issuerPrefix(gln) : null;
+  return org && gln != null && THIRTEEN_DIGITS.test(gln)
+    ? { prefix: issuerPrefix(gln), digit: org.pallet_extension }
+    : null;
 }
 
 export async function assemblyTemplate(

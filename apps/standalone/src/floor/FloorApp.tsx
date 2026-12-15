@@ -62,11 +62,11 @@ import { useScannerIndicator } from "./scanner-indicator.js";
 import { WarehouseScreen } from "./warehouse/WarehouseScreen.js";
 import { WarehouseOperations } from "./warehouse/WarehouseOperations.js";
 import { PalletAssemblyScreen } from "./pallet-assembly/PalletAssemblyScreen.js";
-import { assemblyIssuerPrefix } from "./pallet-assembly/assembly-print.js";
+import { assemblyIssuer } from "./pallet-assembly/assembly-print.js";
 import { createPalletAssemblyStore } from "./pallet-assembly/store.js";
 import { applyPalletRegistryPage, readPalletRegistryState } from "./pallet-assembly/registry.js";
 import { syncPalletBoxRegistry } from "./pallet-assembly/registry-sync.js";
-import { PALLET_EXTENSION } from "./pallets/pallets.js";
+
 import { createBlockSupply } from "./work/block-supply.js";
 import { SetWorkScreen } from "./work/SetWorkScreen.js";
 import { WorkScreen, type WorkScreenProps } from "./work/WorkScreen.js";
@@ -572,16 +572,16 @@ export function FloorApp({
 
     async function topUp() {
       if (!active()) return;
-      const prefix = await assemblyIssuerPrefix(local);
-      if (prefix === null || !active()) return;
+      const issuer = await assemblyIssuer(local);
+      if (issuer === null || !active()) return;
       const registry = await readPalletRegistryState(local, palletPairing);
       if (registry?.canOpenPallets !== true || !active()) return;
       await createBlockSupply({
         local,
         pairing: palletPairing,
-        issuerPrefix: prefix,
+        issuerPrefix: issuer.prefix,
         mode: "aggregation",
-        extension: PALLET_EXTENSION,
+        extension: issuer.digit,
         online: active,
         requestBlock,
         onHostError: hostError,

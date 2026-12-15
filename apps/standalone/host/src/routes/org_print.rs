@@ -16,12 +16,13 @@ pub async fn org_print(
     _device: AskingDevice,
 ) -> Result<Json<OrgPrint>, ApiError> {
     let mut conn = state.pool.acquire().await.map_err(ApiError::internal)?;
-    let profile: Option<(String, Option<String>, String)> =
-        sqlx::query_as("SELECT name, inn, gln FROM org_profile WHERE id = 1")
-            .fetch_optional(&mut *conn)
-            .await
-            .map_err(ApiError::internal)?;
-    let (name, inn, gln) =
+    let profile: Option<(String, Option<String>, String, u8, u8)> = sqlx::query_as(
+        "SELECT name, inn, gln, box_extension, pallet_extension FROM org_profile WHERE id = 1",
+    )
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(ApiError::internal)?;
+    let (name, inn, gln, box_digit, pallet) =
         profile.ok_or_else(|| ApiError::not_found("the host is not initialized"))?;
     let own_logo = crate::license::gate::custom_branding(&state, &mut conn).await?;
     let logo = if own_logo {
@@ -36,6 +37,7 @@ pub async fn org_print(
         None
     };
     Ok(Json(OrgPrint {
+        sscc_extensions: markiro_proto::SsccExtensions { box_digit, pallet }.custom(),
         name,
         inn,
         issuer_prefix: crate::validate::issuer_prefix(&gln).to_owned(),

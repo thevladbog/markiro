@@ -13,7 +13,7 @@ use crate::{
     validate,
 };
 use axum::{extract::State, http::StatusCode, Json};
-use markiro_proto::office_pallet_create::{build_pallet_sscc, normalize_sscc, MAX_PALLET_BOXES};
+use markiro_proto::office_pallet_create::{build_sscc, normalize_sscc, MAX_PALLET_BOXES};
 use markiro_proto::{
     OfficePalletCreate, OfficePalletCreated, OfficePalletInputError, OfficePalletValidate,
     OfficePalletValidation,
@@ -72,10 +72,9 @@ async fn inspect(
             continue;
         }
         match normalize_sscc(raw) {
-            Some(sscc) if sscc.starts_with('0') => {
+            Some(sscc) => {
                 seen.entry(sscc).or_default().push(i + 1);
             }
-            Some(sscc) => errors.push(input_error(i + 1, "not_box", Some(&sscc), None)),
             None => errors.push(input_error(i + 1, "invalid_sscc", None, None)),
         }
     }
@@ -104,7 +103,21 @@ async fn inspect(
              FROM boxes b JOIN shifts sh ON sh.id=b.shift_id JOIN products pr ON pr.id=sh.product_id WHERE b.sscc=?")
             .bind(&sscc).fetch_optional(&mut *conn).await.map_err(ApiError::internal)?;
         let Some(row) = row else {
-            errors.push(input_error(line, "not_found", Some(&sscc), None));
+            // The first digit alone cannot distinguish historic boxes from pallets.
+            let pallet: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM pallets WHERE sscc = ?1 \
+                 UNION ALL SELECT 1 FROM warehouse_pallets WHERE sscc = ?1)",
+            )
+            .bind(&sscc)
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(ApiError::internal)?;
+            errors.push(input_error(
+                line,
+                if pallet { "not_box" } else { "not_found" },
+                Some(&sscc),
+                None,
+            ));
             continue;
         };
         let occupied = row
@@ -244,31 +257,37 @@ pub async fn create(
         ));
     }
     let prefix = validate::issuer_prefix(&gln);
+    let digit = super::sscc::digits(&mut tx).await?.pallet;
     let serial: Option<i64> = sqlx::query_scalar(
-        "SELECT next_serial FROM sscc_counters WHERE issuer_prefix=? AND extension=1",
+        "SELECT next_serial FROM sscc_counters WHERE issuer_prefix=? AND extension=?",
     )
     .bind(prefix)
+    .bind(digit)
     .fetch_optional(&mut *tx)
     .await
     .map_err(ApiError::internal)?;
     let serial = serial.ok_or_else(|| {
         ApiError::conflict("org_gln_missing", "configure the pallet SSCC counter")
     })?;
-    let sscc = build_pallet_sscc(prefix, u64::try_from(serial).map_err(ApiError::internal)?)
-        .ok_or_else(|| {
-            ApiError::new(
-                StatusCode::CONFLICT,
-                markiro_proto::codes::SSCC_EXHAUSTED,
-                "no pallet SSCC serial is left",
-            )
-        })?;
+    let sscc = build_sscc(
+        digit,
+        prefix,
+        u64::try_from(serial).map_err(ApiError::internal)?,
+    )
+    .ok_or_else(|| {
+        ApiError::new(
+            StatusCode::CONFLICT,
+            markiro_proto::codes::SSCC_EXHAUSTED,
+            "no pallet SSCC serial is left",
+        )
+    })?;
     if crate::cloud_history::reserved_sscc(&mut tx, &sscc).await? {
         return Err(ApiError::conflict(
             "sscc_reserved",
             "this SSCC is reserved by imported history",
         ));
     }
-    let collision:Option<i64>=sqlx::query_scalar("SELECT 1 FROM pallets WHERE sscc=?1 UNION ALL SELECT 1 FROM warehouse_pallets WHERE sscc=?1").bind(&sscc).fetch_optional(&mut *tx).await.map_err(ApiError::internal)?;
+    let collision:Option<i64>=sqlx::query_scalar("SELECT 1 FROM boxes WHERE sscc=?1 UNION ALL SELECT 1 FROM pallets WHERE sscc=?1 UNION ALL SELECT 1 FROM warehouse_pallets WHERE sscc=?1").bind(&sscc).fetch_optional(&mut *tx).await.map_err(ApiError::internal)?;
     if collision.is_some() {
         return Err(ApiError::conflict(
             "sscc_reserved",
@@ -280,16 +299,17 @@ pub async fn create(
     let id = uuid::Uuid::new_v4().to_string();
     let block = uuid::Uuid::new_v4().to_string();
     sqlx::query(
-        "UPDATE sscc_counters SET next_serial=?,rev=? WHERE issuer_prefix=? AND extension=1",
+        "UPDATE sscc_counters SET next_serial=?,rev=? WHERE issuer_prefix=? AND extension=?",
     )
     .bind(serial + 1)
     .bind(rev)
     .bind(prefix)
+    .bind(digit)
     .execute(&mut *tx)
     .await
     .map_err(ApiError::internal)?;
-    sqlx::query("INSERT INTO sscc_blocks(id,issuer_prefix,extension,device_id,request_id,from_serial,to_serial,consumed_through,issued_at) VALUES(?,?,1,?,?,?,?,?,?)")
-        .bind(&block).bind(prefix).bind(&context.device_id).bind(uuid::Uuid::new_v4().to_string()).bind(serial).bind(serial).bind(serial).bind(&at).execute(&mut *tx).await.map_err(ApiError::internal)?;
+    sqlx::query("INSERT INTO sscc_blocks(id,issuer_prefix,extension,device_id,request_id,from_serial,to_serial,consumed_through,issued_at) VALUES(?,?,?,?,?,?,?,?,?)")
+        .bind(&block).bind(prefix).bind(digit).bind(&context.device_id).bind(uuid::Uuid::new_v4().to_string()).bind(serial).bind(serial).bind(serial).bind(&at).execute(&mut *tx).await.map_err(ApiError::internal)?;
     sqlx::query("INSERT INTO warehouse_pallets(id,device_id,product_id,gtin14,opened_at,closed_at,sscc,block_id,serial,box_count_reported,received_at,source,created_by_user_id,creation_request_id,creation_hash) VALUES(?,?,?,?,?,?,?,?,?,?,?,'cabinet',?,?,?)")
         .bind(&id).bind(&context.device_id).bind(product).bind(gtin).bind(&at).bind(&at).bind(&sscc).bind(&block).bind(serial).bind(i64::from(checked.boxes)).bind(&at).bind(&context.user.id).bind(&body.request_id).bind(hash).execute(&mut *tx).await.map_err(ApiError::internal)?;
     for code in canonical {

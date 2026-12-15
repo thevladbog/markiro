@@ -3,6 +3,7 @@ package app.markiro.handheld.core.backend
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.markiro.handheld.core.box.ServerRange
 import app.markiro.handheld.core.box.SsccPool
 import app.markiro.handheld.core.host.HostBlockSupplier
 import app.markiro.handheld.core.host.HostCalls
@@ -21,7 +22,9 @@ import app.markiro.handheld.core.storage.HandheldDatabase
 import app.markiro.handheld.core.storage.HostPairing
 import app.markiro.handheld.core.storage.InMemoryCredentialStore
 import app.markiro.handheld.core.storage.MetaStore
+import app.markiro.handheld.feature.shift.EnterResult
 import app.markiro.handheld.feature.shift.ShiftEntityFixtures
+import app.markiro.handheld.feature.shift.ShiftRepository
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -108,6 +111,44 @@ class HostBackendShiftsTest {
     }
 
     private fun oneShift(): String = Json.parseToJsonElement(fixture(participants)).jsonObject.getValue("shifts").jsonArray[0].toString()
+
+    @Test fun aReplayedExhaustedPalletBlockKeepsTheFrozenDigitInsteadOfUsingAnOldRange() = runTest {
+        val shift = fixture("device-shift-entered-pallets.json").replace("\"issuerPrefix\":", "\"ssccExtensions\":{\"box\":2,\"pallet\":3},\"issuerPrefix\":")
+        val pool = SsccPool(db)
+        val prefix = "460068200"
+        pool.addRange(ServerRange(prefix, 1, 1, 10, null))
+        pool.addRange(ServerRange(prefix, 3, 40, 239, 239))
+        val routes = Routes(mutableMapOf(
+            shiftPath to ArrayDeque(listOf(ok(shift))),
+            "/v1/device/sscc/blocks" to ArrayDeque(listOf(
+                ok(block0.replace("\"extension\":0", "\"extension\":2")),
+                ok(block1.replace("\"extension\":1", "\"extension\":3")),
+            )),
+        ))
+        val repo = ShiftRepository(backend(routes), db, Json, pool)
+        assertEquals(EnterResult.Ok, repo.enter(id))
+        val restarted = SsccPool(db)
+        assertEquals(2, restarted.boxDigit(id))
+        assertEquals(3, restarted.palletDigit(id))
+        assertNull(restarted.burn(prefix, restarted.palletDigit(id)))
+        assertEquals(10L, restarted.remaining(prefix, 1))
+    }
+
+    @Test fun customSsccDigitsAreRequestedFromTheFrozenShift() = runTest {
+        val shift = fixture("device-shift-entered-pallets.json").replace("\"issuerPrefix\":", "\"ssccExtensions\":{\"box\":2,\"pallet\":3},\"issuerPrefix\":")
+        val routes = Routes(mutableMapOf(
+            shiftPath to ArrayDeque(listOf(ok(shift))),
+            "/v1/device/sscc/blocks" to ArrayDeque(listOf(
+                ok(block0.replace("\"extension\":0", "\"extension\":2")),
+                ok(block1.replace("\"extension\":1", "\"extension\":3")),
+            )),
+        ))
+        val host = backend(routes)
+        val bundle = host.bundle(id)
+        assertEquals(2, bundle.sscc?.extensionDigit)
+        assertEquals(3, bundle.palletSscc?.extensionDigit)
+        assertEquals(listOf("2","3"), routes.posts.drop(1).map { Json.parseToJsonElement(it.second).jsonObject["extension"].toString() })
+    }
 
     @Test fun enteringAShiftCachesPrintBrandingWithoutPalletBootstrap() = runTest {
         val org = """{"name":"Factory","issuerPrefix":"1234567","logo":{"width":8,"height":1,"pixelsBase64":"gA=="}}"""

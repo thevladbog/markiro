@@ -396,3 +396,29 @@ async fn office_creation_freezes_the_common_box_lot_for_its_document() {
     assert_eq!(status, StatusCode::OK, "{detail}");
     assert_eq!(detail["lotNumber"], "0042Бк07A");
 }
+
+#[tokio::test]
+async fn office_pallet_uses_current_digit_with_boxes_from_a_closed_shift() {
+    let (admin, codes) = fixture(2).await;
+    let active: Vec<String> = sqlx::query_scalar("SELECT id FROM shifts WHERE status='active'")
+        .fetch_all(&admin.app.state.pool)
+        .await
+        .unwrap();
+    for shift in active {
+        support::app::close_from_office(&admin, &shift, "Завершение смены").await;
+    }
+    let (_, state) = admin.call("GET", "/v1/office/sscc", None).await;
+    let (status, changed) = admin
+        .call(
+            "PUT",
+            "/v1/office/sscc/extensions",
+            Some(json!({"box":2,"pallet":3,"expectedRev":state["extensionsRev"]})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    let (status, created) = create(&admin, &uuid::Uuid::new_v4().to_string(), &codes).await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let sscc = created["sscc"].as_str().unwrap();
+    assert!(sscc.starts_with('3'));
+    assert_eq!(checked(&sscc[..17]), sscc);
+}

@@ -3066,7 +3066,12 @@ async fn the_pallet_tables_refuse_the_rows_no_fact_may_leave() {
     let device = format!("'{}'", station_id(&admin).await);
     let (colleague, _) = pair_device(&admin.app, "station").await;
     let colleague = format!("'{colleague}'");
-    for (extension, request) in [(1, "pallet-block"), (0, "box-block")] {
+    taken(&admin, "INSERT INTO sscc_counters (issuer_prefix,extension,next_serial,rev,pallet_used) VALUES ('460068200',3,200,1,1)").await;
+    for (extension, request) in [
+        (1, "pallet-block"),
+        (0, "box-block"),
+        (3, "other-pallet-block"),
+    ] {
         taken(
             &admin,
             &format!(
@@ -3180,10 +3185,11 @@ async fn the_pallet_tables_refuse_the_rows_no_fact_may_leave() {
             ],
             check,
         ),
-        // The SSCC of a pallet: 18 digits, the extension 1 first.
+        // A pallet SSCC needs 18 digits and must match its block.
         (20, vec![("sscc", "'14600682000000020'")], check),
         (21, vec![("sscc", "'1460068200000000211'")], check),
         (22, vec![("sscc", "'046006820000000022'")], check),
+        (30, vec![("block_id", "'box-block'")], check),
         // One SSCC is one pallet; one serial of a block is one label.
         (
             23,
@@ -3224,7 +3230,14 @@ async fn the_pallet_tables_refuse_the_rows_no_fact_may_leave() {
     // pair, and the SSCC of an open pallet may not be set without the rest.
     taken(
         &admin,
-        &pallet(6, &[("block_id", "'box-block'"), ("serial", "1")]),
+        &pallet(
+            6,
+            &[
+                ("block_id", "'other-pallet-block'"),
+                ("serial", "1"),
+                ("sscc", "'346006820000000014'"),
+            ],
+        ),
     )
     .await;
     refused(

@@ -72,6 +72,7 @@ export type AddPalletBoxResult =
       kind:
         | "duplicate"
         | "unknown_box"
+        | "palletCode"
         | "removed_box"
         | "different_product"
         | "unknown_product"
@@ -97,6 +98,7 @@ export interface PalletAssemblyStore {
     issuerPrefix: string,
     template: LabelTemplateSpec,
     expectedBoxSsccs?: readonly string[],
+    extension?: number,
   ): Promise<CloseAssemblyPalletResult>;
   startPrint(
     palletId: string,

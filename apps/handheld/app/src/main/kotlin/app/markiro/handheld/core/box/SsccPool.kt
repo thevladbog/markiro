@@ -1,6 +1,7 @@
 package app.markiro.handheld.core.box
 
 import app.markiro.handheld.core.storage.HandheldDatabase
+import app.markiro.handheld.core.storage.MetaStore
 import app.markiro.handheld.core.storage.SsccRangeEntity
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -106,6 +107,14 @@ class SsccPool(private val db: HandheldDatabase) {
 
     suspend fun remaining(issuerPrefix: String, extensionDigit: Int): Long =
         db.ssccPoolDao().remaining(issuerPrefix, extensionDigit)
+
+    suspend fun boxDigit(shiftId: String): Int =
+        db.metaDao().get(MetaStore.boxExtension(shiftId))?.toInt() ?: BOX_EXTENSION_DIGIT
+
+    suspend fun palletDigit(shiftId: String?): Int {
+        val key = if (shiftId == null) MetaStore.WAREHOUSE_EXTENSION else MetaStore.palletExtension(shiftId)
+        return db.metaDao().get(key)?.toInt() ?: PALLET_EXTENSION_DIGIT
+    }
 
     companion object {
         /** Boxes. Pallets use 1, and the two must never mix in one range. */

@@ -61,8 +61,7 @@ export function inspectPalletInput(text: string) {
       const lines = seen.get(scan.sscc) ?? [];
       lines.push(index + 1);
       seen.set(scan.sscc, lines);
-      if (!scan.sscc.startsWith("0"))
-        errors.push({ line: index + 1, code: "not_box", sscc: scan.sscc, palletId: null });
+      // The registry knows the type even after an extension was reassigned.
     }
   });
   for (const [sscc, lines] of seen) {

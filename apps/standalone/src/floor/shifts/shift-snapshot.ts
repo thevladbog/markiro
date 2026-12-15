@@ -21,6 +21,7 @@ export interface CheckedSnapshot {
   product: ShiftSnapshot["product"];
   boxTemplate: SnapshotTemplate;
   issuerPrefix: string;
+  ssccExtensions?: ShiftSnapshot["ssccExtensions"];
   counterpartyName: string | null;
   lotNumber?: string;
   /** The pallet layout of a shift with pallets (plan ПЛ-Ц); `null` — a shift without. */
@@ -167,6 +168,7 @@ export function checkShiftSnapshot(raw: unknown, palletsEnabled = false): Snapsh
       product,
       boxTemplate: box,
       issuerPrefix,
+      ...(parsed.data.ssccExtensions ? { ssccExtensions: parsed.data.ssccExtensions } : {}),
       counterpartyName,
       ...(parsed.data.lotNumber == null ? {} : { lotNumber: parsed.data.lotNumber }),
       palletTemplate: palletsEnabled ? pallet : null,

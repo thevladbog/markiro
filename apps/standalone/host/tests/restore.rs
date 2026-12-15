@@ -505,6 +505,12 @@ async fn an_unreadable_current_database_leaves_the_margins_over_the_copy() {
         b"what is left of a dead disk"
     );
     let pool = reopen(&paths).await;
+    let incomplete: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM sscc_counters WHERE history_incomplete=1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(incomplete, 2);
     // The copy's highest numbers are 1500 and 40: 100 000 above each, rounded
     // up to the next 10 000.
     assert_eq!(
@@ -3303,4 +3309,42 @@ async fn a_copy_before_an_upgrade_carries_the_license_loaded_after_it() {
         .unwrap();
     assert_eq!(files, [(support::license::license_id(1), 1)]);
     assert_eq!(restore_details(&pool).await["licensesCarried"], 1);
+}
+
+#[tokio::test]
+async fn a_restore_preserves_pallet_roles_across_prefixes_and_digit_reassignment() {
+    let admin = admin().await;
+    let (copy_path, _) = copy(&admin.app).await;
+    // The copy knows only 0 and 1. Later, 0 also served as a pallet digit.
+    sqlx::query("UPDATE sscc_counters SET pallet_used=1 WHERE extension=0")
+        .execute(&admin.app.state.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO sscc_counters (issuer_prefix,extension,next_serial,rev,pallet_used)
+        VALUES ('460068200',2,800,3,0), ('460068200',3,600,3,1), ('460068299',1,500,3,1)",
+    )
+    .execute(&admin.app.state.pool)
+    .await
+    .unwrap();
+    let paths = stop(&admin.app).await;
+    restore(&paths, &copy_path, false, at(NOW)).await.unwrap();
+    let pool = reopen(&paths).await;
+    let roles: Vec<(String, i64, bool)> = sqlx::query_as(
+        "SELECT issuer_prefix,extension,pallet_used FROM sscc_counters ORDER BY 1,2",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        roles,
+        [
+            (PREFIX.to_owned(), 0, true),
+            (PREFIX.to_owned(), 1, true),
+            (PREFIX.to_owned(), 2, false),
+            (PREFIX.to_owned(), 3, true),
+            ("460068299".to_owned(), 1, true)
+        ]
+    );
+    close_pool(&pool).await;
 }

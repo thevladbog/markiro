@@ -37,15 +37,16 @@ class BoxSerialTopUp(
         inFlight = scope.launch {
             try {
                 if (!current()) return@launch
-                if (pool.remaining(issuerPrefix, SsccPool.BOX_EXTENSION_DIGIT) <= LOW_WATER) {
+                val digit = pool.boxDigit(shiftId)
+                if (pool.remaining(issuerPrefix, digit) <= LOW_WATER) {
                     val response = request(shiftId)
-                    validate(response)
+                    validate(response, digit)
                     // No HTTP or wait inside this lease. A credential rotation or shift switch
                     // between response and commit leaves the pool completely untouched.
                     db.recovery.commit(generation) {
                         if (!current()) return@commit
                         val liveStarts = response.blocks.map { it.fromSerial }.toSet()
-                        pool.dropRanges(issuerPrefix, SsccPool.BOX_EXTENSION_DIGIT,
+                        pool.dropRanges(issuerPrefix, digit,
                             response.revokedFrom.filterNot { it in liveStarts })
                         response.blocks.forEach { block ->
                             pool.addRange(ServerRange(block.issuerPrefix, block.extensionDigit,
@@ -81,10 +82,10 @@ class BoxSerialTopUp(
             it.status == "active" && it.mode == "aggregation" && it.ssccIssuerPrefix == issuerPrefix
         } == true
 
-    private fun validate(response: BoxSsccTopUpDto) {
+    private fun validate(response: BoxSsccTopUpDto, digit: Int) {
         require(response.revokedFrom.all { it >= 0 })
         response.blocks.forEach { block ->
-            require(block.issuerPrefix == issuerPrefix && block.extensionDigit == SsccPool.BOX_EXTENSION_DIGIT)
+            require(block.issuerPrefix == issuerPrefix && block.extensionDigit == digit)
             require(block.fromSerial >= 0 && block.toSerial >= block.fromSerial)
             require(block.consumedThroughSerial == null || block.consumedThroughSerial in (block.fromSerial - 1)..block.toSerial)
         }

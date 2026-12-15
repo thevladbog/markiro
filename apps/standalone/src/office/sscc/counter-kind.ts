@@ -1,4 +1,4 @@
-import type { SsccCounter } from "../../host/protocol.js";
+import type { SsccCounter, SsccExtensions } from "../../host/protocol.js";
 
 /**
  * Whether a counter has no serial left: the host moves it past its last
@@ -9,9 +9,12 @@ export function isExhausted(counter: Pick<SsccCounter, "nextSerial" | "maxSerial
   return counter.nextSerial > counter.maxSerial;
 }
 
-/** The i18n key naming what a counter numbers: extension 0 boxes, 1 pallets. */
-export function counterKindKey(counter: Pick<SsccCounter, "extension">): string {
-  if (counter.extension === 0) return "office.sscc.kinds.box";
-  if (counter.extension === 1) return "office.sscc.kinds.pallet";
+/** Inactive digits keep their counters for future use. */
+export function counterKindKey(
+  counter: Pick<SsccCounter, "extension">,
+  digits: SsccExtensions = { box: 0, pallet: 1 },
+): string {
+  if (counter.extension === digits.box) return "office.sscc.kinds.box";
+  if (counter.extension === digits.pallet) return "office.sscc.kinds.pallet";
   return "office.sscc.kinds.other";
 }

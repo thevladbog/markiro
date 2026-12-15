@@ -90,6 +90,8 @@ struct Page {
 
 #[derive(sqlx::FromRow)]
 struct OrgFeedRow {
+    box_extension: u8,
+    pallet_extension: u8,
     name: String,
     inn: Option<String>,
     gln: String,
@@ -269,7 +271,7 @@ async fn record(conn: &mut SqliteConnection, key: &Key) -> Result<serde_json::Va
     let value = match key.entity.as_str() {
         entities::ORG_PROFILE => {
             let row: OrgFeedRow = sqlx::query_as(
-                "SELECT name, inn, gln, gs1_prefixes, time_zone, use_lot_numbers, default_box_template_id, \
+                "SELECT name, inn, gln, gs1_prefixes, time_zone, use_lot_numbers, box_extension,pallet_extension,default_box_template_id, \
                  default_pallet_template_id, default_duplicate_template_id \
                  FROM org_profile WHERE id = 1",
             )
@@ -277,6 +279,11 @@ async fn record(conn: &mut SqliteConnection, key: &Key) -> Result<serde_json::Va
             .await
             .map_err(ApiError::internal)?;
             serde_json::to_value(OrgRecord {
+                sscc_extensions: markiro_proto::SsccExtensions {
+                    box_digit: row.box_extension,
+                    pallet: row.pallet_extension,
+                }
+                .custom(),
                 name: row.name,
                 inn: row.inn,
                 gln: row.gln,

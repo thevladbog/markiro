@@ -43,6 +43,11 @@ data class KnownBlockResultDto(val id: String, val outcome: String, val code: St
 data class KnownBlocksResponseDto(val results: List<KnownBlockResultDto>)
 
 @Serializable
+data class SsccExtensionsDto(val box: Int, val pallet: Int) {
+    init { require(box in 0..9 && pallet in 0..9 && box != pallet) }
+}
+
+@Serializable
 data class ShiftSnapshotDto(
     val product: JsonObject,
     val boxTemplate: JsonObject,
@@ -51,6 +56,7 @@ data class ShiftSnapshotDto(
     val palletTemplate: JsonObject? = null,
     val organization: JsonObject? = null,
     val lotNumber: String? = null,
+    val ssccExtensions: SsccExtensionsDto? = null,
 )
 
 /** A device's part in a shift (host protocol 7, `ShiftParticipant`): the strings are the host's, read as they come (`active|left|closed`). */
@@ -126,7 +132,13 @@ data class FactReceiptDto(val id: String? = null, val outcome: String, val code:
 data class FactReceiptsDto(val receipts: List<FactReceiptDto>)
 
 @Serializable
-data class OrgPrintDto(val name: String, val inn: String? = null, val issuerPrefix: String, val logo: JsonElement? = null)
+data class OrgPrintDto(
+    val name: String,
+    val inn: String? = null,
+    val issuerPrefix: String,
+    val logo: JsonElement? = null,
+    val ssccExtensions: SsccExtensionsDto? = null,
+)
 
 @Serializable
 data class ErrorEnvelopeDto(val error: ErrorDto)

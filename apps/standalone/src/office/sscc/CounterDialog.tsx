@@ -7,7 +7,7 @@ import { z } from "zod";
 import { Input } from "@markiro/ui";
 
 import { HostError } from "../../host/client.js";
-import type { SsccCounter } from "../../host/protocol.js";
+import type { SsccCounter, SsccExtensions } from "../../host/protocol.js";
 import { useFieldError, writeFailure, type AlertFailure } from "../form-errors.js";
 import { FormDialog } from "../FormDialog.js";
 import { useOfficeMutation } from "../office-query.js";
@@ -22,6 +22,7 @@ interface CounterValues {
 
 export interface CounterDialogProps {
   counter: SsccCounter;
+  extensions?: SsccExtensions | undefined;
   onClose: () => void;
   onSaved: (counter: SsccCounter) => void;
   /** The counter changed on the host: close and load the counters again. */
@@ -29,7 +30,13 @@ export interface CounterDialogProps {
 }
 
 /** Moves one SSCC counter forward; it never goes back (spec §4.3). */
-export function CounterDialog({ counter, onClose, onSaved, onReload }: CounterDialogProps) {
+export function CounterDialog({
+  counter,
+  extensions,
+  onClose,
+  onSaved,
+  onReload,
+}: CounterDialogProps) {
   const { t } = useTranslation();
   const fieldError = useFieldError();
   // The smallest allowed value: the loaded counter, or the host's newer one.
@@ -63,7 +70,7 @@ export function CounterDialog({ counter, onClose, onSaved, onReload }: CounterDi
     defaultValues: { nextSerial: counter.nextSerial },
   });
   const limits = { min: floor, max: counter.maxSerial };
-  const kind = t(counterKindKey(counter), { extension: counter.extension });
+  const kind = t(counterKindKey(counter, extensions), { extension: counter.extension });
 
   const submit = handleSubmit(async ({ nextSerial }) => {
     setFailure(null);

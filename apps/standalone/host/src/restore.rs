@@ -625,6 +625,8 @@ async fn check_copy(conn: &mut SqliteConnection) -> Result<i64, BoxError> {
 #[derive(Debug, Default, Clone)]
 struct Floors {
     counters: BTreeMap<(String, i64), i64>,
+    pallet_digits: BTreeSet<(String, i64)>,
+    incomplete_prefixes: BTreeSet<String>,
     shift_numbers: BTreeMap<String, i64>,
     /// The last disaggregation document number issued (plan ДЗГ): the
     /// counter's, or the highest number a document holds.
@@ -635,6 +637,8 @@ struct Floors {
 impl Floors {
     /// Every number either knew.
     fn merge(&mut self, other: Floors) {
+        self.pallet_digits.extend(other.pallet_digits);
+        self.incomplete_prefixes.extend(other.incomplete_prefixes);
         for (key, value) in other.counters {
             raise_to(&mut self.counters, key, value);
         }
@@ -802,6 +806,32 @@ async fn read_floors(conn: &mut SqliteConnection) -> Result<Floors, sqlx::Error>
         let rows: Vec<(String, i64, i64)> = sqlx::query_as(source).fetch_all(&mut *conn).await?;
         for (prefix, extension, floor) in rows {
             raise_to(&mut floors.counters, (prefix, extension), floor);
+        }
+    }
+    if tables.contains("sscc_counters") {
+        // Copies before 0075 only ever issued pallet ranges on digit 1.
+        let columns: Vec<String> =
+            sqlx::query_scalar("SELECT name FROM pragma_table_info('sscc_counters')")
+                .fetch_all(&mut *conn)
+                .await?;
+        let roles = if columns.iter().any(|name| name == "pallet_used") {
+            "SELECT issuer_prefix, extension FROM sscc_counters WHERE pallet_used=1"
+        } else {
+            "SELECT issuer_prefix, extension FROM sscc_counters WHERE extension=1"
+        };
+        floors.pallet_digits = sqlx::query_as(roles)
+            .fetch_all(&mut *conn)
+            .await?
+            .into_iter()
+            .collect();
+        if columns.iter().any(|name| name == "history_incomplete") {
+            floors.incomplete_prefixes = sqlx::query_scalar(
+                "SELECT DISTINCT issuer_prefix FROM sscc_counters WHERE history_incomplete=1",
+            )
+            .fetch_all(&mut *conn)
+            .await?
+            .into_iter()
+            .collect();
         }
     }
     if tables.contains("shift_number_counters") {
@@ -2347,7 +2377,7 @@ fn audit_floor(history_known: bool, copy: Option<i64>, known: Option<i64>) -> i6
 /// The lowest counter of a prefix and extension after a restore that did
 /// not read the current database: [`UNREAD_SSCC_MARGIN`] above the copy's
 /// highest number, rounded up to [`UNREAD_SSCC_ROUNDING`].
-fn unread_sscc_floor(copy_floor: i64) -> i64 {
+pub(crate) fn unread_sscc_floor(copy_floor: i64) -> i64 {
     let raised = copy_floor + UNREAD_SSCC_MARGIN;
     (raised + UNREAD_SSCC_ROUNDING - 1) / UNREAD_SSCC_ROUNDING * UNREAD_SSCC_ROUNDING
 }
@@ -2521,6 +2551,11 @@ async fn raise_in(
         sqlx::query_as("SELECT box_block_size, pallet_block_size FROM site WHERE id = 1")
             .fetch_one(&mut *tx)
             .await?;
+    let (box_digit, pallet_digit): (i64, i64) =
+        sqlx::query_as("SELECT box_extension, pallet_extension FROM org_profile WHERE id = 1")
+            .fetch_optional(&mut *tx)
+            .await?
+            .unwrap_or((0, 1));
     // When the copy was made: its manifest says, or (without one) its own
     // newest audit row, read before the restore's row is written. Data, not
     // the clock.
@@ -2570,10 +2605,13 @@ async fn raise_in(
         let floor = copy_floor
             .max(known.counters.get(key).copied())
             .unwrap_or(0);
-        let size = if *extension == 0 {
+        // An inactive digit can have been used for either role since the copy.
+        let size = if *extension == box_digit {
             box_size
-        } else {
+        } else if *extension == pallet_digit {
             pallet_size
+        } else {
+            box_size.max(pallet_size)
         };
         let capacity = i64::try_from(crate::validate::serial_capacity(prefix))?;
         let mut to = floor + SSCC_MARGIN_BLOCKS * size;
@@ -2583,14 +2621,17 @@ async fn raise_in(
         let to = to.min(capacity);
         let from = copy_counters.get(key).copied();
         sqlx::query(
-            "INSERT INTO sscc_counters (issuer_prefix, extension, next_serial, rev) \
-             VALUES (?1, ?2, ?3, ?4) \
-             ON CONFLICT (issuer_prefix, extension) DO UPDATE SET next_serial = ?3, rev = ?4",
+            "INSERT INTO sscc_counters (issuer_prefix, extension, next_serial, rev, pallet_used, history_incomplete) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
+             ON CONFLICT (issuer_prefix, extension) DO UPDATE SET next_serial = ?3, rev = ?4, \
+             pallet_used=max(pallet_used,?5), history_incomplete=max(history_incomplete,?6)",
         )
         .bind(prefix)
         .bind(extension)
         .bind(to)
         .bind(revision)
+        .bind(known.pallet_digits.contains(key))
+        .bind(!history_known || known.incomplete_prefixes.contains(prefix))
         .execute(&mut *tx)
         .await?;
         counters.push(CounterRaise {
@@ -3015,12 +3056,14 @@ mod tests {
             shift_numbers: BTreeMap::from([("OCT26".to_owned(), 4)]),
             disaggregation_seq: Some(7),
             audit_sequence: Some(9),
+            ..Floors::default()
         };
         floors.merge(Floors {
             counters: BTreeMap::from([(key("4600682", 0), 30), (key("4600682", 1), 5)]),
             shift_numbers: BTreeMap::from([("OCT26".to_owned(), 2), ("NOV26".to_owned(), 1)]),
             disaggregation_seq: Some(3),
             audit_sequence: Some(12),
+            ..Floors::default()
         });
         assert_eq!(
             floors.counters,

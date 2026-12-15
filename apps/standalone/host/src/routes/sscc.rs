@@ -1,5 +1,5 @@
-//! SSCC counters and block sizes: `GET /v1/office/sscc` (every role);
-//! `PUT …/counters/{prefix}/{extension}` and `PUT …/block-sizes`
+//! Organization SSCC digits, counters and block sizes: `GET /v1/office/sscc` (every role);
+//! `PUT …/extensions`, `PUT …/counters/{prefix}/{extension}` and `PUT …/block-sizes`
 //! (administrators). Counters only move forward (spec §4.3). Issuing a block
 //! to a station (`routes/sscc_blocks.rs`) moves its counter past the block
 //! in the same transaction, with a new revision, so every issued serial lies
@@ -9,7 +9,10 @@
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::Json;
-use markiro_proto::{codes, BlockSizesUpdate, SsccCounter, SsccCounterUpdate, SsccState};
+use markiro_proto::{
+    codes, BlockSizesUpdate, SsccCounter, SsccCounterUpdate, SsccExtensions, SsccExtensionsUpdate,
+    SsccState,
+};
 use serde_json::json;
 use sqlx::SqliteConnection;
 
@@ -39,12 +42,8 @@ fn counter(
     })
 }
 
-/// Read the counters, block sizes and current issuer prefix through `conn`.
-/// Both callers pass an open transaction: `get_sscc` a plain deferred read
-/// transaction (one consistent WAL snapshot for all three queries below) and
-/// `put_block_sizes` its write transaction (so the response reflects exactly
-/// what it just wrote, read before the commit releases the write lock,
-/// without a second connection from `state.pool`).
+/// One consistent snapshot: callers use their existing read or write transaction
+/// for counters, organization settings, shift lock and block sizes.
 async fn read_state(conn: &mut SqliteConnection) -> Result<SsccState, ApiError> {
     // The demo prefix's counters (spec 2026-10-21, decision О4) are no organization's: the
     // office neither lists nor moves them while the demo data is there.
@@ -65,12 +64,26 @@ async fn read_state(conn: &mut SqliteConnection) -> Result<SsccState, ApiError> 
     // only ever run after the wizard has created `org_profile`, but a
     // missing row becomes `not_found`, not a 500, if that invariant is ever
     // violated.
-    let gln: Option<String> = sqlx::query_scalar("SELECT gln FROM org_profile WHERE id = 1")
-        .fetch_optional(&mut *conn)
-        .await
-        .map_err(ApiError::internal)?;
-    let gln = gln.ok_or_else(|| ApiError::not_found("the host is not initialized"))?;
+    let profile: Option<(String, u8, u8, i64)> = sqlx::query_as(
+        "SELECT gln, box_extension, pallet_extension, rev FROM org_profile WHERE id = 1",
+    )
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(ApiError::internal)?;
+    let (gln, box_digit, pallet, rev) =
+        profile.ok_or_else(|| ApiError::not_found("the host is not initialized"))?;
+    // The setter reads this state after acquiring the same write lock as shift creation.
+    let locked: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM shifts s JOIN products p ON p.id = s.product_id \
+         WHERE s.status IN ('planned', 'active') AND p.demo = 0)",
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(ApiError::internal)?;
     Ok(SsccState {
+        extensions_locked: Some(locked),
+        extensions: Some(SsccExtensions { box_digit, pallet }),
+        extensions_rev: Some(rev),
         counters: rows
             .into_iter()
             .map(|(prefix, extension, next, rev)| counter(prefix, extension, next, rev))
@@ -268,4 +281,138 @@ pub async fn put_block_sizes(
         .await
         .map_err(ApiError::internal)?;
     Ok(Json(updated))
+}
+
+pub(crate) async fn digits(conn: &mut SqliteConnection) -> Result<SsccExtensions, ApiError> {
+    let (box_digit, pallet) =
+        sqlx::query_as("SELECT box_extension,pallet_extension FROM org_profile WHERE id=1")
+            .fetch_one(conn)
+            .await
+            .map_err(ApiError::internal)?;
+    Ok(SsccExtensions { box_digit, pallet })
+}
+
+/// Preserve floors when a digit returns, changes role or already occurs in imported history.
+pub(crate) async fn ensure_counters(
+    conn: &mut SqliteConnection,
+    prefix: &str,
+    pair: SsccExtensions,
+    rev: i64,
+) -> Result<(), ApiError> {
+    for (digit, is_pallet) in [(pair.box_digit, false), (pair.pallet, true)] {
+        ensure_counter(conn, prefix, digit, is_pallet, rev).await?;
+    }
+    Ok(())
+}
+
+/// Keep the recovery margin even when a digit did not exist in the backup.
+/// An existing counter never restarts, including after a change of role.
+pub(crate) async fn ensure_counter(
+    conn: &mut SqliteConnection,
+    prefix: &str,
+    digit: u8,
+    is_pallet: bool,
+    rev: i64,
+) -> Result<(), ApiError> {
+    let incomplete: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sscc_counters WHERE issuer_prefix=? AND history_incomplete=1)",
+    )
+    .bind(prefix)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(ApiError::internal)?;
+    let start = if incomplete {
+        crate::restore::unread_sscc_floor(0).min(validate::serial_capacity(prefix) as i64)
+    } else {
+        i64::from(!is_pallet)
+    };
+    let changed = sqlx::query(
+            "INSERT INTO sscc_counters(issuer_prefix,extension,next_serial,rev,pallet_used,history_incomplete)
+            VALUES (?1,?2,?3,?4,?5,?6) ON CONFLICT(issuer_prefix,extension) DO UPDATE
+            SET pallet_used=1 WHERE excluded.pallet_used=1 AND pallet_used=0",
+        )
+        .bind(prefix)
+        .bind(digit)
+        .bind(start)
+        .bind(rev)
+        .bind(is_pallet)
+        .bind(incomplete)
+        .execute(&mut *conn)
+        .await
+        .map_err(ApiError::internal)?;
+    // Existing counters already advanced during history import. Avoid scanning
+    // all imported labels on unrelated organization edits.
+    if changed.rows_affected() != 0 {
+        super::cloud_history::advance_sscc_counter(conn, rev, prefix, i64::from(digit)).await?;
+    }
+    Ok(())
+}
+
+pub async fn put_extensions(
+    State(state): State<AppState>,
+    context: OfficeContext,
+    ApiJson(update): ApiJson<SsccExtensionsUpdate>,
+) -> Result<Json<SsccState>, ApiError> {
+    context.require_admin()?;
+    let pair = SsccExtensions {
+        box_digit: update.box_digit,
+        pallet: update.pallet,
+    };
+    if pair.box_digit > 9 || pair.pallet > 9 || pair.box_digit == pair.pallet {
+        return Err(ApiError::validation(
+            "extensions",
+            "choose two distinct digits from 0 to 9",
+        ));
+    }
+    let at = state.timestamp();
+    let mut tx = begin_write(&state.pool).await.map_err(ApiError::internal)?;
+    context.require_admin_in(&mut tx).await?;
+    let before = read_state(&mut tx).await?;
+    if before.extensions_locked == Some(true) {
+        return Err(ApiError::conflict(
+            "sscc_extensions_in_use",
+            "SSCC extensions cannot change while a work shift is planned or active",
+        ));
+    }
+    if before.extensions_rev != Some(update.expected_rev) {
+        return Err(ApiError::stale_revision(
+            before.extensions_rev.unwrap_or_default(),
+        ));
+    }
+    let previous = before.extensions.unwrap_or_default();
+    let Some(mut details) = audit::update_details(&[
+        ("box", json!(previous.box_digit), json!(pair.box_digit)),
+        ("pallet", json!(previous.pallet), json!(pair.pallet)),
+    ]) else {
+        return Ok(Json(before));
+    };
+    details["issuerPrefix"] = json!(before.current_issuer_prefix);
+    let rev = next_revision(&mut tx).await.map_err(ApiError::internal)?;
+    ensure_counters(&mut tx, &before.current_issuer_prefix, pair, rev).await?;
+    sqlx::query("UPDATE org_profile SET box_extension=?, pallet_extension=?, rev=? WHERE id=1")
+        .bind(pair.box_digit)
+        .bind(pair.pallet)
+        .bind(rev)
+        .execute(&mut *tx)
+        .await
+        .map_err(ApiError::internal)?;
+    audit::record(
+        &mut tx,
+        &at,
+        Entry {
+            actor: context.actor(),
+            action: actions::SSCC_EXTENSIONS_UPDATE,
+            target_type: Some("org_profile"),
+            target_id: Some("1"),
+            outcome: Outcome::Ok,
+            details,
+        },
+    )
+    .await
+    .map_err(ApiError::internal)?;
+    let saved = read_state(&mut tx).await?;
+    commit_with_revision(tx, &state.revisions, rev)
+        .await
+        .map_err(ApiError::internal)?;
+    Ok(Json(saved))
 }

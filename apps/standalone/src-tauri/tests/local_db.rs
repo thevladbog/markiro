@@ -1046,7 +1046,21 @@ fn without_0016(rows: Vec<Value>, before: &[Value]) -> Vec<Value> {
         .filter(|row| row["tbl_name"] != "installation_dataset_epochs")
         .filter(|row| row["tbl_name"] != "floor_shift_participation")
         .filter(|row| row["tbl_name"] != "floor_set_marks")
+        .filter(|row| row["name"] != "floor_pallets_digit_insert" && row["name"] != "floor_pallets_digit_update")
         .map(|mut row| {
+            // Undo only the four DDL differences introduced by 0027 for this
+            // comparison. The remainder, including all indexes, must still match.
+            let digit_change = match row["name"].as_str() {
+                Some("ref_org") => Some((", pallet_extension INTEGER NOT NULL DEFAULT 1 CHECK (pallet_extension BETWEEN 0 AND 9)", "")),
+                Some("floor_sscc_blocks" | "floor_block_requests") => Some(("extension BETWEEN 0 AND 9", "extension IN (0, 1)")),
+                Some("floor_pallets") => Some(("sscc NOT GLOB '*[^0-9]*'))", "sscc NOT GLOB '*[^0-9]*'\n    AND substr(sscc, 1, 1) = '1'))")),
+                _ => None,
+            };
+            if let Some((new, old)) = digit_change {
+                let sql = row["sql"].as_str().unwrap();
+                assert!(sql.contains(new), "0027 introduces {new}");
+                row["sql"] = json!(sql.replacen(new, old, 1));
+            }
             // The historical migrations are compared against a database that has since taken 0025.
             let lot_column = match row["name"].as_str() {
                 Some("ref_org") => Some(", use_lot_numbers INTEGER NOT NULL DEFAULT 0 CHECK (use_lot_numbers IN (0, 1))"),
@@ -2798,7 +2812,8 @@ const JOIN_PALLET: &str =
 const BOX_ONTO_PALLET: &str =
     "UPDATE floor_boxes SET pallet_id = ? WHERE id = ? AND host_id = ? AND device_id = ? \
      AND closed_at IS NOT NULL AND pallet_id IS NULL";
-const PALLET_SSCC_HELD: &str = "SELECT 1 AS n FROM floor_pallets WHERE sscc = ? UNION ALL \
+const SSCC_HELD: &str = "SELECT 1 AS n FROM floor_boxes WHERE sscc = ? UNION ALL \
+    SELECT 1 AS n FROM floor_pallets WHERE sscc = ? UNION ALL \
     SELECT 1 AS n FROM pallet_assembly_pallets WHERE sscc = ? LIMIT 1";
 /// The exceptions of a pallet (plan ПЛ-Ц, `src/floor/exceptions/pallet-exceptions.ts` and
 /// `src/floor/pallets/pallets.ts`; `test/floor-schema.test.ts` checks the texts agree): the
@@ -3233,7 +3248,7 @@ async fn the_floors_repeating_reads_search_an_index() {
             "floor_sscc_blocks_prefix (host_id=? AND device_id=? AND issuer_prefix=? AND extension=?)",
         ),
         (
-            "SELECT 1 AS n FROM floor_boxes WHERE sscc = ? LIMIT 1",
+            SSCC_HELD,
             "floor_boxes_sscc (sscc=?)",
         ),
         (
@@ -3263,7 +3278,7 @@ async fn the_floors_repeating_reads_search_an_index() {
             "floor_sscc_blocks_prefix (host_id=? AND device_id=? AND issuer_prefix=? AND extension=?)",
         ),
         (
-            "SELECT snapshot ->> 'issuerPrefix' AS prefix, pallets_enabled, mode FROM floor_shifts \
+            "SELECT snapshot ->> 'issuerPrefix' AS prefix, snapshot ->> '$.ssccExtensions.box' AS box_digit, snapshot ->> '$.ssccExtensions.pallet' AS pallet_digit, pallets_enabled, mode FROM floor_shifts \
              WHERE host_id = ? AND device_id = ? AND id = ?",
             "sqlite_autoindex_floor_shifts_1 (host_id=? AND device_id=? AND id=?)",
         ),
@@ -3429,7 +3444,7 @@ async fn the_floors_repeating_reads_search_an_index() {
         (CLOSE_PALLET, "floor_boxes_pallet (pallet_id=?)"),
         (JOIN_PALLET, "sqlite_autoindex_floor_pallets_1 (id=?)"),
         (BOX_ONTO_PALLET, "sqlite_autoindex_floor_boxes_1 (id=?)"),
-        (PALLET_SSCC_HELD, "floor_pallets_sscc (sscc=?)"),
+        (SSCC_HELD, "floor_pallets_sscc (sscc=?)"),
         (
             OPEN_PALLET_GUARD,
             "sqlite_autoindex_floor_shifts_1 (host_id=? AND device_id=? AND id=?)",
@@ -6323,5 +6338,55 @@ async fn the_participation_cache_takes_a_newer_read_only() {
     assert_eq!(
         table_class("floor_shift_participation"),
         Some(TableClass::Disposable)
+    );
+}
+
+#[tokio::test]
+async fn migration_0027_keeps_offline_serials_requests_and_closed_pallets() {
+    let mut raw = SqliteConnectOptions::new()
+        .in_memory(true)
+        .connect()
+        .await
+        .unwrap();
+    let before = MIGRATOR
+        .iter()
+        .filter(|m| m.version < 27)
+        .cloned()
+        .collect();
+    sqlx::migrate::Migrator {
+        migrations: std::borrow::Cow::Owned(before),
+        ..sqlx::migrate::Migrator::DEFAULT
+    }
+    .run(&mut raw)
+    .await
+    .unwrap();
+    for sql in [
+        "INSERT INTO floor_sscc_blocks VALUES ('block','host','device','460068200',1,1,100,19,'t')",
+        "INSERT INTO floor_block_requests VALUES ('request','host','device','460068200',0,'t')",
+        "INSERT INTO floor_pallets (id,host_id,device_id,shift_id,opened_at,closed_at,sscc,block_id,serial,closed_by) VALUES ('p','host','device','shift','t','t','146006820000000010','block',1,'user')",
+    ] {
+        sqlx::query(sql).execute(&mut raw).await.unwrap();
+    }
+    MIGRATOR.run(&mut raw).await.unwrap();
+    let row: (i64, String, String, i64) = sqlx::query_as(
+        "SELECT b.next_serial, r.request_id, p.sscc, r.extension \
+         FROM floor_sscc_blocks b JOIN floor_pallets p ON p.block_id = b.block_id \
+         JOIN floor_block_requests r ON r.device_id = b.device_id WHERE p.id = 'p'",
+    )
+    .fetch_one(&mut raw)
+    .await
+    .unwrap();
+    assert_eq!(row, (19, "request".into(), "146006820000000010".into(), 0));
+    sqlx::query(
+        "INSERT INTO floor_sscc_blocks VALUES ('other','host','device','460068200',3,1,100,1,'t')",
+    )
+    .execute(&mut raw)
+    .await
+    .unwrap();
+    assert!(
+        sqlx::query("UPDATE floor_pallets SET block_id = 'other' WHERE id = 'p'")
+            .execute(&mut raw)
+            .await
+            .is_err()
     );
 }

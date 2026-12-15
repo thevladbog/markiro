@@ -10,7 +10,7 @@
 //!   prefix, extension and serials, and `refused` `block_mismatch` otherwise;
 //! - else it is `refused` `range_invalid` for an extension above 9 (the wire
 //!   bounds the digit to 0-9; a byte can say more), `prefix_unknown` without
-//!   a counter of its prefix and extension, `range_invalid` when its serials
+//!   a known prefix and digit (only the prefix if history was lost), `range_invalid` when its serials
 //!   are no range of that prefix, and `block_overlap` when any block (of any
 //!   device, revoked ones too: their serials may be printed) holds one of
 //!   its serials;
@@ -119,7 +119,7 @@ async fn decide(
             .bytes()
             .all(|byte| byte.is_ascii_digit());
     let counter: Option<i64> = if prefix_ok {
-        sqlx::query_scalar("SELECT 1 FROM sscc_counters WHERE issuer_prefix = ? AND extension = ?")
+        sqlx::query_scalar("SELECT 1 FROM sscc_counters WHERE issuer_prefix = ? AND (extension = ? OR history_incomplete=1) LIMIT 1")
             .bind(&block.issuer_prefix)
             .bind(i64::from(block.extension))
             .fetch_optional(&mut *conn)
@@ -216,9 +216,15 @@ pub async fn register_known_blocks(
                     new
                 }
             };
+            // Only after every ownership, capacity and overlap check. With
+            // incomplete history the copy might predate this digit entirely.
+            super::sscc::ensure_counter(&mut tx, &block.issuer_prefix, block.extension, false, rev)
+                .await?;
             sqlx::query(
                 "INSERT INTO sscc_blocks (id, issuer_prefix, extension, device_id, request_id, \
-                 from_serial, to_serial, issued_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                 from_serial, to_serial, issued_at, recovered_role_unknown) \
+                 SELECT ?1,?2,?3,?4,?5,?6,?7,?8,history_incomplete AND NOT pallet_used \
+                 FROM sscc_counters WHERE issuer_prefix=?2 AND extension=?3",
             )
             .bind(&block.id)
             .bind(&block.issuer_prefix)

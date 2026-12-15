@@ -1,5 +1,5 @@
 //! `pallet_closed` facts (plan ПЛ-Х): a station closed its pallet, when it
-//! filled or early, with an SSCC of a pallet block (extension 1) the host
+//! filled or early, with an SSCC of a pallet block the host
 //! issued to it. The SSCC is checked as a box's (`box_closed.rs`): by its
 //! form and its block, never its check digit; one serial of a block is one
 //! label. A pallet none of whose boxes reached the host opens closed, so its
@@ -59,27 +59,18 @@ pub async fn apply(
             Err(Reject::new(receipt_codes::PALLET_ALREADY_CLOSED).into())
         };
     }
-    if !rules::names_serial(&closed.sscc, 1, &context.shift.issuer_prefix, closed.serial)
-        || !blocks::issued(&mut *conn, context, &closed.block_id, 1, serial).await?
+    let extension = context.shift.extensions.pallet;
+    if !rules::names_serial(
+        &closed.sscc,
+        extension,
+        &context.shift.issuer_prefix,
+        closed.serial,
+    ) || !blocks::issued(&mut *conn, context, &closed.block_id, extension, serial).await?
     {
         return Err(Reject::new(receipt_codes::SSCC_NOT_ISSUED).into());
     }
-    // One serial of a pallet block is one label, on whichever kind of pallet it is printed: another
-    // pallet of either table with this SSCC, or on this serial of this block under any check
-    // digit, holds it. A box's SSCC starts with 0 and comes from a box block, so no box can. The
-    // check runs in the batch's `BEGIN IMMEDIATE` transaction, as the warehouse close's does, so
-    // the two closes cannot both pass for one label.
-    let taken: Option<i64> = sqlx::query_scalar(
-        "SELECT 1 FROM pallets WHERE sscc = ?1 OR (block_id = ?2 AND serial = ?3) \
-         UNION ALL SELECT 1 FROM warehouse_pallets WHERE sscc = ?1 OR (block_id = ?2 AND serial = ?3)",
-    )
-    .bind(&closed.sscc)
-    .bind(&closed.block_id)
-    .bind(serial)
-    .fetch_optional(&mut *conn)
-    .await
-    .map_err(ApiError::internal)?;
-    if taken.is_some() || crate::cloud_history::reserved_sscc(&mut *conn, &closed.sscc).await? {
+    let taken = blocks::taken(conn, &closed.sscc, &closed.block_id, serial).await?;
+    if taken || crate::cloud_history::reserved_sscc(&mut *conn, &closed.sscc).await? {
         return Err(Reject::new(receipt_codes::SSCC_TAKEN).into());
     }
     sqlx::query(

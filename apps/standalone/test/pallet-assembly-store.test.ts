@@ -70,6 +70,34 @@ function fixture(lots: readonly (string | null)[] = []) {
 }
 
 describe("warehouse pallet assembly", () => {
+  it("recognizes custom pallets from a shift and the registry without guessing the digit", async () => {
+    const { db, store, load } = fixture();
+    await load();
+    const localPallet = buildSscc(3, PREFIX, 43);
+    db.prepare(
+      "INSERT INTO floor_pallets(id,host_id,device_id,shift_id,opened_at,closed_at,sscc,block_id,serial) VALUES ('p',?,?, 's',?,?,?,'other',43)",
+    ).run(HOST_ID, DEVICE_ID, AT, AT, localPallet);
+    await expect(store().add(localPallet)).resolves.toEqual({ kind: "palletCode" });
+    const plan = db
+      .prepare(
+        "EXPLAIN QUERY PLAN SELECT 1 FROM pallet_registry_boxes WHERE host_id=? AND device_id=? AND json_extract(payload,'$.palletSscc')=? LIMIT 1",
+      )
+      .all(HOST_ID, DEVICE_ID, localPallet);
+    expect(plan.some((row) => String(row["detail"]).includes("registry_by_pallet_sscc"))).toBe(
+      true,
+    );
+    const otherPallet = buildSscc(3, PREFIX, 45);
+    db.prepare(
+      "UPDATE pallet_registry_boxes SET payload=json_set(payload,'$.palletSscc',?) WHERE sscc=?",
+    ).run(otherPallet, SECOND);
+    await expect(store().add(otherPallet)).resolves.toEqual({ kind: "palletCode" });
+    const box = buildSscc(1, PREFIX, 3);
+    db.prepare(
+      "UPDATE pallet_registry_boxes SET sscc=?,payload=json_set(payload,'$.sscc',?) WHERE sscc=?",
+    ).run(box, box, FIRST);
+    await expect(store().add(box)).resolves.toMatchObject({ kind: "added" });
+  });
+
   it("freezes one product from different shifts and a unique SSCC, with mixed dates blank", async () => {
     const { db, store, load } = fixture();
     await expect(store().add(FIRST)).resolves.toEqual({ kind: "registry_required" });
@@ -84,6 +112,7 @@ describe("warehouse pallet assembly", () => {
       store().close(added.pallet.id, PREFIX, template.spec),
       store().close(added.pallet.id, PREFIX, template.spec),
     ]);
+    await expect(store().add(buildSscc(1, PREFIX, 40))).resolves.toEqual({ kind: "palletCode" });
     expect(closes.filter(({ kind }) => kind === "closed")).toHaveLength(1);
     expect(db.prepare("SELECT next_serial FROM floor_sscc_blocks").get()?.["next_serial"]).toBe(41);
     await expect(store().get(added.pallet.id)).resolves.toMatchObject({

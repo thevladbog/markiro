@@ -131,10 +131,11 @@ class CloseBox(
             // one back -- so the guarded update failing has to take the burn with it.
             val outcome = try {
                 db.recovery.commit {
-                    val serial = pool.burn(issuerPrefix, SsccPool.BOX_EXTENSION_DIGIT)
+                    val digit = pool.boxDigit(shiftId)
+                    val serial = pool.burn(issuerPrefix, digit)
                         ?: return@commit BoxOutcome(CloseResult.NoSerials, false)
                     val sscc = try {
-                        Sscc.build(SsccPool.BOX_EXTENSION_DIGIT, issuerPrefix, serial)
+                        Sscc.build(digit, issuerPrefix, serial)
                     } catch (_: SsccException) {
                         // The serial IS spent here, deliberately: the pool row is
                         // beyond its prefix's capacity and rolling back would hand the

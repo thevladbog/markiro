@@ -187,7 +187,7 @@ pub mod receipt_codes {
     /// The box is not in the state the record needs (an exception or a
     /// label check of an open box, an undo in a closed one).
     pub const BOX_STATE: &str = "box_state";
-    /// The SSCC is not of the record's extension (a box 0, a pallet 1) and
+    /// The SSCC is not of the record's assigned extension and
     /// the shift's prefix, or its serial lies in no live block of that
     /// extension issued to this device.
     pub const SSCC_NOT_ISSUED: &str = "sscc_not_issued";
@@ -750,6 +750,8 @@ impl std::fmt::Debug for ChangeItem {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OrgRecord {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sscc_extensions: Option<crate::SsccExtensions>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub use_lot_numbers: bool,
     pub name: String,
@@ -1301,12 +1303,46 @@ fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
     Option::<T>::deserialize(deserializer)
 }
 
+/// Actual first digits of the SSCC, independent of AI (00).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SsccExtensions {
+    #[serde(rename = "box")]
+    pub box_digit: u8,
+    pub pallet: u8,
+}
+
+impl Default for SsccExtensions {
+    fn default() -> Self {
+        Self {
+            box_digit: 0,
+            pallet: 1,
+        }
+    }
+}
+
+impl SsccExtensions {
+    pub fn custom(self) -> Option<Self> {
+        (self != Self::default()).then_some(self)
+    }
+}
+
+/// PUT /v1/office/sscc/extensions. Revision belongs to the organization.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SsccExtensionsUpdate {
+    #[serde(rename = "box")]
+    pub box_digit: u8,
+    pub pallet: u8,
+    pub expected_rev: i64,
+}
+
 /// One SSCC counter (`GET /v1/office/sscc`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SsccCounter {
     pub issuer_prefix: String,
-    /// 0 = box, 1 = pallet.
+    /// One independent serial namespace per prefix and digit.
     pub extension: u8,
     pub next_serial: u64,
     pub max_serial: u64,
@@ -1317,6 +1353,13 @@ pub struct SsccCounter {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SsccState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extensions: Option<SsccExtensions>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extensions_rev: Option<i64>,
+    /// A planned or active non-demo shift anywhere in the organization locks the pair.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extensions_locked: Option<bool>,
     pub counters: Vec<SsccCounter>,
     pub box_block_size: u32,
     pub pallet_block_size: u32,
@@ -1345,8 +1388,7 @@ pub struct BlockSizesUpdate {
 }
 
 /// `POST /v1/device/sscc/blocks`: a station asks for a block of serials of
-/// an issuer prefix (its shift's snapshot names it) and an extension (0, a
-/// box, in stage 2a). `requestId` (a lower-case hyphenated UUID the station
+/// an issuer prefix and extension digit from the shift snapshot. `requestId` (a lower-case hyphenated UUID the station
 /// made up) makes it repeatable: the same request of the same station
 /// answers the same block.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2024,6 +2066,7 @@ impl std::str::FromStr for ShiftMode {
 pub mod shift_supports {
     /// Validation shifts: single codes accepted without a box.
     pub const VALIDATION: &str = "validation-v1";
+    pub const SSCC_EXTENSIONS: &str = "sscc-extensions-v1";
     pub const SET_ASSEMBLY: &str = "set-assembly-v1";
     /// Validation shifts that print a Data Matrix duplicate of each accepted
     /// code (part B of plan РЕЖ; declared with protocol 4, checked by the
@@ -2527,6 +2570,8 @@ pub struct DeviceShift {
 #[serde(rename_all = "camelCase")]
 pub struct ShiftSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sscc_extensions: Option<crate::SsccExtensions>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lot_number: Option<String>,
     pub product: ShiftSnapshotProduct,
     pub box_template: ShiftSnapshotTemplate,
@@ -2908,7 +2953,7 @@ pub struct BoxClosedFact {
 
 /// `data` of a `pallet_closed` fact (plan ПЛ-Х): the station closed its
 /// pallet, when it filled or early, with the SSCC of serial `serial` from
-/// the pallet block (extension 1) `blockId` the host issued to it.
+/// the pallet block `blockId` the host issued to it.
 /// `openedAt` is when its first box closed, `boxCount` how many boxes the
 /// station counted on it; the pallet's boxes are the boxes whose
 /// `box_closed` named it.

@@ -142,7 +142,7 @@ pub async fn create(conn: &mut SqliteConnection, wizard: &Wizard<'_>) -> Result<
     .map_err(ApiError::internal)?;
     for extension in [0_i64, 1] {
         sqlx::query(
-            "INSERT INTO sscc_counters (issuer_prefix, extension, next_serial, rev) VALUES (?, ?, ?, ?)",
+            "INSERT INTO sscc_counters (issuer_prefix, extension, next_serial, rev, pallet_used) VALUES (?1, ?2, ?3, ?4, ?2 = 1)",
         )
         .bind(DEMO_PREFIX)
         .bind(extension)

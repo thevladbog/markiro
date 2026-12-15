@@ -5,6 +5,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
+import { closeShift } from "../src/floor/close/shift-close.js";
 import { boxClosedRecord } from "../src/floor/facts.js";
 import {
   boxIsFull,
@@ -17,6 +18,7 @@ import {
 import { processScan, type ScanContext } from "../src/floor/work/scan-pipeline.js";
 import { LocalDbError, type LocalExecutor, type LocalStatement } from "../src/local/executor.js";
 import {
+  ENTERED,
   enteredShift,
   holdingWrites,
   km,
@@ -892,4 +894,37 @@ describe("the read of a box that is closed", () => {
       operatorId: asked,
     });
   });
+});
+
+it("resumes 0 at 261 and 2 at 301 across closed shifts on the same station", async () => {
+  const { db, executor } = openLocalDb();
+  seedBlock(db, { blockId: BLOCK_A, extension: 0, from: 1, to: 2000, next: 260 });
+  seedBlock(db, { blockId: BLOCK_B, extension: 2, from: 1, to: 2000 });
+  for (const [sequence, digit, serial, blockId] of [
+    [1, 0, 260, BLOCK_A],
+    [2, 2, 1, BLOCK_B],
+    [3, 0, 261, BLOCK_A],
+    [4, 2, 301, BLOCK_B],
+  ] as const) {
+    const shift = await enteredShift(executor, {
+      ...ENTERED,
+      id: crypto.randomUUID(),
+      number: "OCT26-00" + sequence + "/S",
+      snapshot:
+        digit === 0
+          ? ENTERED.snapshot
+          : { ...ENTERED.snapshot, ssccExtensions: { box: 2, pallet: 3 } },
+    });
+    const ctx = scanContext(executor, shift, { newId: () => crypto.randomUUID() });
+    const close = async (n: number) => {
+      await fill(ctx, ["EXT" + digit + "N" + n]);
+      expect(await closeOpenBox(ctx)).toMatchObject({
+        kind: "closed",
+        box: { sscc: buildSscc(digit, PREFIX, n), serial: n, blockId },
+      });
+    };
+    const last = sequence === 2 ? 300 : serial;
+    for (let n = serial; n <= last; n += 1) await close(n);
+    expect(await closeShift(ctx, "production_defect", [], false)).toMatchObject({ kind: "closed" });
+  }
 });

@@ -75,6 +75,13 @@ fn check_digit(body: &str) -> u8 {
 
 /// Domain's buildSscc for the office's extension-1 counter. Callers validate the prefix/serial.
 pub fn build_pallet_sscc(prefix: &str, serial: u64) -> Option<String> {
+    build_sscc(1, prefix, serial)
+}
+
+pub fn build_sscc(extension: u8, prefix: &str, serial: u64) -> Option<String> {
+    if extension > 9 {
+        return None;
+    }
     if !(4..=12).contains(&prefix.len()) || !prefix.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
@@ -82,6 +89,6 @@ pub fn build_pallet_sscc(prefix: &str, serial: u64) -> Option<String> {
     if serial >= 10u64.pow(width as u32) {
         return None;
     }
-    let body = format!("1{prefix}{serial:0width$}");
+    let body = format!("{extension}{prefix}{serial:0width$}");
     Some(format!("{body}{}", check_digit(&body)))
 }

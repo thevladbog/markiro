@@ -134,6 +134,7 @@ export function fakeHostApi(overrides: Partial<FakeHostApi> = {}): FakeHostApi {
     ),
     getSscc: vi.fn<HostApi["getSscc"]>(() => unexpected("getSscc")),
     updateSsccCounter: vi.fn<HostApi["updateSsccCounter"]>(() => unexpected("updateSsccCounter")),
+    putSsccExtensions: vi.fn<HostApi["putSsccExtensions"]>(() => unexpected("putSsccExtensions")),
     updateBlockSizes: vi.fn<HostApi["updateBlockSizes"]>(() => unexpected("updateBlockSizes")),
     listUsers: vi.fn<HostApi["listUsers"]>(() => unexpected("listUsers")),
     createUser: vi.fn<HostApi["createUser"]>(() => unexpected("createUser")),

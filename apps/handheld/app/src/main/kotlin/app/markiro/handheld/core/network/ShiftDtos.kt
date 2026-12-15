@@ -102,7 +102,11 @@ data class ShiftBundleDto(
     val palletSscc: BundleSsccDto? = null,
     /** [ssccRevokedFrom] for the pallet stream. Always present, `[]` when empty. */
     val palletSsccRevokedFrom: List<Long> = emptyList(),
+    /** Local host snapshot, independent of any blocks returned on this entry. */
+    @kotlinx.serialization.Transient val hostSscc: FrozenSscc? = null,
 )
+
+data class FrozenSscc(val issuerPrefix: String, val box: Int, val pallet: Int)
 
 @Serializable
 data class ShiftOutputDto(

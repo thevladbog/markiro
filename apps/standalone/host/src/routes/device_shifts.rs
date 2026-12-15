@@ -544,8 +544,22 @@ fn require_supports(
     }
 }
 
-/// Older stations cannot render the new binding even when the lot is blank.
-fn require_template_support(snapshot: &ShiftSnapshot, enter: &ShiftEnter) -> Result<(), ApiError> {
+/// Both initial entry and re-entry must be able to print from this snapshot.
+fn require_snapshot_support(
+    snapshot: &ShiftSnapshot,
+    enter: &ShiftEnter,
+    uses_sscc: bool,
+) -> Result<(), ApiError> {
+    if uses_sscc
+        && snapshot.sscc_extensions.is_some()
+        && !enter
+            .supports
+            .iter()
+            .any(|name| name == shift_supports::SSCC_EXTENSIONS)
+    {
+        return Err(station_update());
+    }
+    // Older stations cannot render the new binding even when the lot is blank.
     if enter
         .supports
         .iter()
@@ -720,7 +734,11 @@ pub async fn enter_shift(
         Some(text) => {
             let snapshot: ShiftSnapshot =
                 serde_json::from_str(&text).map_err(ApiError::internal)?;
-            require_template_support(&snapshot, &enter)?;
+            require_snapshot_support(
+                &snapshot,
+                &enter,
+                mode == ShiftMode::Aggregation && !shift.is_set,
+            )?;
             let mut entered = match decision {
                 Some(EntryDecision::Reenter) => {
                     shift_participants::touch(&mut tx, &id, &device.id, &at).await?;
@@ -795,7 +813,11 @@ pub async fn enter_shift(
             )
             .await?;
             snapshot.lot_number = shift.lot_number;
-            require_template_support(&snapshot, &enter)?;
+            require_snapshot_support(
+                &snapshot,
+                &enter,
+                mode == ShiftMode::Aggregation && !shift.is_set,
+            )?;
             // Custom branding is a license feature: without it the shift freezes no logo, and
             // every print of it falls back to the bundled Markiro one.
             if own_logo {

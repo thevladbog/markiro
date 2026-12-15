@@ -610,15 +610,20 @@ function scanContextOf(live: LiveRef): ScanContext {
 }
 
 /**
- * The context of one of the screen's block supplies — the box's (extension 0)
- * and, for a shift with pallets, the pallet's (extension 1, plan ПЛ-Ц). It
+ * The context of one of the screen's block supplies — the box's
+ * and, for a shift with pallets, the pallet's. It
  * reads everything through `live`, so a supply is made once and never again,
  * whatever the floor gives the screen later (two supplies of one extension at
  * once would both write the block).
  */
-function blockContextOf(live: LiveRef, extension: number): BlockContext {
+function blockContextOf(live: LiveRef, kind: "box" | "pallet"): BlockContext {
   return {
-    extension,
+    get extension() {
+      return (
+        live.current.shift.snapshot.ssccExtensions?.[kind] ??
+        (kind === "box" ? BOX_EXTENSION : PALLET_EXTENSION)
+      );
+    },
     get local() {
       return live.current.local;
     },
@@ -1029,9 +1034,9 @@ export function WorkScreen(props: WorkScreenProps) {
   // One queue and one supply for the screen's life: `useState` keeps them, where
   // `useMemo` may be recomputed, and two supplies would both write the block.
   const [queue] = useState(createWorkQueue);
-  const [supply] = useState(() => createBlockSupply(blockContextOf(live, BOX_EXTENSION)));
-  // The pallet serials' own supply (extension 1); a shift without pallets never asks it.
-  const [palletSupply] = useState(() => createBlockSupply(blockContextOf(live, PALLET_EXTENSION)));
+  const [supply] = useState(() => createBlockSupply(blockContextOf(live, "box")));
+  // The pallet serials' own supply; a shift without pallets never asks it.
+  const [palletSupply] = useState(() => createBlockSupply(blockContextOf(live, "pallet")));
 
   const refresh = useCallback(async () => {
     const now = live.current;

@@ -86,6 +86,10 @@ class MetaStore(private val db: HandheldDatabase) {
         const val PALLET_BOOTSTRAP_ISSUER_PREFIX = "pallet_bootstrap_issuer_prefix"
 
         /** The protocol of the paired host as its last `hello` said: which pallet events it reads (`HostPalletEvents`). */
+        // Shift keys are frozen at entry. The warehouse issuer changes with its own bootstrap.
+        fun boxExtension(shiftId: String) = "sscc_box_digit:$shiftId"
+        fun palletExtension(shiftId: String) = "sscc_pallet_digit:$shiftId"
+        const val WAREHOUSE_EXTENSION = "sscc_warehouse_digit"
         const val HOST_PROTOCOL = "host_protocol"
         const val HOST_SHIFT_CREATE = "host_shift_create"
 

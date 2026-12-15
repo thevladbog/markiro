@@ -17,7 +17,7 @@ export interface BlockContext {
    * go in no box (plan РЕЖ), so its supply asks for nothing, though its snapshot has a prefix.
    */
   mode: ShiftMode;
-  /** The extension the blocks are of: 0, a box's (the default); 1, a pallet's (plan ПЛ-Ц). */
+  /** The extension from the shift snapshot, defaulting to the legacy box digit. */
   extension?: number;
   /** The link is `online` right now: only then is the host asked. */
   online: () => boolean;
@@ -287,7 +287,7 @@ async function storeBlock(
 
 /**
  * The supply of SSCC serials for a shift's boxes (stage 2a spec §5.7.4), or
- * for its pallets with `extension` 1 (plan ПЛ-Ц; pilot spec §6.2: stricter
+ * for its pallets with the pallet extension (plan ПЛ-Ц; pilot spec §6.2: stricter
  * than the cloud, which brings a pallet block only with the shift): when
  * the work screen opens, after every close and when the link comes back, a
  * block is asked for by the half rule, while the link is online. A request

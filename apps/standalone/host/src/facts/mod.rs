@@ -141,6 +141,7 @@ pub struct FactShift {
     pub gtin14: String,
     /// The SSCC issuer prefix the shift's snapshot froze.
     pub issuer_prefix: String,
+    pub extensions: markiro_proto::SsccExtensions,
     /// Whether the shift works with pallets (plan ПЛ-Х); fixed once open.
     pub pallets_enabled: bool,
     /// Whether a validation shift prints a Data Matrix duplicate of each
@@ -463,13 +464,14 @@ async fn entered_shift(
         Option<u32>,
         Option<String>,
         Option<String>,
+        Option<String>,
     );
     let row: Option<ShiftRow> = sqlx::query_as(
         "SELECT s.status, s.mode, s.number_month_key, s.number_seq, s.number_origin AS created_from, \
          json_extract(s.snapshot, '$.product.gtin14'), json_extract(s.snapshot, '$.issuerPrefix'), \
          s.pallets_enabled, s.validation_print_mode = 'duplicate_dm', s.planned_qty, \
          (SELECT p.state FROM shift_participants p WHERE p.shift_id = s.id AND p.device_id = ?), \
-         json_extract(s.snapshot, '$.product.setItems') \
+         json_extract(s.snapshot, '$.product.setItems'), json_extract(s.snapshot,'$.ssccExtensions') \
          FROM shifts s WHERE s.id = ?",
     )
     .bind(device_id)
@@ -490,6 +492,7 @@ async fn entered_shift(
         planned_qty,
         participant,
         set_items,
+        extensions,
     )) = row
     else {
         return Ok(None);
@@ -509,6 +512,12 @@ async fn entered_shift(
         mode: mode.parse().map_err(ApiError::internal)?,
         gtin14: gtin14.ok_or_else(snapshot)?,
         issuer_prefix: issuer_prefix.ok_or_else(snapshot)?,
+        extensions: extensions
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(ApiError::internal)?
+            .unwrap_or_default(),
         pallets_enabled,
         prints_duplicate,
         my_state: participant.parse().map_err(ApiError::internal)?,

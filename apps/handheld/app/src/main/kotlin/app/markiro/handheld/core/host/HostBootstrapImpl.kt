@@ -4,7 +4,6 @@ import app.markiro.handheld.core.network.host.HostApi
 import app.markiro.handheld.core.storage.DeviceConfigDao
 import app.markiro.handheld.core.storage.HandheldDatabase
 import app.markiro.handheld.core.storage.MetaStore
-import app.markiro.handheld.core.box.SsccPool
 import app.markiro.handheld.feature.pairing.HostBootstrap
 
 /**
@@ -24,10 +23,13 @@ class HostBootstrapImpl(
         if (db.recovery.observeHostDataset(hello.hostId, hello.datasetEpoch)) throw app.markiro.handheld.core.storage.RecoveryBlocked()
         reference.sync().getOrThrow()
         val org = api.orgPrint().getOrThrow()
-        meta.put(MetaStore.PALLET_BOOTSTRAP_ISSUER_PREFIX, org.issuerPrefix)
+        db.recovery.commit {
+            meta.put(MetaStore.PALLET_BOOTSTRAP_ISSUER_PREFIX, org.issuerPrefix)
+            meta.put(MetaStore.WAREHOUSE_EXTENSION, (org.ssccExtensions?.pallet ?: 1).toString())
+        }
         val device = api.device().getOrThrow()
         db.recovery.commit { config.get()?.let { config.upsert(it.copy(lineId = device.lineId)) } }
         reference.refreshLineName()
-        blocks.ensure(org.issuerPrefix, SsccPool.BOX_EXTENSION_DIGIT).getOrThrow()
+        blocks.ensure(org.issuerPrefix, org.ssccExtensions?.box ?: 0, pallet = false).getOrThrow()
     }
 }

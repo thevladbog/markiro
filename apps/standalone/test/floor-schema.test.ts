@@ -1,3 +1,4 @@
+import { SSCC_HELD_SQL } from "../src/floor/sscc-held.js";
 import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
@@ -43,7 +44,6 @@ import {
   OPEN_PALLET_GUARD_SQL,
   OPEN_PALLET_SQL,
   PALLET_LIVE_GUARD_SQL,
-  PALLET_SSCC_HELD_SQL,
 } from "../src/floor/pallets/pallets.js";
 import { OPEN_JOB_READ_SQL } from "../src/floor/print/print-jobs.js";
 import {
@@ -1061,7 +1061,7 @@ describe("the shape of the production tables (migration 0006)", () => {
       [JOIN_PALLET_SQL, ["sqlite_autoindex_floor_pallets_1 (id=?)"]],
       [BOX_ONTO_PALLET_SQL, ["sqlite_autoindex_floor_boxes_1 (id=?)"]],
       [
-        PALLET_SSCC_HELD_SQL,
+        SSCC_HELD_SQL,
         ["floor_pallets_sscc (sscc=?)", "sqlite_autoindex_pallet_assembly_pallets_2 (sscc=?)"],
       ],
       // The exceptions of a pallet (task 4): the closed pallets of a shift through the shift's
@@ -1177,9 +1177,7 @@ describe("the shape of the production tables (migration 0006)", () => {
     ).toContain(
       "floor_sscc_blocks_prefix (host_id=? AND device_id=? AND issuer_prefix=? AND extension=?)",
     );
-    expect(plan("SELECT 1 AS n FROM floor_boxes WHERE sscc = ? LIMIT 1")).toContain(
-      "floor_boxes_sscc (sscc=?)",
-    );
+    expect(plan(SSCC_HELD_SQL)).toContain("floor_boxes_sscc (sscc=?)");
     expect(
       plan(
         "UPDATE floor_sscc_blocks SET next_serial = next_serial + 1 " +
@@ -1435,7 +1433,7 @@ describe("the shape of the production tables (migration 0006)", () => {
       CLOSE_PALLET_SQL,
       JOIN_PALLET_SQL,
       BOX_ONTO_PALLET_SQL,
-      PALLET_SSCC_HELD_SQL,
+      SSCC_HELD_SQL,
       OPEN_PALLET_GUARD_SQL,
       CLOSE_SUMMARY_SQL,
       OPEN_JOB_READ_SQL,
@@ -1670,7 +1668,9 @@ describe("the rules of the production tables the first examples leave open", () 
     await accepted(executor, block("used-up", { next_serial: 3 }));
     await accepted(executor, block("extension", { extension: 1 }));
     await refused(executor, block("whole"));
-    await refused(executor, block("extension-2", { extension: 2 }));
+    await accepted(executor, block("extension-2", { extension: 2 }));
+    await refused(executor, block("extension-10", { extension: 10 }));
+    await refused(executor, block("extension-negative", { extension: -1 }));
     await refused(executor, block("from-negative", { from_serial: -1, next_serial: 0 }));
     await refused(executor, block("reversed", { from_serial: 3, to_serial: 2, next_serial: 3 }));
     await refused(executor, block("before-block", { next_serial: 0 }));
@@ -1682,7 +1682,9 @@ describe("the rules of the production tables the first examples leave open", () 
     await accepted(executor, request("request-1"));
     await accepted(executor, request("request-2", { extension: 1 }));
     await refused(executor, request("request-1"));
-    await refused(executor, request("request-3", { extension: 2 }));
+    await accepted(executor, request("request-3", { extension: 3 }));
+    await refused(executor, request("request-4", { extension: 10 }));
+    await refused(executor, request("request-5", { extension: -1 }));
   });
 
   it("close a box only whole: each of the SSCC, the block and the serial, and nothing before", async () => {

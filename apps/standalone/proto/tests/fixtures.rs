@@ -275,6 +275,16 @@ fn sscc_and_user_admin_fixtures_round_trip() {
     assert_eq!(state.counters[0].max_serial, 9_999_999);
     assert_eq!(state.current_issuer_prefix, "460068200");
     assert_eq!(state.block_sizes_rev, 1);
+    assert_eq!(state.extensions, None);
+    let custom: SsccState = round_trip("sscc-state-custom.json");
+    let update: markiro_proto::SsccExtensionsUpdate = round_trip("sscc-extensions-update.json");
+    let digits = custom.extensions.unwrap();
+    assert_eq!(
+        (digits.box_digit, digits.pallet),
+        (update.box_digit, update.pallet)
+    );
+    assert_eq!(custom.extensions_locked, Some(false));
+    assert_eq!(custom.extensions_rev, Some(update.expected_rev + 1));
     let _: SsccCounterUpdate = round_trip("sscc-counter-update.json");
     let _: BlockSizesUpdate = round_trip("block-sizes-update.json");
     let record: OfficeUserRecord = round_trip("office-user-record.json");

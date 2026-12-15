@@ -948,3 +948,19 @@ describe("a pallet serial whose SSCC another pallet already holds (plan ПЛ-Ц)
     expect(palletCursor(at)).toEqual([{ next_serial: 1 }]);
   });
 });
+
+it("closes and prints with the frozen organization digits even with default blocks still held", async () => {
+  const at = await palletStation({
+    capacity: 1,
+    frozen: { ssccExtensions: { box: 2, pallet: 3 } },
+  });
+  seedBlock(at.db, { blockId: crypto.randomUUID(), from: 45, to: 50, extension: 2 });
+  seedBlock(at.db, { blockId: crypto.randomUUID(), from: 80, to: 90, extension: 3 });
+  await closeBoxes(at, "ORG", 1);
+  expect(
+    outbox(at)
+      .filter((r) => r.kind === "box_closed" || r.kind === "pallet_closed")
+      .map((r) => r.data["sscc"]),
+  ).toEqual([buildSscc(2, PREFIX, 45), buildSscc(3, PREFIX, 80)]);
+  expect(pallets(at)[0]?.["sscc"]).toBe(buildSscc(3, PREFIX, 80));
+});

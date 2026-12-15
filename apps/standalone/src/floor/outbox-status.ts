@@ -167,10 +167,12 @@ export function waitUnits(ms: number): { unit: "day" | "hour" | "minute"; n: num
  * listed), whether it has pallets, and its mode (a validation shift has no stock, plan РЕЖ).
  */
 export const SHIFT_STOCK_SQL =
-  "SELECT snapshot ->> 'issuerPrefix' AS prefix, pallets_enabled, mode FROM floor_shifts " +
+  "SELECT snapshot ->> 'issuerPrefix' AS prefix, snapshot ->> '$.ssccExtensions.box' AS box_digit, snapshot ->> '$.ssccExtensions.pallet' AS pallet_digit, pallets_enabled, mode FROM floor_shifts " +
   "WHERE host_id = ? AND device_id = ? AND id = ?";
 
 const stockRow = z.object({
+  box_digit: z.number().nullable(),
+  pallet_digit: z.number().nullable(),
   prefix: z.string().nullable(),
   pallets_enabled: z.number().int(),
   mode: z.string(),
@@ -247,10 +249,10 @@ export async function readShiftStock(
   );
   // A validation shift numbers no box and no pallet (plan РЕЖ): it has no stock to show.
   if (row === undefined || row.prefix === null || row.mode === "validation") return null;
-  const boxes = await serialStock(local, pairing, row.prefix, BOX_EXTENSION);
+  const boxes = await serialStock(local, pairing, row.prefix, row.box_digit ?? BOX_EXTENSION);
   const pallets =
     row.pallets_enabled === 1
-      ? await serialStock(local, pairing, row.prefix, PALLET_EXTENSION)
+      ? await serialStock(local, pairing, row.prefix, row.pallet_digit ?? PALLET_EXTENSION)
       : null;
   return { boxes, pallets };
 }

@@ -79,8 +79,13 @@ class PalletBootstrapMirror(
         db.recovery.commit {
             // A null block means "no numbers today" (no GLN, read-only, exhausted): the pool keeps what it has
             // and the prefix is forgotten so a close reports NoIssuer rather than burning from a stale one.
-            if (bootstrap.palletSscc != null) meta.put(MetaStore.PALLET_BOOTSTRAP_ISSUER_PREFIX, bootstrap.palletSscc.issuerPrefix)
-            else meta.remove(MetaStore.PALLET_BOOTSTRAP_ISSUER_PREFIX)
+            if (bootstrap.palletSscc != null) {
+                meta.put(MetaStore.PALLET_BOOTSTRAP_ISSUER_PREFIX, bootstrap.palletSscc.issuerPrefix)
+                meta.put(MetaStore.WAREHOUSE_EXTENSION, bootstrap.palletSscc.extensionDigit.toString())
+            } else {
+                meta.remove(MetaStore.PALLET_BOOTSTRAP_ISSUER_PREFIX)
+                meta.remove(MetaStore.WAREHOUSE_EXTENSION)
+            }
             meta.put(MetaStore.PALLET_BOOTSTRAP_AT, clock().toString())
         }
         return registry.walk()

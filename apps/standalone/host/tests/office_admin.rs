@@ -509,6 +509,14 @@ async fn technologists_cannot_administer() {
             .0,
         StatusCode::FORBIDDEN
     );
+    let (status, _) = admin
+        .app
+        .send(json_request(
+            tech("PUT", "/v1/office/sscc/extensions"),
+            json!({"box":2,"pallet":3,"expectedRev":1}),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, body) = admin
         .app
         .send(json_request(
@@ -1113,4 +1121,22 @@ async fn require_admin_in_rechecks_role_and_session_inside_the_transaction() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(body["error"]["code"], "unauthorized");
     assert_eq!(body["error"]["details"]["credential"], "session");
+}
+
+#[tokio::test]
+async fn changing_extensions_audits_the_organization_once() {
+    let admin = admin().await;
+    for _ in 0..2 {
+        let (_, state) = admin.call("GET", "/v1/office/sscc", None).await;
+        let (status, result) = admin
+            .call(
+                "PUT",
+                "/v1/office/sscc/extensions",
+                Some(json!({"box":2,"pallet":3,"expectedRev":state["extensionsRev"]})),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{result}");
+    }
+    assert_audit(&admin,"sscc.extensions.update","org_profile","1",
+        json!({"changed":["box","pallet"],"box":{"from":0,"to":2},"pallet":{"from":1,"to":3},"issuerPrefix":"460068200"})).await;
 }

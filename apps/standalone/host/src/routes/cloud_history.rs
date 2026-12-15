@@ -45,18 +45,28 @@ async fn advance_counters(conn: &mut SqliteConnection, rev: i64) -> Result<(), A
         {
             return Err(conflict("history_counter"));
         }
-        let maximum:Option<i64>=sqlx::query_scalar("SELECT MAX(CAST(substr(sscc,?1+2,16-?1) AS INTEGER)) FROM (SELECT sscc FROM cloud_history_boxes UNION ALL SELECT sscc FROM cloud_history_pallets) WHERE substr(sscc,1,1)=?2 AND substr(sscc,2,?1)=?3")
-            .bind(prefix.len() as i64).bind(extension.to_string()).bind(&prefix).fetch_one(&mut *conn).await.map_err(ApiError::internal)?;
-        if let Some(maximum) = maximum {
-            let next = maximum
-                .checked_add(1)
-                .ok_or_else(|| conflict("history_counter_overflow"))?;
-            if next < 0 || next as u64 > crate::validate::serial_capacity(&prefix) {
-                return Err(conflict("history_counter_overflow"));
-            }
-            sqlx::query("UPDATE sscc_counters SET next_serial=?,rev=? WHERE issuer_prefix=? AND extension=? AND next_serial<?")
-                .bind(next).bind(rev).bind(&prefix).bind(extension).bind(next).execute(&mut *conn).await.map_err(ApiError::internal)?;
+        advance_sscc_counter(conn, rev, &prefix, extension).await?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn advance_sscc_counter(
+    conn: &mut SqliteConnection,
+    rev: i64,
+    prefix: &str,
+    extension: i64,
+) -> Result<(), ApiError> {
+    let maximum:Option<i64>=sqlx::query_scalar("SELECT MAX(CAST(substr(sscc,?1+2,16-?1) AS INTEGER)) FROM (SELECT sscc FROM cloud_history_boxes UNION ALL SELECT sscc FROM cloud_history_pallets) WHERE substr(sscc,1,1)=?2 AND substr(sscc,2,?1)=?3")
+            .bind(prefix.len() as i64).bind(extension.to_string()).bind(prefix).fetch_one(&mut *conn).await.map_err(ApiError::internal)?;
+    if let Some(maximum) = maximum {
+        let next = maximum
+            .checked_add(1)
+            .ok_or_else(|| conflict("history_counter_overflow"))?;
+        if next < 0 || next as u64 > crate::validate::serial_capacity(prefix) {
+            return Err(conflict("history_counter_overflow"));
         }
+        sqlx::query("UPDATE sscc_counters SET next_serial=?,rev=? WHERE issuer_prefix=? AND extension=? AND next_serial<?")
+                .bind(next).bind(rev).bind(prefix).bind(extension).bind(next).execute(&mut *conn).await.map_err(ApiError::internal)?;
     }
     Ok(())
 }
