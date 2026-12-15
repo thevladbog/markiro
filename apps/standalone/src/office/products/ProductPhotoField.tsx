@@ -26,9 +26,8 @@ export interface ProductPhotoFieldProps {
   /** Tests pass a fake; `encodePhoto` by default. */
   encode?: PhotoEncoder;
   /**
-   * For a product not saved yet: the picture picked so far, kept by the
-   * drawer and written once the product exists. Ignored for a saved product,
-   * whose photo is written at once.
+   * Kept by the drawer until the product write succeeds. Also used for
+   * imported replacements. Discarding one restores the saved photo.
    */
   staged?: EncodedPhoto | null;
   onStage?: (photo: EncodedPhoto | null) => void;
@@ -58,12 +57,18 @@ export function ProductPhotoField({
   const alt = t(set ? "office.products.photo.setAlt" : "office.products.photo.alt", {
     name: productName,
   });
-  if (productId === null) {
+  if (productId === null || staged !== null) {
     return (
       <StagedProductPhoto
         title={title}
         alt={alt}
-        note={t(set ? "office.products.photo.setStagedNote" : "office.products.photo.stagedNote")}
+        note={t(
+          productId !== null
+            ? "office.catalogImport.photoPending"
+            : set
+              ? "office.products.photo.setStagedNote"
+              : "office.products.photo.stagedNote",
+        )}
         encode={encode}
         staged={staged}
         {...(onStage === undefined ? {} : { onStage })}

@@ -75,6 +75,15 @@ export function chzErrorCode(error: unknown): string {
   return error instanceof Error ? error.message : "invalid_response";
 }
 
+export function catalogErrorText(t: TFunction, error: unknown): string {
+  const code = chzErrorCode(error);
+  if (code === "windows_required") return t("office.chzCatalog.windows");
+  if (code === "invalid_response" || code === "chz_invalid_response")
+    return t("office.chzCatalog.invalidResponse");
+  const key = `office.chz.errors.${code}`;
+  return code !== "generic" && i18n.exists(key) ? t(key) : t("office.chzCatalog.failed");
+}
+
 export function orderErrorText(t: TFunction, error: unknown): string {
   const code = chzErrorCode(error);
   if (code === "windows_required") return t("office.chzDocuments.error.windows");

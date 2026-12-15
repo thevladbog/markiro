@@ -8,7 +8,6 @@ import { Checkbox, Input, Select } from "@markiro/ui";
 import type { OfficeProduct } from "../../host/protocol.js";
 import { productCreate, productUpdate, type ProductInput } from "../../host/requests.js";
 import { gtinRule, toGroupCode, toGtin14 } from "../../lib/rules.js";
-import { CatalogStatus } from "../chz/CatalogStatus.js";
 import { usePalletSheets, useProductGroups, useTemplates } from "../catalog-queries.js";
 import { searchableSelect } from "../select-search.js";
 import { useFieldError, writeFailure, type AlertFailure } from "../form-errors.js";
@@ -17,6 +16,8 @@ import { officeKeys, useOfficeMutation, useOfficeQuery } from "../office-query.j
 import { WriteFailureAlert } from "../page-state.js";
 import type { EncodedPhoto } from "./photo-encode.js";
 import { ProductPhotoField } from "./ProductPhotoField.js";
+import { useSaveProductPhoto } from "./use-save-product-photo.js";
+import { CatalogLookup } from "./CatalogLookup.js";
 import { activeFirstByName } from "../records.js";
 import { recordLabel } from "../shifts/shift-list.js";
 import { sheetChoices } from "../sheet-choice.js";
@@ -50,7 +51,7 @@ export interface ProductDrawerProps {
   product: OfficeProduct | null;
   onClose: () => void;
   /**
-   * `photoFailed` when a new product was saved but the photo picked with it
+   * `photoFailed` when a product was saved but the photo picked with it
    * was not (the product exists; the photo is added from its drawer).
    */
   onSaved: (product: OfficeProduct, photoFailed: boolean) => void;
@@ -63,11 +64,10 @@ export interface ProductDrawerProps {
 
 /**
  * Adds a product, or changes one, in a drawer from the right (owner decision
- * after beta 3): the photo on top, then the fields. The photo of a new product
- * is picked at once and written right after the product is saved; of a saved
- * one it is written at once by its own buttons. Both hold for every product
- * group. The host takes the whole record with the loaded revision, and archiving is its `archived` flag (no delete): the host takes the whole record with the
- * loaded revision, and archiving is its `archived` flag (no delete). The GTIN
+ * after beta 3): the photo on top, then the fields. A new product's photo
+ * and a photo imported from ЧЗ are saved after the product, while manual
+ * photo changes on a saved product take effect immediately. The host takes
+ * the full record with its loaded revision, including `archived`. The GTIN
  * may change too. Once it is valid, the dialog shows the 14 digits it is saved
  * as and whose GS1 prefix it has; neither blocks a save. The two default
  * templates offer what fits the product's group, keep a preference that no
@@ -85,7 +85,7 @@ export function ProductDrawer({ product, onClose, onSaved, onReload }: ProductDr
   const { t } = useTranslation();
   const fieldError = useFieldError();
   const [failure, setFailure] = useState<AlertFailure | null>(null);
-  // A new product's picked photo, until the product exists to write it to.
+  // New products and imported replacements keep the photo until save.
   const [stagedPhoto, setStagedPhoto] = useState<EncodedPhoto | null>(null);
   const groups = useProductGroups();
   const templates = useTemplates();
@@ -99,11 +99,10 @@ export function ProductDrawer({ product, onClose, onSaved, onReload }: ProductDr
       ? api.createProduct(token, productCreate(input))
       : api.updateProduct(token, product.id, productUpdate(input, archived, product.rev)),
   );
-  const writePhoto = useOfficeMutation((api, token, write: { id: string; photo: EncodedPhoto }) =>
-    api.putProductPhoto(token, write.id, write.photo),
-  );
+  const writePhoto = useSaveProductPhoto();
   const {
     register,
+    setValue,
     control,
     handleSubmit,
     setError,
@@ -206,9 +205,9 @@ export function ProductDrawer({ product, onClose, onSaved, onReload }: ProductDr
       return;
     }
     let photoFailed = false;
-    if (product === null && stagedPhoto !== null) {
+    if (stagedPhoto !== null) {
       try {
-        await writePhoto.mutateAsync({ id: saved.id, photo: stagedPhoto });
+        saved = await writePhoto(saved, stagedPhoto);
       } catch {
         photoFailed = true;
       }
@@ -226,7 +225,7 @@ export function ProductDrawer({ product, onClose, onSaved, onReload }: ProductDr
           : t("office.products.editTitle", { name: product.name })
       }
       submitLabel={product === null ? t("office.products.create") : t("office.common.save")}
-      submitDisabled={product !== null && !isDirty}
+      submitDisabled={product !== null && !isDirty && !stagedPhoto}
       top={
         <ProductPhotoField
           productId={product?.id ?? null}
@@ -259,10 +258,24 @@ export function ProductDrawer({ product, onClose, onSaved, onReload }: ProductDr
           {owner !== null && <p className="office-note">{ownerText(owner)}</p>}
         </div>
       </div>
-      {product !== null &&
-        product.demo !== true &&
-        gtin14 !== null &&
-        gtin14 === product.gtin14 && <CatalogStatus key={gtin14} gtin={gtin14} />}
+      {gtin14 && (!product || gtin14 === product.gtin14) && (
+        <CatalogLookup
+          key={gtin14}
+          gtin={gtin14}
+          product={product}
+          groups={groups.data ?? []}
+          name={watch("name")}
+          group={group}
+          hasPhoto={!!stagedPhoto || !!product?.photoChecksum}
+          keepEgais={showsEgais(group) && !!egaisCode.trim()}
+          onApply={(change) => {
+            const options = { shouldDirty: true, shouldValidate: true };
+            if (change.name) setValue("name", change.name, options);
+            if (change.group) setValue("chzProductGroupCode", String(change.group), options);
+            if (change.photo) setStagedPhoto(change.photo);
+          }}
+        />
+      )}
       <Input
         label={t("office.products.fields.name")}
         {...fieldError(errors.name?.message)}

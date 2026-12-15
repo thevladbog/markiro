@@ -1,3 +1,5 @@
+pub(crate) mod catalog_import;
+
 use std::time::Duration;
 
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -722,6 +724,54 @@ mod tests {
         .unwrap();
         assert_eq!(results[0].status.as_deref(), Some("APPLIED"));
         assert!(!results[0].not_found);
+    }
+
+    #[tokio::test]
+    async fn catalog_import_matches_trade_gtins_in_order_and_falls_back_only_for_missing_cards() {
+        let server = MockServer::start().await;
+        let milk = "04600682000013";
+        let beer = "04607001234562";
+        Mock::given(method("GET"))
+            .and(path("/api/v3/true-api/nk/feed-product"))
+            .and(query_param("gtins", format!("{milk};{beer}")))
+            .and(header("Authorization", "Bearer synthetic"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"result":[{
+                "identified_by":[{"type":"gtin","value":"4607001234562","level":"trade-unit"}],
+                "good_name":"Напиток", "good_status":"draft","categories":[{"cat_id":71}],
+                "good_mark_flag":false
+            }]})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v3/true-api/nk/product"))
+            .and(query_param("gtin", milk))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"result":[{
+                "identified_by":[{"type":"gtin","value":milk}],"good_name":"Молоко",
+                "good_status":"published","categories":[{"cat_id":72}],"brand_name":"Луг"
+            }]})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v3/true-api/nk/categories"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"result":[
+                {"cat_id":71,"category_active":true,"gismt_codes":[15,8]},
+                {"cat_id":72,"category_active":true,"gismt_codes":[8]}
+            ]})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let client = ChzClient::at_origin(&server.uri()).unwrap();
+        let data = client
+            .import_cards("synthetic", &[milk.into(), beer.into()])
+            .await
+            .unwrap();
+        assert_eq!(data[0]["gtin"], milk);
+        assert_eq!(data[0]["card"]["group"], 8);
+        assert_eq!(data[0]["card"]["brand"], "Луг");
+        assert_eq!(data[1]["card"]["group"], Value::Null);
+        assert_eq!(data[1]["card"]["canIssue"], false);
     }
 
     #[tokio::test]

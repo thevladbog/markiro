@@ -12,12 +12,13 @@ import { useOfficeMutation } from "../office-query.js";
 import { WriteFailureAlert } from "../page-state.js";
 import { searchableSelect } from "../select-search.js";
 import { ProductPhotoField } from "./ProductPhotoField.js";
+import { useSaveProductPhoto } from "./use-save-product-photo.js";
+import { CatalogLookup } from "./CatalogLookup.js";
 import type { EncodedPhoto } from "./photo-encode.js";
 import { PRODUCT_CONFLICTS } from "./product-form.js";
+import { COSMETICS_GROUP, MAX_SET_ITEMS, recipeLabel } from "./catalog-import.js";
 import "./set-product.css";
 
-const COSMETICS_GROUP = 35;
-const MAX_SET_ITEMS = 1000;
 const FIELDS = { gtin14: "gtin14", name: "name", setItems: "setItems" } as const;
 type Field = keyof typeof FIELDS;
 
@@ -46,6 +47,8 @@ export function SetProductDrawer({
 }: SetProductDrawerProps) {
   const { t } = useTranslation();
   const [gtin, setGtin] = useState(product?.gtin14 ?? "");
+  const normalized = gtinRule.safeParse(gtin);
+  const gtin14 = normalized.success ? toGtin14(normalized.data) : null;
   const [name, setName] = useState(product?.name ?? "");
   const [lines, setLines] = useState<RecipeLine[]>(() =>
     (product?.setItems ?? []).map((item) => ({ ...item, quantity: String(item.quantity) })),
@@ -87,9 +90,7 @@ export function SetProductDrawer({
       : api.updateProduct(token, product.id, productUpdate(input, product.archived, product.rev)),
   );
 
-  const writePhoto = useOfficeMutation((api, token, write: { id: string; photo: EncodedPhoto }) =>
-    api.putProductPhoto(token, write.id, write.photo),
-  );
+  const writePhoto = useSaveProductPhoto();
 
   function updateLines(next: RecipeLine[]) {
     setLines(next);
@@ -133,10 +134,9 @@ export function SetProductDrawer({
         defaultCounterpartyId: product?.defaultCounterpartyId ?? null,
         egaisCode: null,
       });
-      if (product === null && stagedPhoto !== null) {
+      if (stagedPhoto !== null) {
         try {
-          const { photo } = await writePhoto.mutateAsync({ id: saved.id, photo: stagedPhoto });
-          onSaved({ ...saved, photoChecksum: photo?.checksum ?? null }, false);
+          onSaved(await writePhoto(saved, stagedPhoto), false);
         } catch {
           onSaved(saved, true);
         }
@@ -160,7 +160,7 @@ export function SetProductDrawer({
     <EntityDrawer
       title={t(product === null ? "office.products.sets.add" : "office.products.sets.edit")}
       submitLabel={t("office.common.save")}
-      submitDisabled={product !== null && !dirty}
+      submitDisabled={product !== null && !dirty && !stagedPhoto}
       dirty={dirty || stagedPhoto !== null}
       top={
         <ProductPhotoField
@@ -189,6 +189,30 @@ export function SetProductDrawer({
         onChange={(event) => setGtin(event.target.value)}
         {...(errors.gtin14 ? { error: t(errors.gtin14) } : {})}
       />
+      {gtin14 && (!product || product.gtin14 === gtin14) && (
+        <CatalogLookup
+          key={gtin14}
+          gtin={gtin14}
+          product={product}
+          groups={groups}
+          products={products}
+          name={name}
+          group={group}
+          hasPhoto={!!stagedPhoto || !!product?.photoChecksum}
+          recipe={recipeLabel(lines)}
+          onApply={(change) => {
+            if (change.name) {
+              setName(change.name);
+              setErrors((current) => ({ ...current, name: "" }));
+            }
+            if (change.recipe)
+              updateLines(
+                change.recipe.map((item) => ({ ...item, quantity: String(item.quantity) })),
+              );
+            if (change.photo) setStagedPhoto(change.photo);
+          }}
+        />
+      )}
       <Select
         label={t("office.products.fields.group")}
         options={groupOptions}
