@@ -292,21 +292,35 @@ fn project(row: &Value, gtin: &str, groups: &GroupIndex) -> Value {
 // catalogue media paths are allowed, even on a direct IPC call.
 fn photo_url(raw: &str) -> Option<reqwest::Url> {
     let url = reqwest::Url::parse(raw).ok()?;
-    let origin = reqwest::Url::parse("https://национальный-каталог.рф").ok()?;
-    (url.origin() == origin.origin()
-        && url.username().is_empty()
-        && url.password().is_none()
-        && (url.path().starts_with("/s3/") || url.path().starts_with("/i/"))
-        && url.query().is_none()
-        && url.fragment().is_none())
-    .then_some(url)
+    let mut trusted = reqwest::Url::parse("https://национальный-каталог.рф").ok()?;
+    if url.scheme() != "https"
+        || url.origin() != trusted.origin()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || !(url.path().starts_with("/s3/") || url.path().starts_with("/i/"))
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return None;
+    }
+    // Only the validated media path comes from the catalogue response.
+    trusted.set_path(url.path());
+    Some(trusted)
+}
+
+fn photo_client() -> Result<reqwest::Client, reqwest::Error> {
+    reqwest::Client::builder()
+        .https_only(true)
+        .timeout(super::TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .build()
 }
 
 pub(crate) async fn photo(raw: &str) -> Result<Value, &'static str> {
     let url = photo_url(raw).ok_or("chz_invalid_response")?;
-    let client = ChzClient::at_origin("").map_err(|_| "chz_unreachable")?;
+    let client = photo_client().map_err(|_| "chz_unreachable")?;
     let response = client
-        .http
         .get(url)
         .send()
         .await
@@ -431,10 +445,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn catalog_photo_transport_refuses_cleartext_before_sending() {
+        let server = wiremock::MockServer::start().await;
+        let result = photo_client().unwrap().get(server.uri()).send().await;
+        assert!(server.received_requests().await.unwrap().is_empty());
+        assert!(result.unwrap_err().is_builder());
+    }
+
+    #[tokio::test]
     async fn catalog_import_restricts_media_to_catalog_origins_and_paths() {
+        assert!(photo_url("http://национальный-каталог.рф/i/a.jpg").is_none());
+        let encoded = "https://национальный-каталог.рф/i/med/product%201.jpg";
+        assert_eq!(
+            photo_url(encoded).unwrap().as_str(),
+            reqwest::Url::parse(encoded).unwrap().as_str()
+        );
         for unsafe_url in [
             "https://example.org/i/med/photo.jpg",
-            "http://национальный-каталог.рф/i/a.jpg",
+            "https://национальный-каталог.рф:8443/i/a.jpg",
+            "https://национальный-каталог.рф/i/a.jpg?version=1",
             "https://национальный-каталог.рф/other",
             "https://национальный-каталог.рф@127.0.0.1/s3/med/a.jpg",
         ] {
