@@ -290,22 +290,28 @@ fn project(row: &Value, gtin: &str, groups: &GroupIndex) -> Value {
 
 // Never forward the bearer token to a photo endpoint. Only documented
 // catalogue media paths are allowed, even on a direct IPC call.
-fn photo_url(raw: &str) -> Option<reqwest::Url> {
-    let url = reqwest::Url::parse(raw).ok()?;
-    let mut trusted = reqwest::Url::parse("https://национальный-каталог.рф").ok()?;
-    if url.scheme() != "https"
-        || url.origin() != trusted.origin()
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || !(url.path().starts_with("/s3/") || url.path().starts_with("/i/"))
-        || url.query().is_some()
-        || url.fragment().is_some()
+fn photo_path<'a>(source: &'a reqwest::Url, catalog: &reqwest::Url) -> Option<&'a str> {
+    let path = source.path();
+    if source.scheme() != "https"
+        || source.origin() != catalog.origin()
+        || !source.username().is_empty()
+        || source.password().is_some()
+        || source.query().is_some()
+        || source.fragment().is_some()
+        || !(path.starts_with("/s3/") || path.starts_with("/i/"))
+        || path.ends_with('/')
     {
         return None;
     }
-    // Only the validated media path comes from the catalogue response.
-    trusted.set_path(url.path());
-    Some(trusted)
+    Some(path)
+}
+
+fn photo_url(raw: &str) -> Option<reqwest::Url> {
+    let source = reqwest::Url::parse(raw).ok()?;
+    let mut catalog = reqwest::Url::parse("https://национальный-каталог.рф").ok()?;
+    let path = photo_path(&source, &catalog)?;
+    catalog.set_path(path);
+    Some(catalog)
 }
 
 fn photo_client() -> Result<reqwest::Client, reqwest::Error> {
@@ -442,6 +448,20 @@ mod tests {
                 .map(|i| format!("{i:014}"))
                 .collect::<Vec<_>>()
         ));
+    }
+
+    #[test]
+    fn catalog_photo_requires_a_file_and_never_uses_url_credentials_or_parameters() {
+        for suffix in [
+            "/s3/",
+            "/i/med/",
+            "/i/a.jpg?key=example",
+            "/s3/a.jpg#section",
+        ] {
+            assert!(photo_url(&format!("https://национальный-каталог.рф{suffix}")).is_none());
+        }
+        assert!(photo_url("https://user@национальный-каталог.рф/i/a.jpg").is_none());
+        assert!(photo_url("https://национальный-каталог.рф//other.example/i/a.jpg").is_none());
     }
 
     #[tokio::test]
