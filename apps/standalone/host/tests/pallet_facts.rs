@@ -2762,3 +2762,112 @@ async fn each_shift_counts_its_own_pallets_and_a_pallet_counts_once() {
         (json!(3), json!(1))
     );
 }
+
+#[tokio::test]
+async fn planned_and_active_shifts_lock_digits_but_closed_shifts_keep_their_own_codes() {
+    use support::app::{
+        empty, json as body, pallet_shift_body, pallet_template, plan_shift, request, with_device,
+    };
+    let admin = admin().await;
+    let setup = shift_setup(&admin).await;
+    let (_, state) = admin.call("GET", "/v1/office/sscc", None).await;
+    let (status, saved) = admin
+        .call(
+            "PUT",
+            "/v1/office/sscc/extensions",
+            Some(json!({"box":2,"pallet":3,"expectedRev":state["extensionsRev"]})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let device = |method, path: &str| with_device(request(method, path), &admin.key);
+    let (status, _) = admin
+        .app
+        .send(body(
+            device("PUT", "/v1/device/line"),
+            json!({"lineId":setup.line}),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let template = pallet_template(&admin).await;
+    let shift = plan_shift(&admin, pallet_shift_body(&setup, &template)).await;
+    let reset = || Some(json!({"box":0,"pallet":1,"expectedRev":saved["extensionsRev"]}));
+    let (_, planned) = admin.call("GET", "/v1/office/sscc", None).await;
+    assert_eq!(planned["extensionsLocked"], true);
+    let (status, err) = admin
+        .call("PUT", "/v1/office/sscc/extensions", reset())
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{err}");
+    assert_eq!(
+        err["error"]["details"]["constraint"],
+        "sscc_extensions_in_use"
+    );
+    let path = format!("/v1/device/shifts/{}/enter", shift["id"].as_str().unwrap());
+    let (status, rejected) = admin.app.send(empty(device("POST", &path))).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{rejected}");
+    let (status, entered) = admin
+        .app
+        .send(body(
+            device("POST", &path),
+            json!({"supports":["sscc-extensions-v1"]}),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{entered}");
+    assert_eq!(
+        entered["snapshot"]["ssccExtensions"],
+        json!({"box":2,"pallet":3})
+    );
+    let (status, err) = admin
+        .call("PUT", "/v1/office/sscc/extensions", reset())
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{err}");
+    assert_eq!(
+        err["error"]["details"]["constraint"],
+        "sscc_extensions_in_use"
+    );
+    let (status, _) = admin.app.send(empty(device("POST", &path))).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let prefix = "460068200";
+    let block = |id, digit| {
+        body(
+            device("POST", "/v1/device/sscc/blocks"),
+            json!({"requestId":id,"issuerPrefix":prefix,"extension":digit}),
+        )
+    };
+    let (status, boxes) = admin.app.send(block(BLOCK_REQUEST, 2)).await;
+    assert_eq!(status, StatusCode::OK, "{boxes}");
+    let (status, pallets) = admin.app.send(block(PALLET_REQUEST, 3)).await;
+    assert_eq!(status, StatusCode::OK, "{pallets}");
+    let floor = Floor {
+        shift: shift["id"].as_str().unwrap().to_owned(),
+        number: shift["number"].as_str().unwrap().to_owned(),
+        station: admin.app.send(empty(device("GET", "/v1/device"))).await.1["id"]
+            .as_str()
+            .unwrap()
+            .to_owned(),
+        key: admin.key.clone(),
+    };
+    let pallet = pallet_id(1);
+    let [scan, mut close] = boxed(&floor, &boxes, 1, Some(&pallet));
+    close["data"]["serial"] = json!(1);
+    close["data"]["sscc"] = json!(sscc_of(2, prefix, 1));
+    let mut data = pallet_closed(&pallet, &pallets, 0, 1, &instant(101, 0), &instant(201, 0));
+    data["sscc"] = json!(sscc_of(3, prefix, 0));
+    let closed = record(&floor, 201, "pallet_closed", data);
+    let answered = receipts(&admin.app, &floor.key, &[scan, close, closed]).await;
+    assert_eq!(answered.len(), 3);
+    assert!(
+        answered.iter().all(|r| r["outcome"] == "accepted"),
+        "{answered:?}"
+    );
+    close_from_office(&admin, &floor.shift, "Все палеты собраны").await;
+    let (status, after) = admin
+        .call("PUT", "/v1/office/sscc/extensions", reset())
+        .await;
+    assert_eq!(status, StatusCode::OK, "{after}");
+    assert_eq!(after["extensionsLocked"], false);
+    assert_eq!(after["extensions"], json!({"box":0,"pallet":1}));
+    assert_eq!(
+        pallet_row(&admin, &pallet).await.unwrap()[4],
+        sscc_of(3, prefix, 0)
+    );
+}

@@ -210,7 +210,7 @@ class HostApi(private val transport: HostTransport, private val json: Json = Jso
         const val CAPABILITY_SET_ASSEMBLY = "set-assembly-v1"
         const val CAPABILITY_LOT_NUMBER = "lot-number"
         internal val ENTER_SUPPORTS = listOf(
-            CAPABILITY, CAPABILITY_VALIDATION, CAPABILITY_MULTI_STATION, CAPABILITY_SET_ASSEMBLY, CAPABILITY_LOT_NUMBER,
+            CAPABILITY, CAPABILITY_VALIDATION, CAPABILITY_MULTI_STATION, CAPABILITY_SET_ASSEMBLY, CAPABILITY_LOT_NUMBER, "sscc-extensions-v1",
         )
         const val KNOWN_BLOCKS_BATCH = 64
 

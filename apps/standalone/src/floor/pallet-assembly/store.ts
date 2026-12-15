@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import { boxRegistryItemSchema } from "../../host/pallet-assembly.js";
 import type { LocalStatement } from "../../local/executor.js";
-import { PALLET_SSCC_HELD_SQL } from "../pallets/pallets.js";
+import { SSCC_HELD_SQL } from "../sscc-held.js";
 import type {
   PalletAssemblyConflict,
   PalletAssemblyPallet,
@@ -213,7 +213,7 @@ export function createPalletAssemblyStore(context: PalletAssemblyContext): Palle
       };
     },
     async add(sscc) {
-      if (!isValidSscc(sscc) || sscc.startsWith("1")) return { kind: "invalid_box_sscc" };
+      if (!isValidSscc(sscc)) return { kind: "invalid_box_sscc" };
       if (!(await authorized())) return { kind: "forbidden" };
       if (!(await unblocked())) return { kind: "blocked" };
       const registry = await readPalletRegistryState(local, pairing);
@@ -391,7 +391,7 @@ export function createPalletAssemblyStore(context: PalletAssemblyContext): Palle
         ),
       ]);
     },
-    async close(palletId, issuerPrefix, template, expectedBoxSsccs) {
+    async close(palletId, issuerPrefix, template, expectedBoxSsccs, extension = 1) {
       if (!(await authorized())) return { kind: "forbidden" };
       if (!(await unblocked())) return { kind: "blocked" };
       const [row] = await getRow(palletId);
@@ -406,8 +406,8 @@ export function createPalletAssemblyStore(context: PalletAssemblyContext): Palle
       if (pallet.boxes.length === 0) return { kind: "empty" };
       const [block] = await local.query(
         "SELECT block_id, next_serial FROM floor_sscc_blocks WHERE host_id = ? AND device_id = ? " +
-          "AND issuer_prefix = ? AND extension = 1 AND next_serial <= to_serial ORDER BY from_serial, block_id LIMIT 1",
-        [...owner, issuerPrefix],
+          "AND issuer_prefix = ? AND extension = ? AND next_serial <= to_serial ORDER BY from_serial, block_id LIMIT 1",
+        [...owner, issuerPrefix, extension],
         blockRow,
       );
       if (block === undefined) return { kind: "no_serials" };
@@ -420,13 +420,13 @@ export function createPalletAssemblyStore(context: PalletAssemblyContext): Palle
       };
       let sscc: string | null;
       try {
-        sscc = buildSscc(1, issuerPrefix, serial);
+        sscc = buildSscc(extension, issuerPrefix, serial);
       } catch (error) {
         if (!(error instanceof DomainError && error.code === "SSCC_RANGE")) throw error;
         sscc = null;
       }
       if (sscc !== null) {
-        const held = await local.query(PALLET_SSCC_HELD_SQL, [sscc, sscc], ownerRow);
+        const held = await local.query(SSCC_HELD_SQL, [sscc, sscc, sscc], ownerRow);
         if (held.length > 0) sscc = null;
       }
       if (sscc === null) {

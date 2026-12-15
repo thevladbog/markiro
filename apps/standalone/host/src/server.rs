@@ -456,6 +456,10 @@ fn protected_routes() -> Router<AppState> {
             get(crate::routes::demo_data::get_demo_data)
                 .delete(crate::routes::demo_data::delete_demo_data),
         )
+        .route(
+            "/v1/office/sscc/extensions",
+            put(crate::routes::sscc::put_extensions),
+        )
         .route("/v1/office/sscc", get(crate::routes::sscc::get_sscc))
         .route(
             "/v1/office/sscc/counters/{prefix}/{extension}",

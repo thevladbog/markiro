@@ -255,6 +255,10 @@ class ShiftRepository(
         val now = clock()
         applySsccBlock(bundle)
         db.recovery.commit {
+            // Keep the extension pair with the downloaded bundle, including offline restarts.
+            val digits = MetaStore(db)
+            bundle.sscc?.let { digits.put(MetaStore.boxExtension(shiftId), it.extensionDigit.toString()) }
+            bundle.palletSscc?.let { digits.put(MetaStore.palletExtension(shiftId), it.extensionDigit.toString()) }
             app.markiro.handheld.core.replacement.ReplacementReadiness(db).requireAdmission("shift", shiftId)
             if(cached?.enteredAt == null) db.grants.start(TaskKind.SHIFT,shiftId,"shift.enter:$shiftId")
             db.shiftDao().upsert(

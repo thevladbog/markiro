@@ -19,6 +19,7 @@ import { useCan } from "../access.js";
 import { officeKeys, useOfficeQuery } from "../office-query.js";
 import { LoadError, PageLoading } from "../page-state.js";
 import { BlockSizesForm } from "./BlockSizesForm.js";
+import { ExtensionsForm } from "./ExtensionsForm.js";
 import { CounterDialog } from "./CounterDialog.js";
 import { counterKindKey, isExhausted } from "./counter-kind.js";
 
@@ -26,7 +27,10 @@ import { counterKindKey, isExhausted } from "./counter-kind.js";
 function orderedCounters(state: SsccState): SsccCounter[] {
   const current = state.counters.filter((each) => each.issuerPrefix === state.currentIssuerPrefix);
   const others = state.counters.filter((each) => each.issuerPrefix !== state.currentIssuerPrefix);
-  return [...current, ...others];
+  const digits = state.extensions ?? { box: 0, pallet: 1 };
+  const rank = ({ extension }: SsccCounter) =>
+    extension === digits.box ? 0 : extension === digits.pallet ? 1 : 2;
+  return [...current.sort((a, b) => rank(a) - rank(b)), ...others];
 }
 
 function replaceCounter(state: SsccState, updated: SsccCounter): SsccState {
@@ -55,16 +59,19 @@ function SsccContent() {
   const { t } = useTranslation();
   const canEdit = useCan("editReference");
   const queryClient = useQueryClient();
-  const sscc = useOfficeQuery(officeKeys.sscc, (api, token) => api.getSscc(token));
+  const sscc = useOfficeQuery(officeKeys.sscc, (api, token) => api.getSscc(token), {
+    // Planning and closing shifts on another workstation changes editability.
+    refetchInterval: (state) => (canEdit && state?.extensionsLocked !== undefined ? 15_000 : false),
+  });
   const [editing, setEditing] = useState<SsccCounter | null>(null);
-  const [saved, setSaved] = useState<"counter" | "blocks" | null>(null);
+  const [saved, setSaved] = useState<"counter" | "blocks" | "extensions" | null>(null);
 
   if (sscc.isPending) return <PageLoading />;
   if (sscc.isError) return <LoadError error={sscc.error} onRetry={() => void sscc.refetch()} />;
 
   const state = sscc.data;
   const kindOf = (counter: SsccCounter) =>
-    t(counterKindKey(counter), { extension: counter.extension });
+    t(counterKindKey(counter, state.extensions), { extension: counter.extension });
   const columns: TableColumn<SsccCounter>[] = [
     {
       key: "prefix",
@@ -81,6 +88,12 @@ function SsccContent() {
           )}
         </>
       ),
+    },
+    {
+      key: "digit",
+      title: t("office.sscc.digit"),
+      mono: true,
+      render: (counter) => String(counter.extension),
     },
     { key: "kind", title: t("office.sscc.table.kind"), render: kindOf },
     {
@@ -134,6 +147,47 @@ function SsccContent() {
 
   return (
     <>
+      {state.extensions && state.extensionsRev !== undefined && (
+        <Card title={t("office.sscc.extensionsTitle")} titleAs="h2">
+          {saved === "extensions" && <Alert tone="ok">{t("office.common.saved")}</Alert>}
+          {state.extensionsLocked ? (
+            <p className="office-note">{t("office.sscc.extensionsLocked")}</p>
+          ) : (
+            canEdit && <p className="office-note">{t("office.sscc.extensionsIntro")}</p>
+          )}
+          {canEdit && state.extensionsLocked === false ? (
+            <ExtensionsForm
+              key={state.extensionsRev}
+              digits={state.extensions}
+              rev={state.extensionsRev}
+              onReload={() => void sscc.refetch()}
+              onSubmitStart={() => setSaved(null)}
+              onSaved={(next) => {
+                queryClient.setQueryData(officeKeys.sscc, next);
+                setSaved("extensions");
+              }}
+            />
+          ) : (
+            <DefinitionGrid
+              layout="rows"
+              items={[
+                {
+                  id: "box",
+                  term: t("office.sscc.boxDigit"),
+                  description: String(state.extensions.box),
+                  mono: true,
+                },
+                {
+                  id: "pallet",
+                  term: t("office.sscc.palletDigit"),
+                  description: String(state.extensions.pallet),
+                  mono: true,
+                },
+              ]}
+            />
+          )}
+        </Card>
+      )}
       <Card title={t("office.sscc.countersTitle")} titleAs="h2">
         {saved === "counter" && <Alert tone="ok">{t("office.common.saved")}</Alert>}
         <p className="office-note">{t("office.sscc.countersIntro")}</p>
@@ -186,6 +240,7 @@ function SsccContent() {
       {canEdit && editing && (
         <CounterDialog
           counter={editing}
+          extensions={state.extensions}
           onClose={() => setEditing(null)}
           onSaved={(updated) => {
             queryClient.setQueryData<SsccState>(officeKeys.sscc, (current) =>

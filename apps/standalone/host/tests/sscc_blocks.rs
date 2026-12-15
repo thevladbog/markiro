@@ -1189,3 +1189,70 @@ async fn a_pallet_block_is_for_a_current_station_and_a_known_pallet_counter() {
         "{boxes}"
     );
 }
+
+#[tokio::test]
+async fn organization_digits_select_real_counters_and_preserve_issued_ranges() {
+    let admin = admin().await;
+    let path = "/v1/office/sscc/extensions";
+    let (_, initial) = admin.call("GET", "/v1/office/sscc", None).await;
+    let update = |b: u8, p: u8, rev: &Value| Some(json!({"box":b,"pallet":p,"expectedRev":rev}));
+    let rev = &initial["extensionsRev"];
+    assert_eq!(initial["extensions"], json!({"box":0,"pallet":1}));
+    for (b, p) in [(2, 2), (10, 1), (0, 10)] {
+        assert_eq!(
+            admin.call("PUT", path, update(b, p, rev)).await.0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let (status, changed) = admin.call("PUT", path, update(2, 3, rev)).await;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    assert_eq!(changed["extensions"], json!({"box":2,"pallet":3}));
+    assert_eq!(
+        admin.call("PUT", path, update(0, 1, rev)).await.0,
+        StatusCode::CONFLICT
+    );
+    let request = |id: &str, ext: u8| json!({"requestId":id,"issuerPrefix":PREFIX,"extension":ext});
+    for (id, digit, qty) in [(FIRST, 2, 2000), (SECOND, 3, 200)] {
+        let (status, block) = ask(&admin, &admin.key, request(id, digit)).await;
+        assert_eq!(status, StatusCode::OK, "{block}");
+        assert_eq!(block["extension"], digit);
+        assert_eq!(
+            block["toSerial"].as_i64().unwrap() - block["fromSerial"].as_i64().unwrap() + 1,
+            qty
+        );
+        assert_eq!(ask(&admin, &admin.key, request(id, digit)).await.1, block);
+    }
+    let (_, reset) = admin
+        .call("PUT", path, update(0, 1, &changed["extensionsRev"]))
+        .await;
+    assert_eq!(box_counter(&admin).await["nextSerial"], 1500);
+    let (status, _) = admin
+        .call("PUT", path, update(2, 3, &reset["extensionsRev"]))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, next) = ask(&admin, &admin.key, request(THIRD, 2)).await;
+    assert_eq!(next["fromSerial"], 2001);
+}
+
+#[tokio::test]
+async fn a_demo_shift_does_not_lock_the_organization_digits() {
+    let admin = support::app::demo_admin().await;
+    let (_, state) = admin.call("GET", "/v1/office/sscc", None).await;
+    assert_eq!(state["extensionsLocked"], false);
+    let (status, saved) = admin
+        .call(
+            "PUT",
+            "/v1/office/sscc/extensions",
+            Some(json!({"box":2,"pallet":3,"expectedRev":state["extensionsRev"]})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let (status, block) = ask(
+        &admin,
+        &admin.key,
+        json!({"requestId":FIRST,
+        "issuerPrefix":markiro_host::demo::DEMO_PREFIX,"extension":0}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{block}");
+}

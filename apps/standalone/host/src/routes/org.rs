@@ -131,19 +131,8 @@ pub async fn put_org(
     // A new GLN means a new issuer prefix: give it counters at the first
     // serials. Existing counters, including the old prefix's, stay as they are.
     let prefix = validate::issuer_prefix(&org.gln).to_owned();
-    for extension in [0_u8, 1] {
-        sqlx::query(
-            "INSERT INTO sscc_counters (issuer_prefix, extension, next_serial, rev) VALUES (?, ?, ?, ?) \
-             ON CONFLICT (issuer_prefix, extension) DO NOTHING",
-        )
-        .bind(&prefix)
-        .bind(i64::from(extension))
-        .bind(i64::try_from(validate::first_serial(extension)).map_err(ApiError::internal)?)
-        .bind(rev)
-        .execute(&mut *tx)
-        .await
-        .map_err(ApiError::internal)?;
-    }
+    let digits = super::sscc::digits(&mut tx).await?;
+    super::sscc::ensure_counters(&mut tx, &prefix, digits, rev).await?;
     audit::record(
         &mut tx,
         &at,

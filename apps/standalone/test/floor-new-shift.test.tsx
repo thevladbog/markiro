@@ -64,6 +64,7 @@ const ENTRY = {
     "multi-station-v1",
     "lot-number",
     "set-assembly-v1",
+    "sscc-extensions-v1",
   ],
 };
 const ENTERED: EnteredShift = enteredShiftSchema.parse(fixture("device-shift-entered.json"));

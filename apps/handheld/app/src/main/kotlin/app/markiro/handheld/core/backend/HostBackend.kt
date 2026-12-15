@@ -31,6 +31,7 @@ import app.markiro.handheld.core.network.host.HostApi
 import app.markiro.handheld.core.storage.DeviceConfigDao
 import app.markiro.handheld.core.storage.HandheldDatabase
 import app.markiro.handheld.core.storage.OperatorDao
+import app.markiro.handheld.core.storage.MetaStore
 import app.markiro.handheld.core.storage.PalletLabelTemplateEntity
 import app.markiro.handheld.core.util.Iso
 import kotlinx.coroutines.CancellationException
@@ -114,22 +115,25 @@ class HostBackend(
             product = snapshot.product.toBundleProduct(),
         )
         val prefix = snapshot.issuerPrefix
-        calls.run { supplier.ensure(prefix, 0) }
-        if (entered.palletsEnabled) calls.run { supplier.ensure(prefix, 1) }
+        val box = snapshot.ssccExtensions?.box ?: 0
+        val pallet = snapshot.ssccExtensions?.pallet ?: 1
+        calls.run { supplier.ensure(prefix, box, pallet = false) }
+        if (entered.palletsEnabled) calls.run { supplier.ensure(prefix, pallet, pallet = true) }
         return ShiftBundleDto(
             shift = entered.toShiftDto(config.get()?.lineName),
             product = snapshot.product.toBundleProduct(),
             boxLabelTemplate = snapshot.boxTemplate.toBundleTemplate(),
             palletLabelTemplate = snapshot.palletTemplate?.toBundleTemplate(),
-            sscc = heldBlock(prefix, 0),
-            palletSscc = if (entered.palletsEnabled) heldBlock(prefix, 1) else null,
+            sscc = heldBlock(prefix, box),
+            palletSscc = if (entered.palletsEnabled) heldBlock(prefix, pallet) else null,
         )
     }
 
     override suspend fun topUpBoxSscc(shiftId: String): BoxSsccTopUpDto {
         val prefix = checkNotNull(db.shiftDao().get(shiftId)?.ssccIssuerPrefix) { "the shift has no issuer prefix" }
-        calls.run { supplier.ensure(prefix, 0) }
-        return BoxSsccTopUpDto(blocks = db.ssccPoolDao().ranges(prefix, 0).map { it.toBundle() }, revokedFrom = emptyList(), issuerProblem = null)
+        val digit = db.metaDao().get(MetaStore.boxExtension(shiftId))?.toInt() ?: 0
+        calls.run { supplier.ensure(prefix, digit, pallet = false) }
+        return BoxSsccTopUpDto(blocks = db.ssccPoolDao().ranges(prefix, digit).map { it.toBundle() }, revokedFrom = emptyList(), issuerProblem = null)
     }
 
     /**
@@ -141,7 +145,8 @@ class HostBackend(
         reference?.let { calls.run { it.sync() } }
         val org = orgPrint?.let { calls.run { it.fetch() } }
         val prefix = org?.issuerPrefix
-        if (prefix != null) calls.run { supplier.ensure(prefix, 1) }
+        val digit = org?.ssccExtensions?.pallet ?: 1
+        if (prefix != null) calls.run { supplier.ensure(prefix, digit, pallet = true) }
         registry?.let { calls.run { runCatching { it.guardEpoch() } } }
         val templates = db.palletLabelTemplateDao().all()
         return PalletBootstrapDto(
@@ -150,7 +155,7 @@ class HostBackend(
                 PalletBootstrapProductDto(it.id, it.gtin14, it.name, it.printName, it.shelfLifeDays, it.palletBoxCapacity, it.chzProductGroupCode)
             },
             operators = db.palletPermissionDao().all().map { PalletBootstrapOperatorDto(it.employeeId, it.canBuildPallets) },
-            palletSscc = prefix?.let { heldBlock(it, 1) },
+            palletSscc = prefix?.let { heldBlock(it, digit) },
             palletSsccRevokedFrom = emptyList(),
             palletLabelTemplates = PalletLabelTemplatesDto(
                 organisation = templates.firstOrNull { it.key == PalletLabelTemplateEntity.ORG }?.let { Json.parseToJsonElement(it.specJson) },

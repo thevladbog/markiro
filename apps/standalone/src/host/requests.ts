@@ -30,6 +30,8 @@ import type {
   ShiftExportRecord,
   ShiftMode,
   ShiftUpdate,
+  SsccExtensions,
+  SsccExtensionsUpdate,
   TemplateCreate,
   TemplateDefaultsUpdate,
   TemplatePurpose,
@@ -676,6 +678,7 @@ export const STATION_SHIFT_ENTER: ShiftEnter = {
     SHIFT_SUPPORTS.multiStation,
     SHIFT_SUPPORTS.lotNumber,
     SHIFT_SUPPORTS.setAssembly,
+    SHIFT_SUPPORTS.ssccExtensions,
   ],
 };
 
@@ -779,4 +782,12 @@ export function palletValidate(codes: string[]) {
 }
 export function palletCreate(requestId: string, codes: string[]) {
   return { requestId, codes: [...codes] };
+}
+
+/** The SSCC pair is versioned by the organization, independently of block sizes. */
+export function ssccExtensionsUpdate(
+  { box, pallet }: SsccExtensions,
+  expectedRev: number,
+): SsccExtensionsUpdate {
+  return { box, pallet, expectedRev };
 }

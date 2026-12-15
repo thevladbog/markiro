@@ -30,7 +30,7 @@ import {
   PalletSummary,
   type AssemblyFeedback,
 } from "./assembly-panels.js";
-import { assemblyIssuerPrefix, assemblyTemplate, sendAssemblyLabel } from "./assembly-print.js";
+import { assemblyIssuer, assemblyTemplate, sendAssemblyLabel } from "./assembly-print.js";
 import type { PalletAssemblyPallet, PalletAssemblyStore, PalletAssemblyView } from "./contracts.js";
 
 import "./pallet-assembly.css";
@@ -253,23 +253,24 @@ export function PalletAssemblyScreen({
       );
       return;
     }
-    const [prefix, template] = await Promise.all([
-      assemblyIssuerPrefix(local),
+    const [issuer, template] = await Promise.all([
+      assemblyIssuer(local),
       assemblyTemplate(
         local,
         pallet.product,
         pallet.boxes.some((box) => box.lotNumber != null),
       ),
     ]);
-    if (prefix === null || template === null) {
-      setFailure(prefix === null ? "issuerMissing" : "templateMissing");
+    if (issuer === null || template === null) {
+      setFailure(issuer === null ? "issuerMissing" : "templateMissing");
       return;
     }
     const result = await store.close(
       pallet.id,
-      prefix,
+      issuer.prefix,
       template,
       pallet.boxes.map(({ sscc }) => sscc),
+      issuer.digit,
     );
     if (result.kind !== "closed") {
       setFailure(result.kind);
@@ -293,13 +294,8 @@ export function PalletAssemblyScreen({
 
   async function addBox(raw: string) {
     const scan = classifyScan(raw);
-    if (scan.kind !== "sscc" || scan.sscc.startsWith("1")) {
-      const key =
-        scan.kind === "sscc"
-          ? "palletCode"
-          : scan.kind === "km" || scan.kind === "gtin"
-            ? "unitCode"
-            : "invalidCode";
+    if (scan.kind !== "sscc") {
+      const key = scan.kind === "km" || scan.kind === "gtin" ? "unitCode" : "invalidCode";
       showFeedback({ title: t(key), tone: "error" }, "error");
       return;
     }

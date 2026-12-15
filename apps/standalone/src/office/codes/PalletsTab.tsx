@@ -93,9 +93,9 @@ export function PalletsTab() {
       apply({ sscc: "" });
       return;
     }
-    // A scanned label comes with its AI and the scanner's prefix; a pallet's SSCC starts with 1.
+    // A scanned label comes with its AI and the scanner's prefix. The registry determines its type.
     const scan = classifyScan(typed);
-    if (scan.kind === "sscc" && scan.sscc.startsWith("1")) {
+    if (scan.kind === "sscc") {
       setSsccError(false);
       setSsccText(scan.sscc);
       apply({ sscc: scan.sscc });

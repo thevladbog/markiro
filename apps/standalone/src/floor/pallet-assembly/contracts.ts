@@ -97,6 +97,7 @@ export interface PalletAssemblyStore {
     issuerPrefix: string,
     template: LabelTemplateSpec,
     expectedBoxSsccs?: readonly string[],
+    extension?: number,
   ): Promise<CloseAssemblyPalletResult>;
   startPrint(
     palletId: string,

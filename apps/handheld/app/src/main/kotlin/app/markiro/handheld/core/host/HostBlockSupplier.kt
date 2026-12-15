@@ -24,12 +24,13 @@ class HostBlockSupplier(
     private val blocks: SsccBlockApplier,
     private val requestId: () -> String = { UUID.randomUUID().toString() },
 ) {
-    suspend fun ensure(issuerPrefix: String, extension: Int): Result<Unit> = runCatching {
+    suspend fun ensure(issuerPrefix: String, extension: Int, pallet: Boolean = extension == 1): Result<Unit> = runCatching {
         val remaining = pool.remaining(issuerPrefix, extension)
         val pending = meta.get(requestKey(extension))
-        if (pending == null && remaining >= size(extension) / 2) return@runCatching
+        if (pending == null && remaining >= size(pallet) / 2) return@runCatching
         val id = pending ?: requestId().also { meta.put(requestKey(extension), it) }
         val block = api.block(id, issuerPrefix, extension).getOrThrow()
+        require(block.issuerPrefix == issuerPrefix && block.extension == extension)
         blocks.apply(BundleSsccDto(block.issuerPrefix, block.extension, block.fromSerial, block.toSerial, null, block.id), emptyList())
         meta.remove(requestKey(extension))
     }
@@ -46,5 +47,5 @@ class HostBlockSupplier(
     private fun requestKey(extension: Int) = "host_block_request:$extension"
 
     /** A block's size on the host (`site.boxBlockSize` 2000, `palletBlockSize` 200 by default). */
-    private fun size(extension: Int): Long = if (extension == 0) 2000L else 200L
+    private fun size(pallet: Boolean): Long = if (pallet) 200L else 2000L
 }

@@ -417,7 +417,14 @@ export const canonicalSaltSchema = z.string().regex(/^[A-Za-z0-9+/]{21}[AQgw]==$
  * (plan 1e1) are absent from an older host's record and read as none: a
  * required field would quarantine the record and delete the copy.
  */
+const digit = z.number().int().min(0).max(9);
+export const ssccExtensionsSchema = z
+  .object({ box: digit, pallet: digit })
+  .refine((value) => value.box !== value.pallet);
+export type SsccExtensions = z.infer<typeof ssccExtensionsSchema>;
+
 export const orgRecordSchema = z.object({
+  ssccExtensions: ssccExtensionsSchema.optional(),
   name: z.string(),
   inn: z.string().nullable(),
   gln: z.string(),
@@ -655,7 +662,7 @@ export const palletSheetDefaultUpdateSchema = z
   .strict();
 export type PalletSheetDefaultUpdate = z.infer<typeof palletSheetDefaultUpdateSchema>;
 
-/** One SSCC counter; `extension` 0 is a box, 1 a pallet. */
+/** A counter belongs to one prefix and extension digit, even when its use changes. */
 export const ssccCounterSchema = z.object({
   issuerPrefix: z.string(),
   extension: z.number().int().min(0).max(9),
@@ -667,6 +674,9 @@ export type SsccCounter = z.infer<typeof ssccCounterSchema>;
 
 /** `GET /v1/office/sscc`. */
 export const ssccStateSchema = z.object({
+  extensions: ssccExtensionsSchema.optional(),
+  extensionsRev: z.number().int().optional(),
+  extensionsLocked: z.boolean().optional(),
   counters: z.array(ssccCounterSchema),
   boxBlockSize: z.number().int().positive(),
   palletBlockSize: z.number().int().positive(),
@@ -1490,6 +1500,7 @@ export const shiftSnapshotOrganizationSchema = z.object({
  * freezes its pallet template too (protocol 3); one without has none.
  */
 export const shiftSnapshotSchema = z.object({
+  ssccExtensions: ssccExtensionsSchema.optional(),
   product: shiftSnapshotProductSchema,
   boxTemplate: shiftSnapshotTemplateSchema,
   issuerPrefix: z.string(),
@@ -1600,6 +1611,7 @@ export const SHIFT_SUPPORTS = {
   multiStation: "multi-station-v1",
   lotNumber: "lot-number",
   setAssembly: "set-assembly-v1",
+  ssccExtensions: "sscc-extensions-v1",
 } as const;
 
 /**
@@ -1917,6 +1929,11 @@ export const orgProfileUpdateSchema = z
   })
   .strict();
 export type OrgProfileUpdate = z.infer<typeof orgProfileUpdateSchema>;
+
+export const ssccExtensionsUpdateSchema = z
+  .strictObject({ box: digit, pallet: digit, expectedRev: z.number().int() })
+  .refine((value) => value.box !== value.pallet);
+export type SsccExtensionsUpdate = z.infer<typeof ssccExtensionsUpdateSchema>;
 
 export const ssccCounterUpdateSchema = z
   .object({ nextSerial: z.number().int().nonnegative(), expectedRev: z.number().int() })
@@ -2323,7 +2340,7 @@ export type DeviceShiftCreate = z.infer<typeof deviceShiftCreateSchema>;
 
 /**
  * `POST /v1/device/sscc/blocks` (`markiro_proto::SsccBlockRequest`): a block
- * of the shift's issuer prefix and an extension (0, a box; 1, a pallet). The station keeps
+ * of the shift's issuer prefix and a configured extension digit. The station keeps
  * the request (`floor_block_requests`) and repeats it whole until it has the
  * block: the same `requestId` answers the same block.
  */
@@ -2446,7 +2463,7 @@ export type ShiftClosedFact = z.infer<typeof shiftClosedFactSchema>;
 
 /**
  * `data` of a `pallet_closed` fact (`markiro_proto::PalletClosedFact`): the
- * pallet closed with the SSCC of one of this station's blocks of extension 1;
+ * pallet closed with the SSCC of one of this station's pallet blocks;
  * `openedAt` is when its first box closed, `boxCount` the boxes on it that
  * are not taken apart, as this station counts them.
  */

@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 
+import customCounters from "../proto/fixtures/sscc-state-custom.json";
 import { HostError } from "../src/host/client.js";
 import { isExhausted } from "../src/office/sscc/counter-kind.js";
 import {
@@ -72,10 +73,10 @@ describe("SSCC page", () => {
     await openSscc(session);
     const [boxes, pallets] = await counterRows();
     if (boxes === undefined || pallets === undefined) throw new Error("no rows");
-    expect(within(boxes).getAllByRole("cell")[2]?.textContent).toBe("!Номера закончились");
+    expect(within(boxes).getAllByRole("cell")[3]?.textContent).toBe("!Номера закончились");
     expect(within(boxes).queryByRole("button")).toBeNull();
     expect(screen.queryByText("10000000")).toBeNull();
-    expect(within(pallets).getAllByRole("cell")[2]?.textContent).toBe("9999999");
+    expect(within(pallets).getAllByRole("cell")[3]?.textContent).toBe("9999999");
     expect(
       within(pallets).getByRole("button", { name: "Изменить счётчик: Палеты, префикс 460709100" }),
     ).toBeTruthy();
@@ -95,7 +96,7 @@ describe("SSCC page", () => {
     await openSscc(session);
     const [boxes, pallets] = await counterRows();
     if (boxes === undefined || pallets === undefined) throw new Error("no rows");
-    expect(within(pallets).getAllByRole("cell")[2]?.textContent).toBe("!Номера закончились");
+    expect(within(pallets).getAllByRole("cell")[3]?.textContent).toBe("!Номера закончились");
     expect(within(pallets).queryByRole("button")).toBeNull();
     expect(
       within(boxes).getByRole("button", { name: "Изменить счётчик: Короба, префикс 460709100" }),
@@ -115,7 +116,7 @@ describe("SSCC page", () => {
     await openSscc(session);
     const rows = await counterRows();
     // The current prefix first, then the other: the exhausted one is the last row.
-    expect(rows.map((row) => within(row).getAllByRole("cell")[2]?.textContent)).toEqual([
+    expect(rows.map((row) => within(row).getAllByRole("cell")[3]?.textContent)).toEqual([
       "1",
       "0",
       "1500",
@@ -316,4 +317,107 @@ describe("isExhausted", () => {
     expect(isExhausted({ nextSerial: 50_000_000, maxSerial: 9_999_999 })).toBe(true);
     expect(isExhausted({ nextSerial: 0, maxSerial: 9_999_999 })).toBe(false);
   });
+});
+
+it("sets distinct organization SSCC digits for boxes and pallets", async () => {
+  const session = adminSession();
+  const state = {
+    ...SSCC_STATE,
+    extensions: { box: 0, pallet: 1 },
+    extensionsRev: 7,
+    extensionsLocked: false,
+  };
+  session.api.getSscc.mockResolvedValue(state);
+  await openSscc(session);
+  const box = await screen.findByLabelText("Цифра расширения короба");
+  const pallet = screen.getByLabelText("Цифра расширения палеты");
+  fireEvent.change(box, { target: { value: "2" } });
+  fireEvent.change(pallet, { target: { value: "2" } });
+  const save = screen.getByRole("button", { name: "Сохранить цифры" });
+  fireEvent.click(save);
+  expect(await screen.findByText("Выберите разные цифры для короба и палеты.")).toBeTruthy();
+  fireEvent.change(pallet, { target: { value: "3" } });
+  session.api.putSsccExtensions.mockResolvedValue({
+    ...state,
+    extensions: { box: 2, pallet: 3 },
+    extensionsRev: 8,
+  });
+  fireEvent.click(save);
+  await waitFor(() =>
+    expect(session.api.putSsccExtensions).toHaveBeenCalledWith(expect.anything(), {
+      box: 2,
+      pallet: 3,
+      expectedRev: 7,
+    }),
+  );
+});
+
+it("shows the digits read-only while a work shift is planned or active", async () => {
+  const session = adminSession();
+  const state = {
+    ...SSCC_STATE,
+    extensions: { box: 2, pallet: 3 },
+    extensionsRev: 8,
+    extensionsLocked: true,
+  };
+  session.api.getSscc.mockResolvedValue(state);
+  await openSscc(session);
+  expect(
+    await screen.findByText(
+      "Изменить цифры можно, когда нет запланированных и открытых рабочих смен.",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Сохранить цифры" })).toBeNull();
+  expect(screen.getByText("Цифра расширения короба")).toBeTruthy();
+  expect(screen.getByText("Цифра расширения палеты")).toBeTruthy();
+});
+
+it("rechecks the lock if a shift was planned while editing", async () => {
+  const session = adminSession();
+  const state = {
+    ...SSCC_STATE,
+    extensions: { box: 0, pallet: 1 },
+    extensionsRev: 7,
+    extensionsLocked: false,
+  };
+  session.api.getSscc
+    .mockResolvedValueOnce(state)
+    .mockResolvedValue({ ...state, extensionsLocked: true });
+  session.api.putSsccExtensions.mockRejectedValue(
+    new HostError({
+      kind: "api",
+      code: "conflict",
+      status: 409,
+      message: "locked",
+      details: { constraint: "sscc_extensions_in_use" },
+    }),
+  );
+  await openSscc(session);
+  fireEvent.change(await screen.findByLabelText("Цифра расширения короба"), {
+    target: { value: "2" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Сохранить цифры" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Сохранить цифры" })).toBeNull());
+  expect(session.api.getSscc).toHaveBeenCalledTimes(2);
+  expect(
+    screen.getByText("Изменить цифры можно, когда нет запланированных и открытых рабочих смен."),
+  ).toBeTruthy();
+});
+
+it("puts the active pair first, including for a technologist", async () => {
+  const session = fakeOfficeSession({ user: TECHNOLOGIST });
+  session.api.getSscc.mockResolvedValue(customCounters);
+  await openSscc(session);
+  expect(screen.queryByRole("button", { name: "Сохранить цифры" })).toBeNull();
+  const rows = await counterRows();
+  expect(rows.map((row) => within(row).getAllByRole("cell")[1]?.textContent)).toEqual([
+    "2",
+    "3",
+    "0",
+    "1",
+  ]);
+  expect(rows.slice(0, 2).map((row) => within(row).getAllByRole("cell")[2]?.textContent)).toEqual([
+    "Короба",
+    "Палеты",
+  ]);
 });

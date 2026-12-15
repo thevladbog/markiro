@@ -3,11 +3,12 @@ import { z } from "zod";
 
 import { LocalDbError, type LocalExecutor, type LocalStatement } from "../../local/executor.js";
 import type { Pairing } from "../../local/reference-sync.js";
+import { SSCC_HELD_SQL } from "../sscc-held.js";
 import { boxClosedRecord, outboxStatement } from "../facts.js";
 import type { ScanContext } from "./scan-pipeline.js";
 import { readOpenBox } from "./work-reads.js";
 
-/** The extension digit of a box's SSCC (decision 9; a pallet's is 1, a later plan's). */
+/** The default box extension, also used for legacy snapshots. */
 export const BOX_EXTENSION = 0;
 
 /** What a box's close needs of the work: the scan pipeline's context without the host. */
@@ -195,17 +196,18 @@ export async function closeOpenBox(
     [pairing.hostId, pairing.deviceId, box.id],
     codeRow,
   );
+  const digit = shift.snapshot.ssccExtensions?.box ?? BOX_EXTENSION;
   const [block] = await local.query(
     "SELECT block_id, next_serial FROM floor_sscc_blocks WHERE host_id = ? AND device_id = ? " +
       "AND issuer_prefix = ? AND extension = ? AND next_serial <= to_serial " +
       "ORDER BY from_serial, block_id LIMIT 1",
-    [pairing.hostId, pairing.deviceId, shift.snapshot.issuerPrefix, BOX_EXTENSION],
+    [pairing.hostId, pairing.deviceId, shift.snapshot.issuerPrefix, digit],
     blockRow,
   );
   if (block === undefined) return { kind: "no_serials" };
   let sscc: string;
   try {
-    sscc = buildSscc(BOX_EXTENSION, shift.snapshot.issuerPrefix, block.next_serial);
+    sscc = buildSscc(digit, shift.snapshot.issuerPrefix, block.next_serial);
   } catch (error) {
     if (!(error instanceof DomainError) || error.code !== "SSCC_RANGE") throw error;
     // As in the cloud: the serial is lost, the box stays open, and the next
@@ -216,11 +218,7 @@ export async function closeOpenBox(
   // pairing may hold it. The write would then fail whole on the key as a
   // generic `statement_failed`, which "Повторить" repeats with the same serial
   // for good; a serial that cannot label a box is lost like one past the range.
-  const [held] = await local.query(
-    "SELECT 1 AS n FROM floor_boxes WHERE sscc = ? LIMIT 1",
-    [sscc],
-    heldRow,
-  );
+  const [held] = await local.query(SSCC_HELD_SQL, [sscc, sscc, sscc], heldRow);
   if (held !== undefined) return loseSerial(context, block.block_id, block.next_serial);
   const closing: ClosingBox = {
     boxId: box.id,

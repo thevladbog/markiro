@@ -698,35 +698,28 @@ pub(crate) async fn validate_close_serial(
     serial: u64,
 ) -> Result<i64, Failure> {
     let db_serial = i64::try_from(serial).map_err(|_| Reject::field("data.serial"))?;
-    let prefix: Option<String> = sqlx::query_scalar(
-        "SELECT issuer_prefix FROM sscc_blocks WHERE id = ? AND device_id = ? AND extension = 1",
+    // A disconnected device can close from a pallet range after a change of digits.
+    let issued: Option<(String, u8)> = sqlx::query_as(
+        "SELECT b.issuer_prefix, b.extension FROM sscc_blocks b \
+         JOIN sscc_counters c USING (issuer_prefix, extension) \
+         WHERE b.id = ? AND b.device_id = ? AND c.pallet_used = 1",
     )
     .bind(block_id)
     .bind(device_id)
     .fetch_optional(&mut *conn)
     .await
     .map_err(ApiError::internal)?;
-    let Some(prefix) = prefix else {
+    let Some((prefix, extension)) = issued else {
         return Err(Reject::new(receipt_codes::SSCC_NOT_ISSUED).into());
     };
-    if !rules::names_serial(sscc, 1, &prefix, serial)
-        || !blocks::issued_to(conn, device_id, &prefix, block_id, 1, db_serial).await?
+    if !rules::names_serial(sscc, extension, &prefix, serial)
+        || !blocks::issued_to(conn, device_id, &prefix, block_id, extension, db_serial).await?
     {
         return Err(Reject::new(receipt_codes::SSCC_NOT_ISSUED).into());
     }
-    // One serial of a pallet block is one label, on whichever kind of pallet it is printed.
-    let taken: Option<i64> = sqlx::query_scalar(
-        "SELECT 1 FROM pallets WHERE sscc = ?1 OR (block_id = ?2 AND serial = ?3) \
-         UNION ALL SELECT 1 FROM warehouse_pallets \
-         WHERE sscc = ?1 OR (block_id = ?2 AND serial = ?3)",
-    )
-    .bind(sscc)
-    .bind(block_id)
-    .bind(db_serial)
-    .fetch_optional(&mut *conn)
-    .await
-    .map_err(ApiError::internal)?;
-    if taken.is_some() || crate::cloud_history::reserved_sscc(conn, sscc).await? {
+    if blocks::taken(conn, sscc, block_id, db_serial).await?
+        || crate::cloud_history::reserved_sscc(conn, sscc).await?
+    {
         return Err(Reject::new(receipt_codes::SSCC_TAKEN).into());
     }
     Ok(db_serial)

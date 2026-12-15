@@ -194,15 +194,30 @@ describe("«Палеты» (plan КРТ)", () => {
     expect(value.api.listPallets).not.toHaveBeenCalled();
   });
 
-  it("refuses a box's SSCC: a pallet's starts with 1", async () => {
+  it("refuses an invalid SSCC even with a non-default digit", async () => {
     const value = await palletsOf();
     value.api.listPallets.mockClear();
     fireEvent.change(screen.getByLabelText("SSCC палета"), {
-      target: { value: "046006820000015000" },
+      target: { value: "04600682000001500" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Показать" }));
     expect(await screen.findByText("SSCC палета — 18 цифр")).toBeTruthy();
     expect(value.api.listPallets).not.toHaveBeenCalled();
+  });
+
+  it("searches pallets by valid SSCC even if the first digit was previously used for boxes", async () => {
+    const value = await palletsOf();
+    fireEvent.change(screen.getByLabelText("SSCC палета"), {
+      target: { value: "046006820000015000" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Показать" }));
+    await waitFor(() =>
+      expect(value.api.listPallets).toHaveBeenLastCalledWith(
+        "office-session-token",
+        { sscc: "046006820000015000" },
+        null,
+      ),
+    );
   });
 
   it.each([["(00)146006820000000409"], ["]C100146006820000000409"], ["146006820000000409"]])(

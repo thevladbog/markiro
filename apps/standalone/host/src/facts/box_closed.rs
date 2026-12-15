@@ -74,22 +74,18 @@ pub async fn apply(
             Err(Reject::new(receipt_codes::BOX_ALREADY_CLOSED).into())
         };
     }
-    if !rules::names_serial(&closed.sscc, 0, &context.shift.issuer_prefix, closed.serial)
-        || !blocks::issued(&mut *conn, context, &closed.block_id, 0, serial).await?
+    let extension = context.shift.extensions.box_digit;
+    if !rules::names_serial(
+        &closed.sscc,
+        extension,
+        &context.shift.issuer_prefix,
+        closed.serial,
+    ) || !blocks::issued(&mut *conn, context, &closed.block_id, extension, serial).await?
     {
         return Err(Reject::new(receipt_codes::SSCC_NOT_ISSUED).into());
     }
-    // One serial of a block is one label: another box with this SSCC, or on
-    // this serial of this block under any check digit, holds it.
-    let taken: Option<i64> =
-        sqlx::query_scalar("SELECT 1 FROM boxes WHERE sscc = ? OR (block_id = ? AND serial = ?)")
-            .bind(&closed.sscc)
-            .bind(&closed.block_id)
-            .bind(serial)
-            .fetch_optional(&mut *conn)
-            .await
-            .map_err(ApiError::internal)?;
-    if taken.is_some() || crate::cloud_history::reserved_sscc(&mut *conn, &closed.sscc).await? {
+    let taken = blocks::taken(conn, &closed.sscc, &closed.block_id, serial).await?;
+    if taken || crate::cloud_history::reserved_sscc(&mut *conn, &closed.sscc).await? {
         return Err(Reject::new(receipt_codes::SSCC_TAKEN).into());
     }
     // The pallet is this device's in this shift (`pallet_unknown`

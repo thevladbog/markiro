@@ -129,7 +129,7 @@ class HostPalletEvents(
         val sscc = checkNotNull(p.sscc)
         if (!Iso.isDeviceInstant(p.openedAt) || !Iso.isDeviceInstant(closedAt)) return bad(BAD_DEVICE_TIME)
         val range = db.ssccPoolDao().allWithBlockId().firstOrNull { r ->
-            r.extensionDigit == 1 && Sscc.serialOf(sscc, r.issuerPrefix)?.let { it in r.fromSerial..r.toSerial } == true
+            r.extensionDigit == sscc.firstOrNull()?.digitToIntOrNull() && Sscc.serialOf(sscc, r.issuerPrefix)?.let { it in r.fromSerial..r.toSerial } == true
         } ?: return bad("block_unknown")
         val serial = checkNotNull(Sscc.serialOf(sscc, range.issuerPrefix))
         val data = buildJsonObject {

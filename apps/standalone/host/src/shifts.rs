@@ -923,6 +923,11 @@ pub async fn snapshot(
             pixels_base64: logo.pixels_base64,
         });
     Ok(ShiftSnapshot {
+        sscc_extensions: if demo {
+            None
+        } else {
+            crate::routes::sscc::digits(conn).await?.custom()
+        },
         lot_number: None,
         product: ShiftSnapshotProduct {
             set_items,
@@ -967,6 +972,7 @@ mod tests {
 
     fn snapshot(filler: usize) -> ShiftSnapshot {
         ShiftSnapshot {
+            sscc_extensions: None,
             lot_number: None,
             product: ShiftSnapshotProduct {
                 set_items: None,

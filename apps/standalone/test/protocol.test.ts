@@ -124,6 +124,7 @@ import {
   ssccBlockRequestSchema,
   ssccBlockSchema,
   ssccCounterUpdateSchema,
+  ssccExtensionsUpdateSchema,
   ssccStateSchema,
   stockTemplateSchema,
   templateCreateSchema,
@@ -153,6 +154,7 @@ import {
   shiftExportRecord,
   shiftUpdate,
   STATION_SHIFT_ENTER,
+  ssccExtensionsUpdate,
   templateCreate,
   templateDefaultsUpdate,
   templateUpdate,
@@ -361,6 +363,7 @@ const RESPONSES = [
   ["pallet-sheets.json", palletSheetsSchema],
   ["pallet-sheet.json", palletSheetSchema],
   ["sscc-state.json", ssccStateSchema],
+  ["sscc-state-custom.json", ssccStateSchema],
   ["office-user-record.json", officeUserRecordSchema],
   ["error-unauthorized.json", errorBodySchema],
   ["error-line-stations-in-use.json", errorBodySchema],
@@ -421,6 +424,7 @@ const REQUESTS = [
   ["pallet-sheet-update.json", palletSheetUpdateSchema],
   ["pallet-sheet-default-update.json", palletSheetDefaultUpdateSchema],
   ["sscc-counter-update.json", ssccCounterUpdateSchema],
+  ["sscc-extensions-update.json", ssccExtensionsUpdateSchema],
   ["block-sizes-update.json", blockSizesUpdateSchema],
   ["office-user-create.json", officeUserCreateSchema],
   ["office-user-update.json", officeUserUpdateSchema],
@@ -609,6 +613,7 @@ describe("protocol 4: the shift modes (plan РЕЖ)", () => {
       multiStation: "multi-station-v1",
       lotNumber: "lot-number",
       setAssembly: "set-assembly-v1",
+      ssccExtensions: "sscc-extensions-v1",
     });
     // The station works validation, prints its duplicate and, since plan 2b, joins a shift
     // another device works (`multi-station-v1`), and says so on every entry.
@@ -616,6 +621,7 @@ describe("protocol 4: the shift modes (plan РЕЖ)", () => {
       supports: [
         ...(shiftEnterSchema.parse(fixture("shift-enter-lot.json")).supports ?? []),
         "set-assembly-v1",
+        "sscc-extensions-v1",
       ],
     });
     expect(shiftEnterSchema.parse(STATION_SHIFT_ENTER)).toStrictEqual(STATION_SHIFT_ENTER);
@@ -4116,4 +4122,12 @@ describe("optional production lot numbers", () => {
       }).snapshot.lotNumber,
     ).toBe(lot);
   });
+});
+
+it("builds only two distinct SSCC digits and the organization revision", () => {
+  const valid = ssccExtensionsUpdate({ box: 2, pallet: 3 }, 7);
+  expect(valid).toStrictEqual(fixture("sscc-extensions-update.json"));
+  for (const bad of [{ box: 3 }, { pallet: 10 }, { box: -1 }, { box: 2.5 }, { extra: 1 }]) {
+    expect(ssccExtensionsUpdateSchema.safeParse({ ...valid, ...bad }).success).toBe(false);
+  }
 });

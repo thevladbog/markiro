@@ -100,10 +100,10 @@ class HostRecordFreezer(
         return queued(id, "scan", "scan", key, row.scannedAt, record(id, "scan", row.shiftId, row.operatorId, data))
     }
 
-    private suspend fun issued(shiftId: String, sscc: String, extension: Int): Triple<Long, String, String>? {
+    private suspend fun issued(shiftId: String, sscc: String): Triple<Long, String, String>? {
         val prefix = db.shiftDao().get(shiftId)?.ssccIssuerPrefix ?: return null
         val serial = Sscc.serialOf(sscc, prefix) ?: return null
-        val blockId = db.ssccPoolDao().rangeOf(prefix, extension, serial)?.blockId ?: return null
+        val blockId = db.ssccPoolDao().rangeOf(prefix, sscc.first().digitToInt(), serial)?.blockId ?: return null
         return Triple(serial, blockId, prefix)
     }
 
@@ -113,7 +113,7 @@ class HostRecordFreezer(
         val sscc = row.sscc ?: return bad("bad_sscc")
         val closedAt = row.closedAt ?: return bad(BAD_DEVICE_TIME)
         if (!Iso.isDeviceInstant(row.openedAt) || !Iso.isDeviceInstant(closedAt)) return bad(BAD_DEVICE_TIME)
-        val (serial, blockId, _) = issued(row.shiftId, sscc, 0) ?: return bad("block_unknown")
+        val (serial, blockId, _) = issued(row.shiftId, sscc) ?: return bad("block_unknown")
         val hashes = db.hostOutboxDao().codeHashesIn(row.boxId)
         val data = buildJsonObject {
             put("boxId", row.boxId)
@@ -136,7 +136,7 @@ class HostRecordFreezer(
         val sscc = row.sscc ?: return bad("bad_sscc")
         val closedAt = row.closedAt ?: return bad(BAD_DEVICE_TIME)
         if (!Iso.isDeviceInstant(row.openedAt) || !Iso.isDeviceInstant(closedAt)) return bad(BAD_DEVICE_TIME)
-        val (serial, blockId, _) = issued(shiftId, sscc, 1) ?: return bad("block_unknown")
+        val (serial, blockId, _) = issued(shiftId, sscc) ?: return bad("block_unknown")
         val data = buildJsonObject {
             put("palletId", row.palletId)
             put("sscc", sscc)

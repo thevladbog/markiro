@@ -109,6 +109,22 @@ class HostBackendShiftsTest {
 
     private fun oneShift(): String = Json.parseToJsonElement(fixture(participants)).jsonObject.getValue("shifts").jsonArray[0].toString()
 
+    @Test fun customSsccDigitsAreRequestedFromTheFrozenShift() = runTest {
+        val shift = fixture("device-shift-entered-pallets.json").replace("\"issuerPrefix\":", "\"ssccExtensions\":{\"box\":2,\"pallet\":3},\"issuerPrefix\":")
+        val routes = Routes(mutableMapOf(
+            shiftPath to ArrayDeque(listOf(ok(shift))),
+            "/v1/device/sscc/blocks" to ArrayDeque(listOf(
+                ok(block0.replace("\"extension\":0", "\"extension\":2")),
+                ok(block1.replace("\"extension\":1", "\"extension\":3")),
+            )),
+        ))
+        val host = backend(routes)
+        val bundle = host.bundle(id)
+        assertEquals(2, bundle.sscc?.extensionDigit)
+        assertEquals(3, bundle.palletSscc?.extensionDigit)
+        assertEquals(listOf("2","3"), routes.posts.drop(1).map { Json.parseToJsonElement(it.second).jsonObject["extension"].toString() })
+    }
+
     @Test fun enteringAShiftCachesPrintBrandingWithoutPalletBootstrap() = runTest {
         val org = """{"name":"Factory","issuerPrefix":"1234567","logo":{"width":8,"height":1,"pixelsBase64":"gA=="}}"""
         val routes = Routes(mutableMapOf(

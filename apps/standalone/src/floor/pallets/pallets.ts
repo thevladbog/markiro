@@ -9,9 +9,10 @@ import { prepareLabelJob, type RenderLabel } from "../print/print-jobs.js";
 import { readWorkstationSettings } from "../setup/workstation-settings.js";
 import type { WorkShift } from "../shifts/shift-copies.js";
 import type { SnapshotTemplate } from "../shifts/shift-snapshot.js";
+import { SSCC_HELD_SQL } from "../sscc-held.js";
 import type { BoxContext, CloseStep, ClosingBox } from "../work/box-close.js";
 
-/** The extension digit of a pallet's SSCC (decision 9; a box's is 0). */
+/** The default pallet extension, also used for legacy snapshots. */
 export const PALLET_EXTENSION = 1;
 
 /** What a shift with pallets has of them: boxes per pallet and the snapshot's pallet layout. */
@@ -159,7 +160,12 @@ async function nextPalletSerial(
     "SELECT block_id, next_serial FROM floor_sscc_blocks WHERE host_id = ? AND device_id = ? " +
       "AND issuer_prefix = ? AND extension = ? AND next_serial <= to_serial " +
       "ORDER BY from_serial, block_id LIMIT 1",
-    [pairing.hostId, pairing.deviceId, shift.snapshot.issuerPrefix, PALLET_EXTENSION],
+    [
+      pairing.hostId,
+      pairing.deviceId,
+      shift.snapshot.issuerPrefix,
+      shift.snapshot.ssccExtensions?.pallet ?? PALLET_EXTENSION,
+    ],
     blockRow,
   );
   return block === undefined ? null : { blockId: block.block_id, serial: block.next_serial };
@@ -176,15 +182,6 @@ function spendSerial(blockId: string, serial: number): LocalStatement {
 }
 
 /**
- * Whether a pallet already holds an SSCC (pinned in both lists of plans):
- * `floor_pallets_sscc` is unique across pairings, and a forget keeps a former
- * pairing's pallets.
- */
-export const PALLET_SSCC_HELD_SQL =
-  "SELECT 1 AS n FROM floor_pallets WHERE sscc = ? UNION ALL " +
-  "SELECT 1 AS n FROM pallet_assembly_pallets WHERE sscc = ? LIMIT 1";
-
-/**
  * The SSCC a pallet can carry for `serial`, by the domain's `buildSscc`;
  * `null` for a serial that cannot label a pallet: past the prefix's range, or
  * whose SSCC another pallet already holds (after a host reinstalled with its
@@ -195,16 +192,17 @@ export const PALLET_SSCC_HELD_SQL =
 async function freePalletSscc(
   local: LocalExecutor,
   issuerPrefix: string,
+  extension: number,
   serial: number,
 ): Promise<string | null> {
   let sscc: string;
   try {
-    sscc = buildSscc(PALLET_EXTENSION, issuerPrefix, serial);
+    sscc = buildSscc(extension, issuerPrefix, serial);
   } catch (error) {
     if (error instanceof DomainError && error.code === "SSCC_RANGE") return null;
     throw error;
   }
-  const [held] = await local.query(PALLET_SSCC_HELD_SQL, [sscc, sscc], heldRow);
+  const [held] = await local.query(SSCC_HELD_SQL, [sscc, sscc, sscc], heldRow);
   return held === undefined ? sscc : null;
 }
 
@@ -318,7 +316,12 @@ export async function closeOpenPallet(
   if (open === null || open.boxCount === 0) return { kind: "empty" };
   const next = await nextPalletSerial(context);
   if (next === null) return { kind: "no_serials" };
-  const sscc = await freePalletSscc(local, shift.snapshot.issuerPrefix, next.serial);
+  const sscc = await freePalletSscc(
+    local,
+    shift.snapshot.issuerPrefix,
+    shift.snapshot.ssccExtensions?.pallet ?? PALLET_EXTENSION,
+    next.serial,
+  );
   if (sscc === null) {
     // As for a box: the serial is lost (past the range, or its SSCC held), the
     // pallet stays open, and the next close takes the next serial instead of
@@ -412,7 +415,12 @@ export function palletStep(context: PalletContext, pallets: ShiftPallets): Close
       const sscc =
         next === null
           ? null
-          : await freePalletSscc(local, shift.snapshot.issuerPrefix, next.serial);
+          : await freePalletSscc(
+              local,
+              shift.snapshot.issuerPrefix,
+              shift.snapshot.ssccExtensions?.pallet ?? PALLET_EXTENSION,
+              next.serial,
+            );
       if (next !== null && sscc !== null) {
         statements.push(
           ...(await closeStatements(context, pallets, {

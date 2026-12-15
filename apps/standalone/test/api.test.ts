@@ -280,6 +280,16 @@ const CASES: Case[] = [
     { method: "GET", path: "/v1/office/sscc", body: undefined },
   ],
   [
+    "putSsccExtensions",
+    fixture("sscc-state-custom.json"),
+    (api) => api.putSsccExtensions(TOKEN, { box: 2, pallet: 3, expectedRev: 7 }),
+    {
+      method: "PUT",
+      path: "/v1/office/sscc/extensions",
+      body: fixture("sscc-extensions-update.json"),
+    },
+  ],
+  [
     "updateSsccCounter",
     { issuerPrefix: "460068200", extension: 1, nextSerial: 50, maxSerial: 9999999, rev: 7 },
     (api) =>

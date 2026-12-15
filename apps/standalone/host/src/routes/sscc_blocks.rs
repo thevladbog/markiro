@@ -1,6 +1,6 @@
 //! SSCC blocks (stage 2a spec §4.3): `POST /v1/device/sscc/blocks`, for
-//! stations only. A station asks for a block of boxes (extension 0) or of
-//! pallets (extension 1, plan ПЛ-Х) when it has none for its shift's prefix
+//! stations and handhelds. A device asks for a block of boxes or of
+//! pallets when it has none for its shift's prefix
 //! or its newest is half used; the host gives the next `site.box_block_size`
 //! or `site.pallet_block_size` serials of the counter of that prefix and
 //! extension (fewer at the end of the prefix's serials, then
@@ -63,17 +63,6 @@ pub async fn issue_block(
         ));
     }
     validate::client_uuid("requestId", &request.request_id)?;
-    // Boxes take extension 0, pallets 1, each with its own counter and size.
-    let size_column = match request.extension {
-        0 => "box_block_size",
-        1 => "pallet_block_size",
-        _ => {
-            return Err(ApiError::validation(
-                "extension",
-                "a block is of boxes (0) or of pallets (1)",
-            ))
-        }
-    };
     let at = state.timestamp();
     let mut tx = begin_write(&state.pool).await.map_err(ApiError::internal)?;
     device
@@ -100,6 +89,25 @@ pub async fn issue_block(
         return Ok(Json(block));
     }
     crate::cloud_history::require_ready(&mut tx).await?;
+    // A site's assignment cannot change while any work shift is planned or active.
+    // Replays above still return the originally issued range after reassignment.
+    let pair = if request.issuer_prefix == crate::demo::DEMO_PREFIX
+        && crate::demo::present(&mut tx).await?
+    {
+        markiro_proto::SsccExtensions::default()
+    } else {
+        super::sscc::digits(&mut tx).await?
+    };
+    let size_column = if request.extension == pair.box_digit {
+        "box_block_size"
+    } else if request.extension == pair.pallet {
+        "pallet_block_size"
+    } else {
+        return Err(ApiError::validation(
+            "extension",
+            "unassigned SSCC extension",
+        ));
+    };
     let next: Option<i64> = sqlx::query_scalar(
         "SELECT next_serial FROM sscc_counters WHERE issuer_prefix = ? AND extension = ?",
     )

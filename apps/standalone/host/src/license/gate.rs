@@ -150,6 +150,7 @@ pub const NEVER: &[(&str, &str)] = &[
     ("GET", "/v1/office/sscc"),
     ("PUT", "/v1/office/sscc/counters/{prefix}/{extension}"),
     ("PUT", "/v1/office/sscc/block-sizes"),
+    ("PUT", "/v1/office/sscc/extensions"),
     ("GET", "/v1/office/counterparties"),
     ("POST", "/v1/office/counterparties"),
     ("PUT", "/v1/office/counterparties/{id}"),

@@ -2521,6 +2521,11 @@ async fn raise_in(
         sqlx::query_as("SELECT box_block_size, pallet_block_size FROM site WHERE id = 1")
             .fetch_one(&mut *tx)
             .await?;
+    let (box_digit, pallet_digit): (i64, i64) =
+        sqlx::query_as("SELECT box_extension, pallet_extension FROM org_profile WHERE id = 1")
+            .fetch_optional(&mut *tx)
+            .await?
+            .unwrap_or((0, 1));
     // When the copy was made: its manifest says, or (without one) its own
     // newest audit row, read before the restore's row is written. Data, not
     // the clock.
@@ -2570,10 +2575,13 @@ async fn raise_in(
         let floor = copy_floor
             .max(known.counters.get(key).copied())
             .unwrap_or(0);
-        let size = if *extension == 0 {
+        // An inactive digit can have been used for either role since the copy.
+        let size = if *extension == box_digit {
             box_size
-        } else {
+        } else if *extension == pallet_digit {
             pallet_size
+        } else {
+            box_size.max(pallet_size)
         };
         let capacity = i64::try_from(crate::validate::serial_capacity(prefix))?;
         let mut to = floor + SSCC_MARGIN_BLOCKS * size;

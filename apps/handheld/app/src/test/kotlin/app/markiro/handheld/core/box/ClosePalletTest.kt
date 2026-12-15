@@ -9,6 +9,7 @@ import app.markiro.handheld.core.storage.BoxEntity
 import app.markiro.handheld.core.storage.CodeEntity
 import app.markiro.handheld.core.storage.DeviceConfigEntity
 import app.markiro.handheld.core.storage.HandheldDatabase
+import app.markiro.handheld.core.storage.MetaStore
 import app.markiro.handheld.core.storage.ShiftEntity
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -343,6 +344,23 @@ class ClosePalletTest {
         assertNull(result.pallet)
         assertEquals(1, db.palletDao().boxCount(result.box.palletId!!))
         assertNull(pallets.get(result.box.palletId!!)!!.closedAt)
+    }
+
+    @Test
+    fun offlineCloseUsesTheShiftDigitsWithDefaultRangesStillHeld() = runTest {
+        givenShift(palletBoxCapacity = 1)
+        seedBoxPool()
+        seedPalletPool()
+        pool.addRange(ServerRange(PREFIX, 2, 45, 54, null))
+        pool.addRange(ServerRange(PREFIX, 3, 80, 89, null))
+        val meta = MetaStore(db)
+        meta.put(MetaStore.boxExtension("s1"), "2")
+        meta.put(MetaStore.palletExtension("s1"), "3")
+        val box = fillAndCloseBox("custom")
+        assertEquals(Sscc.build(2, PREFIX, 45), box.sscc)
+        assertEquals(Sscc.build(3, PREFIX, 80), (box.pallet as ClosePalletResult.Closed).sscc)
+        assertEquals(200L, pool.remaining(PREFIX, 0))
+        assertEquals(200L, pool.remaining(PREFIX, 1))
     }
 
     @Test

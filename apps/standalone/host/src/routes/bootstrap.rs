@@ -251,7 +251,7 @@ pub async fn bootstrap(
         (1_i64, request.sscc.pallet_next_serial),
     ] {
         sqlx::query(
-            "INSERT INTO sscc_counters (issuer_prefix, extension, next_serial, rev) VALUES (?, ?, ?, ?)",
+            "INSERT INTO sscc_counters (issuer_prefix, extension, next_serial, rev, pallet_used) VALUES (?1, ?2, ?3, ?4, ?2 = 1)",
         )
         .bind(&prefix)
         .bind(extension)

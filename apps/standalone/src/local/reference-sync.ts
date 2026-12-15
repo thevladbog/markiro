@@ -124,11 +124,11 @@ const ENTITIES: ReadonlyMap<string, EntityTable> = new Map([
       upsert:
         "INSERT INTO ref_org (id, name, inn, gln, gs1_prefixes, time_zone, " +
         "default_box_template_id, default_pallet_template_id, default_duplicate_template_id, " +
-        "use_lot_numbers, rev) " +
+        "use_lot_numbers,pallet_extension, rev) " +
         "SELECT r.value ->> 'id', r.value ->> 'name', r.value ->> 'inn', r.value ->> 'gln', " +
         "r.value ->> 'gs1Prefixes', r.value ->> 'timeZone', r.value ->> 'defaultBoxTemplateId', " +
         "r.value ->> 'defaultPalletTemplateId', r.value ->> 'defaultDuplicateTemplateId', " +
-        "coalesce(r.value ->> 'useLotNumbers', 0), r.value ->> 'rev' " +
+        "coalesce(r.value ->> 'useLotNumbers', 0),coalesce(r.value ->> '$.ssccExtensions.pallet',1), r.value ->> 'rev' " +
         "FROM json_each(?) AS r " +
         notQuarantinedNewer("org_profile") +
         " " +
@@ -138,7 +138,7 @@ const ENTITIES: ReadonlyMap<string, EntityTable> = new Map([
         "default_box_template_id = excluded.default_box_template_id, " +
         "default_pallet_template_id = excluded.default_pallet_template_id, " +
         "default_duplicate_template_id = excluded.default_duplicate_template_id, " +
-        "use_lot_numbers = excluded.use_lot_numbers, rev = excluded.rev " +
+        "use_lot_numbers = excluded.use_lot_numbers,pallet_extension=excluded.pallet_extension, rev = excluded.rev " +
         "WHERE excluded.rev > ref_org.rev",
     },
   ],

@@ -309,6 +309,7 @@ import {
   type SsccBlockRequest,
   type SsccCounter,
   type SsccCounterUpdate,
+  type SsccExtensionsUpdate,
   type SsccState,
   type TemplateCreate,
   type TemplateDefaults,
@@ -344,7 +345,7 @@ import {
   type OfficeShiftRejections,
 } from "./review.js";
 
-/** An SSCC counter's address: its issuer prefix and extension digit (0 box, 1 pallet). */
+/** An SSCC counter's address: its issuer prefix and extension digit. */
 export interface SsccCounterKey {
   issuerPrefix: string;
   extension: number;
@@ -437,6 +438,7 @@ export interface HostApi {
     counter: SsccCounterKey,
     update: SsccCounterUpdate,
   ) => Promise<SsccCounter>;
+  putSsccExtensions: (token: string, update: SsccExtensionsUpdate) => Promise<SsccState>;
   updateBlockSizes: (token: string, update: BlockSizesUpdate) => Promise<SsccState>;
   listUsers: (token: string) => Promise<OfficeUserRecord[]>;
   createUser: (token: string, create: OfficeUserCreate) => Promise<OfficeUserRecord>;
@@ -1079,6 +1081,12 @@ export function createHostApi(client: HostClient): HostApi {
         body: update,
         officeToken: token,
         schema: palletSheetsSchema,
+      }),
+    putSsccExtensions: (token, body) =>
+      client.request("PUT", "/v1/office/sscc/extensions", {
+        officeToken: token,
+        body,
+        schema: ssccStateSchema,
       }),
     getSscc: (token) =>
       client.request("GET", "/v1/office/sscc", { officeToken: token, schema: ssccStateSchema }),

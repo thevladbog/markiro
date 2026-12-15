@@ -112,7 +112,7 @@ describe("the station's pallets (migration 0008)", () => {
     await accepted(executor, box("on-pallet", { ...closed, pallet_id: "pallet-1" }));
   });
 
-  it("close a pallet whole, with its SSCC of extension 1, block and serial, or keep it open without them", async () => {
+  it("close a pallet whole, with its SSCC matching its block, block and serial, or keep it open without them", async () => {
     const { executor } = openLocalDb();
     await accepted(executor, pallet("open"));
     await accepted(executor, closedPallet("closed", PALLET_SSCC));
@@ -123,7 +123,21 @@ describe("the station's pallets (migration 0008)", () => {
     await refused(executor, closedPallet("no-block", "146006820000000430", noBlock));
     await refused(executor, closedPallet("no-serial", "146006820000000430", { serial: null }));
     await refused(executor, pallet("apart", { disassembled_at: AT, shift_id: "shift-2" }));
-    // A box's SSCC (extension 0) or anything but 18 digits is no pallet's.
+    // The block now defines the digit. Reject a different one even for a valid SSCC.
+    await accepted(
+      executor,
+      insert("floor_sscc_blocks", {
+        block_id: "block-1",
+        host_id: HOST_ID,
+        device_id: DEVICE_ID,
+        issuer_prefix: "460068200",
+        extension: 1,
+        from_serial: 0,
+        to_serial: 199,
+        next_serial: 42,
+        received_at: AT,
+      }),
+    );
     for (const sscc of ["046006820000000417", "14600682000000041", "14600682000000041x"]) {
       await refused(executor, closedPallet(`bad-${sscc}`, sscc, { shift_id: "shift-3" }));
     }

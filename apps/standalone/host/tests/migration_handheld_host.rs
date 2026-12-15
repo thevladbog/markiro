@@ -62,7 +62,7 @@ async fn the_warehouse_tables_arrive_beside_a_live_database_and_enforce_their_ru
     for version in [35, 36] {
         assert!(versions.contains(&version), "{version}");
     }
-    // A closed pallet holds its SSCC, block, serial and count together, and starts with 1.
+    // A closed pallet holds its SSCC, block, serial and count together, and matches its block.
     sqlx::query("PRAGMA foreign_keys = OFF")
         .execute(&pool)
         .await
@@ -72,6 +72,8 @@ async fn the_warehouse_tables_arrive_beside_a_live_database_and_enforce_their_ru
         let pool = pool.clone();
         async move { sqlx::query(&sql).execute(&pool).await.is_err() }
     };
+    sqlx::query("INSERT INTO sscc_blocks (id,issuer_prefix,extension,device_id,request_id,from_serial,to_serial,issued_at) VALUES ('b','460068200',3,'d','req',1,20,'t')")
+        .execute(&pool).await.unwrap();
     let head =
         "INSERT INTO warehouse_pallets (id, device_id, product_id, gtin14, opened_at, received_at";
     assert!(
@@ -86,7 +88,15 @@ async fn the_warehouse_tables_arrive_beside_a_live_database_and_enforce_their_ru
              VALUES ('p2','d','pr','04600682000013','t','t','t','046006820000015000','b',1,1)"
         ))
         .await,
-        "a pallet SSCC starts with 1"
+        "a pallet SSCC must start with the digit of its block"
+    );
+    assert!(
+        !refused(&format!(
+            "{head}, closed_at, sscc, block_id, serial, box_count_reported) \
+             VALUES ('p2','d','pr','04600682000013','t','t','t','346006820000000014','b',1,1)"
+        ))
+        .await,
+        "an SSCC with its assigned extension is accepted"
     );
     assert!(
         !refused(&format!(
@@ -193,4 +203,44 @@ async fn a_pairing_code_may_name_a_device() {
     .execute(&pool)
     .await;
     assert!(named.is_err(), "device_id references devices");
+}
+
+#[tokio::test]
+async fn migration_0075_keeps_previous_labels_and_their_issued_ranges() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = pool(&dir.path().join("host.db")).await;
+    through(74).run(&pool).await.unwrap();
+    // An old label with an arbitrary suffix was legal in the 0074 schema. Even
+    // such a row must survive the upgrade without rewriting a printed value.
+    for sql in [
+        "INSERT INTO org_profile (id,name,gln,gs1_prefixes,time_zone,rev) VALUES (1,'Org','4600682000000','[]','Europe/Moscow',1)",
+        "INSERT INTO devices (id,kind,name,key_hash,app_version,protocol,paired_at) VALUES ('d','station','line',printf('%064x',7),'1.0',3,'t')",
+        "INSERT INTO products (id,gtin14,name,rev) VALUES ('pr','04600682000013','Product',1)",
+        "INSERT INTO sscc_counters (issuer_prefix,extension,next_serial,rev) VALUES ('460068200',1,41,3)",
+        "INSERT INTO sscc_blocks (id,issuer_prefix,extension,device_id,request_id,from_serial,to_serial,consumed_through,issued_at) VALUES ('b','460068200',1,'d','request',0,40,12,'t')",
+        "INSERT INTO warehouse_pallets (id,device_id,product_id,gtin14,opened_at,closed_at,sscc,block_id,serial,box_count_reported,received_at) VALUES ('wp','d','pr','04600682000013','t','t','1460068200000000p1','b',1,1,'t')",
+    ] {
+        sqlx::query(sql).execute(&pool).await.unwrap();
+    }
+    MIGRATOR.run(&pool).await.unwrap();
+    let settings: (i64, i64) =
+        sqlx::query_as("SELECT box_extension,pallet_extension FROM org_profile")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(settings, (0, 1));
+    let row: (String, i64, i64, i64) = sqlx::query_as(
+        "SELECT w.sscc,b.consumed_through,c.next_serial,c.pallet_used \
+         FROM warehouse_pallets w JOIN sscc_blocks b ON w.block_id=b.id \
+         JOIN sscc_counters c USING(issuer_prefix,extension) WHERE w.id='wp'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(row, ("1460068200000000p1".to_owned(), 12, 41, 1));
+    assert!(sqlx::query("PRAGMA foreign_key_check")
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+        .is_empty());
 }

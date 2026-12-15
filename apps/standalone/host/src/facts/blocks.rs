@@ -1,6 +1,6 @@
 //! The SSCC blocks a closed box's or pallet's serial comes from (stage 2a
 //! spec §4.3, plan ПЛ-Х): the serial lies in a live block of the record's
-//! extension (a box 0, a pallet 1) and of the shift's issuer prefix, issued
+//! extension from the snapshot and of the shift's issuer prefix, issued
 //! to this device; a close raises the block's `consumed_through` to the
 //! highest serial closed, in whatever order the closes arrive.
 
@@ -76,4 +76,26 @@ pub async fn consume(
     .await
     .map_err(ApiError::internal)?;
     Ok(())
+}
+
+/// Digits can change roles. Enforce one assignment even across packing tables
+/// and for historical events whose check digit was not validated.
+pub async fn taken(
+    conn: &mut SqliteConnection,
+    sscc: &str,
+    block: &str,
+    serial: i64,
+) -> Result<bool, ApiError> {
+    let held: Option<i64> = sqlx::query_scalar(
+        "SELECT 1 FROM boxes WHERE sscc=?1 OR (block_id=?2 AND serial=?3)
+         UNION ALL SELECT 1 FROM pallets WHERE sscc=?1 OR (block_id=?2 AND serial=?3)
+         UNION ALL SELECT 1 FROM warehouse_pallets WHERE sscc=?1 OR (block_id=?2 AND serial=?3) LIMIT 1"
+    )
+    .bind(sscc)
+    .bind(block)
+    .bind(serial)
+    .fetch_optional(conn)
+    .await
+    .map_err(ApiError::internal)?;
+    Ok(held.is_some())
 }
