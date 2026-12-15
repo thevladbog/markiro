@@ -5,7 +5,11 @@ import { afterEach, expect, it, vi } from "vitest";
 import type * as PhotoEncode from "../src/office/products/photo-encode.js";
 import { proposal } from "../src/office/products/catalog-import.js";
 import fixture from "../proto/fixtures/office-product.json";
-import { officeProductSchema, type OfficeProduct } from "../src/host/protocol.js";
+import {
+  officeProductSchema,
+  type OfficeProduct,
+  type ProductGroup,
+} from "../src/host/protocol.js";
 import { saveChzConnection } from "../src/office/chz/connection.js";
 import { fakeOfficeSession, renderOffice, ORG_PROFILE, TECHNOLOGIST } from "./support/office.js";
 
@@ -37,7 +41,11 @@ afterEach(() => {
   invoke.mockReset();
 });
 
-async function open(products: OfficeProduct[] = [milk], admin = true) {
+async function open(
+  products: OfficeProduct[] = [milk],
+  admin = true,
+  pendingGroups?: Promise<ProductGroup[]>,
+) {
   const session = fakeOfficeSession(admin ? {} : { user: TECHNOLOGIST });
   saveChzConnection("markiro.standalone.chz.local." + session.user.id, {
     environment: "sandbox",
@@ -47,10 +55,14 @@ async function open(products: OfficeProduct[] = [milk], admin = true) {
   vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
   const api = session.api;
   api.listProducts.mockResolvedValue(products);
-  api.listProductGroups.mockResolvedValue([
-    { code: 8, alias: "milk", name: "Молочная продукция" },
-    { code: 15, alias: "beer", name: "Пиво" },
-  ]);
+  api.listProductGroups.mockReturnValue(
+    pendingGroups ??
+      Promise.resolve([
+        { code: 8, alias: "milk", name: "Молочная продукция" },
+        { code: 15, alias: "beer", name: "Пиво" },
+        { code: 35, alias: "chemistry", name: "Косметика" },
+      ]),
+  );
   api.listTemplates.mockResolvedValue([]);
   api.listCounterparties.mockResolvedValue([]);
   api.getOrg.mockResolvedValue(ORG_PROFILE);
@@ -59,6 +71,59 @@ async function open(products: OfficeProduct[] = [milk], admin = true) {
   await screen.findByRole("button", { name: "Добавить товар" });
   return api;
 }
+
+it("waits for the local product groups before enabling bulk import", async () => {
+  let load: (groups: ProductGroup[]) => void = () => undefined;
+  const pending = new Promise<ProductGroup[]>((resolve) => {
+    load = resolve;
+  });
+  await open([milk], true, pending);
+  await screen.findByRole("button", { name: "Изменить товар «" + milk.name + "»" });
+  const button = screen.getByRole("button", { name: "Импорт из ЧЗ" });
+  expect(button).toHaveProperty("disabled", true);
+  await act(async () => load([{ code: 8, alias: "milk", name: "Молочная продукция" }]));
+  await waitFor(() => expect(button).toHaveProperty("disabled", false));
+});
+
+it.each([false, true])(
+  "drops only the imported photo when the GTIN changes (set=%s)",
+  async (set) => {
+    const api = await open([{ ...milk, chzProductGroupCode: 35 }]);
+    const label = set ? "GTIN набора" : "GTIN";
+    const next = "04006381333931";
+    invoke
+      .mockResolvedValueOnce([
+        {
+          gtin,
+          card: {
+            ...card,
+            group: 35,
+            photo: "https://национальный-каталог.рф/i/med/test.jpg",
+            isSet: set,
+            composition: set ? [{ gtin: milk.gtin14, quantity: 2 }] : [],
+          },
+        },
+      ])
+      .mockResolvedValueOnce({ mediaType: "image/jpeg", dataBase64: "/9j/" });
+    api.createProduct.mockResolvedValueOnce({ ...milk, gtin14: next });
+    click(set ? "Добавить набор" : "Добавить товар");
+    enter(label, gtin);
+    click("Загрузить из ЧЗ");
+    await screen.findByRole("checkbox", { name: "Добавить фото" });
+    click("Заполнить карточку");
+    enter(label, gtin.slice(1));
+    expect(screen.getByRole("button", { name: "Удалить фото" })).toBeTruthy();
+    enter(label, next);
+    expect(screen.queryByRole("button", { name: "Удалить фото" })).toBeNull();
+    click(set ? "Сохранить" : "Добавить");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api.createProduct).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ gtin14: next }),
+    );
+    expect(api.putProductPhoto).not.toHaveBeenCalled();
+  },
+);
 
 function click(name: string) {
   fireEvent.click(screen.getByRole("button", { name }));

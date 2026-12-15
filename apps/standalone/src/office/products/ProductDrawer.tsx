@@ -14,9 +14,8 @@ import { useFieldError, writeFailure, type AlertFailure } from "../form-errors.j
 import { EntityDrawer } from "../EntityDrawer.js";
 import { officeKeys, useOfficeMutation, useOfficeQuery } from "../office-query.js";
 import { WriteFailureAlert } from "../page-state.js";
-import type { EncodedPhoto } from "./photo-encode.js";
 import { ProductPhotoField } from "./ProductPhotoField.js";
-import { useSaveProductPhoto } from "./use-save-product-photo.js";
+import { useSaveProductPhoto, useStagedProductPhoto } from "./use-save-product-photo.js";
 import { CatalogLookup } from "./CatalogLookup.js";
 import { activeFirstByName } from "../records.js";
 import { recordLabel } from "../shifts/shift-list.js";
@@ -85,8 +84,6 @@ export function ProductDrawer({ product, onClose, onSaved, onReload }: ProductDr
   const { t } = useTranslation();
   const fieldError = useFieldError();
   const [failure, setFailure] = useState<AlertFailure | null>(null);
-  // New products and imported replacements keep the photo until save.
-  const [stagedPhoto, setStagedPhoto] = useState<EncodedPhoto | null>(null);
   const groups = useProductGroups();
   const templates = useTemplates();
   const sheets = usePalletSheets();
@@ -124,6 +121,7 @@ export function ProductDrawer({ product, onClose, onSaved, onReload }: ProductDr
 
   const gtin = gtinRule.safeParse(typedGtin);
   const gtin14 = gtin.success ? toGtin14(gtin.data) : null;
+  const { stagedPhoto, setStagedPhoto } = useStagedProductPhoto(gtin14);
   // Absent while either list loads or when one did not load.
   const owner =
     gtin14 !== null && org.isSuccess && counterparties.isSuccess
@@ -272,7 +270,7 @@ export function ProductDrawer({ product, onClose, onSaved, onReload }: ProductDr
             const options = { shouldDirty: true, shouldValidate: true };
             if (change.name) setValue("name", change.name, options);
             if (change.group) setValue("chzProductGroupCode", String(change.group), options);
-            if (change.photo) setStagedPhoto(change.photo);
+            if (change.photo) setStagedPhoto(change.photo, gtin14);
           }}
         />
       )}

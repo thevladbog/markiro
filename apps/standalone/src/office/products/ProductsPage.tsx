@@ -336,7 +336,7 @@ export function ProductsPage() {
               {canImport && (
                 <Button
                   variant="secondary"
-                  disabled={!products.isSuccess}
+                  disabled={!products.isSuccess || !groups.isSuccess}
                   onClick={() => open({ kind: "import" })}
                 >
                   {t("office.catalogImport.bulk")}

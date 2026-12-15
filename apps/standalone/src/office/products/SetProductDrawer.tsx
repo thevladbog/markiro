@@ -12,9 +12,8 @@ import { useOfficeMutation } from "../office-query.js";
 import { WriteFailureAlert } from "../page-state.js";
 import { searchableSelect } from "../select-search.js";
 import { ProductPhotoField } from "./ProductPhotoField.js";
-import { useSaveProductPhoto } from "./use-save-product-photo.js";
+import { useSaveProductPhoto, useStagedProductPhoto } from "./use-save-product-photo.js";
 import { CatalogLookup } from "./CatalogLookup.js";
-import type { EncodedPhoto } from "./photo-encode.js";
 import { PRODUCT_CONFLICTS } from "./product-form.js";
 import { COSMETICS_GROUP, MAX_SET_ITEMS, recipeLabel } from "./catalog-import.js";
 import "./set-product.css";
@@ -54,7 +53,7 @@ export function SetProductDrawer({
     (product?.setItems ?? []).map((item) => ({ ...item, quantity: String(item.quantity) })),
   );
   const [group, setGroup] = useState(String(COSMETICS_GROUP));
-  const [stagedPhoto, setStagedPhoto] = useState<EncodedPhoto | null>(null);
+  const { stagedPhoto, setStagedPhoto } = useStagedProductPhoto(gtin14);
   const [selection, setSelection] = useState("");
   const [errors, setErrors] = useState<Partial<Record<Field, string>>>({});
   const [failure, setFailure] = useState<AlertFailure | null>(null);
@@ -209,7 +208,7 @@ export function SetProductDrawer({
               updateLines(
                 change.recipe.map((item) => ({ ...item, quantity: String(item.quantity) })),
               );
-            if (change.photo) setStagedPhoto(change.photo);
+            if (change.photo) setStagedPhoto(change.photo, gtin14);
           }}
         />
       )}
