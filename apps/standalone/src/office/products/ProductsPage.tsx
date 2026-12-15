@@ -15,6 +15,8 @@ import {
 
 import type { OfficeProduct } from "../../host/protocol.js";
 import { useCan } from "../access.js";
+import { useOfficeSession } from "../office-session.js";
+import { CatalogImportDrawer } from "./CatalogImportDrawer.js";
 import { DemoBadge } from "../demo/DemoBadge.js";
 import { useProductGroups } from "../catalog-queries.js";
 import { officeKeys, useOfficeQuery } from "../office-query.js";
@@ -50,6 +52,7 @@ const FILTERS: readonly ProductFilter[] = ["all", "draft", "active", "archived"]
 type ProductsDialog =
   | { kind: "create" }
   | { kind: "createSet" }
+  | { kind: "import" }
   | { kind: "edit"; product: OfficeProduct }
   | { kind: "archive"; product: OfficeProduct }
   | { kind: "restore"; product: OfficeProduct };
@@ -64,6 +67,7 @@ type ProductsDialog =
 export function ProductsPage() {
   const { t } = useTranslation();
   const canEdit = useCan("editCatalog");
+  const canImport = useOfficeSession().user.role === "admin" && canEdit;
   const products = useOfficeQuery(officeKeys.products, (api, token) => api.listProducts(token));
   const groups = useProductGroups();
   const store = useStoreRecord<OfficeProduct>(officeKeys.products);
@@ -329,6 +333,15 @@ export function ProductsPage() {
         actions={
           canEdit ? (
             <>
+              {canImport && (
+                <Button
+                  variant="secondary"
+                  disabled={!products.isSuccess || !groups.isSuccess}
+                  onClick={() => open({ kind: "import" })}
+                >
+                  {t("office.catalogImport.bulk")}
+                </Button>
+              )}
               <Button variant="secondary" onClick={() => open({ kind: "createSet" })}>
                 {t("office.products.sets.add")}
               </Button>
@@ -352,6 +365,14 @@ export function ProductsPage() {
         </Alert>
       )}
       {content}
+      {canImport && dialog?.kind === "import" && (
+        <CatalogImportDrawer
+          products={products.data ?? []}
+          groups={groups.data ?? []}
+          onClose={() => setDialog(null)}
+          onRefresh={() => void products.refetch()}
+        />
+      )}
       {canEdit && (dialog?.kind === "archive" || dialog?.kind === "restore") && (
         <ArchiveProductDialog
           product={dialog.product}
@@ -412,7 +433,15 @@ export function ProductsPage() {
               setDialog(null);
               setNotice(
                 photoFailed
-                  ? { tone: "warn", text: t("office.products.photoFailed", { name: product.name }) }
+                  ? {
+                      tone: "warn",
+                      text: t(
+                        dialog.kind === "create"
+                          ? "office.products.photoFailed"
+                          : "office.catalogImport.photoEditFailed",
+                        { name: product.name },
+                      ),
+                    }
                   : {
                       tone: "ok",
                       text:

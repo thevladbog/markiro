@@ -198,6 +198,63 @@ pub(crate) async fn chz_run_code_check(
 }
 
 #[tauri::command]
+pub(crate) async fn chz_catalog_import(
+    state: tauri::State<'_, DeviceState>,
+    office_token: String,
+    environment: Environment,
+    thumbprint: String,
+    use_power_of_attorney: bool,
+    gtins: Vec<String>,
+) -> Result<Vec<serde_json::Value>, Error> {
+    #[cfg(windows)]
+    {
+        if !api::catalog_import::valid_selection(&gtins) {
+            return Err("invalid_report".into());
+        }
+        let (client, token, _) = windows::authenticated_client(
+            &state,
+            &office_token,
+            environment,
+            &thumbprint,
+            use_power_of_attorney,
+            false,
+        )
+        .await?;
+        Ok(client.import_cards(&token, &gtins).await?)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (
+            state,
+            office_token,
+            environment,
+            thumbprint,
+            use_power_of_attorney,
+            gtins,
+        );
+        Err("windows_required".into())
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn chz_catalog_photo(
+    state: tauri::State<'_, DeviceState>,
+    office_token: String,
+    url: String,
+) -> Result<serde_json::Value, Error> {
+    #[cfg(windows)]
+    {
+        windows::require_office_admin(&state, &office_token).await?;
+        Ok(api::catalog_import::photo(&url).await?)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (state, office_token, url);
+        Err("windows_required".into())
+    }
+}
+
+#[tauri::command]
 pub(crate) async fn chz_catalog_card(
     state: tauri::State<'_, DeviceState>,
     office_token: String,

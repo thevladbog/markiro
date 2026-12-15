@@ -1,14 +1,15 @@
 import { Badge, Button } from "@markiro/ui";
-import { useQuery } from "@tanstack/react-query";
-import { useRef } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { z } from "zod";
 
+import type { ImportCard } from "../../host/catalog-import.js";
 import { chzCommand, type ChzEnvironment } from "../../host/chz-aggregation.js";
 import { officeKeys, useOfficeQuery } from "../office-query.js";
 import { useOfficeSession } from "../office-session.js";
-import { orderErrorText, readChzConnection, useChzConnectionKey } from "./connection.js";
+import { catalogErrorText, readChzConnection, useChzConnectionKey } from "./connection.js";
 
 const catalogCard = z.object({
   status: z.string(),
@@ -44,17 +45,15 @@ function persistResult(key: string, result: Result): void {
 
 const statuses = ["published", "errors", "moderation", "notsigned", "archived", "draft"] as const;
 
-export function CatalogStatus({
-  gtin,
-  environment,
-  inOrder = false,
-}: {
-  gtin: string;
-  environment?: ChzEnvironment;
-  inOrder?: boolean;
-}) {
-  const { t } = useTranslation();
-  const session = useOfficeSession();
+export function catalogState(card: { status: string; detailedStatuses: string[] }) {
+  return (
+    statuses.find((status) => card.detailedStatuses.includes(status)) ??
+    statuses.find((status) => status === card.status) ??
+    "unknown"
+  );
+}
+
+function useCatalogTarget(gtin: string, environment?: ChzEnvironment) {
   const settingsKey = useChzConnectionKey();
   const saved = readChzConnection(settingsKey);
   const target = environment ?? saved?.environment;
@@ -74,6 +73,46 @@ export function CatalogStatus({
           gtin,
         ].join(".")
       : null;
+  return { saved, target, org, inn, identity };
+}
+
+// Only persist the same status fields as a manual check, never the source
+// attributes, composition, manufacturer or photo URL.
+export function useCatalogPreview(gtin: string) {
+  const cache = useQueryClient();
+  const { saved, identity } = useCatalogTarget(gtin);
+  function remember(source: ImportCard | null, checkedAt: string) {
+    if (!identity) return;
+    const card = source && {
+      name: source.name ?? null,
+      status: source.status,
+      detailedStatuses: source.detailedStatuses,
+      canIssue: source.canIssue ?? null,
+      canIntroduce: source.canIntroduce ?? null,
+    };
+    const data = { card, checkedAt };
+    persistResult(identity, data);
+    cache.setQueryData<Result>(["office", "chz-catalog", identity], (previous) =>
+      previous && previous.checkedAt > checkedAt ? previous : data,
+    );
+  }
+  return { connection: saved, remember };
+}
+
+export function CatalogStatus({
+  gtin,
+  environment,
+  inOrder = false,
+  action,
+}: {
+  gtin: string;
+  environment?: ChzEnvironment;
+  inOrder?: boolean;
+  action?: ReactNode;
+}) {
+  const { t } = useTranslation();
+  const session = useOfficeSession();
+  const { saved, target, org, inn, identity } = useCatalogTarget(gtin, environment);
   const interactive = useRef(false);
   const result = useQuery({
     queryKey: ["office", "chz-catalog", identity],
@@ -85,33 +124,39 @@ export function CatalogStatus({
       const cached = identity === null ? undefined : readResult(identity);
       return cached === undefined ? undefined : Date.parse(cached.checkedAt);
     },
-    queryFn: async () => {
+    queryFn: async ({ client, queryKey }) => {
       if (identity === null || saved === null || target === undefined) {
         throw new Error("invalid_inn");
       }
       const checkedAt = new Date().toISOString();
-      const card = await session.call((officeToken) =>
-        chzCommand(
-          "chz_catalog_card",
-          { ...saved, gtin, environment: target, officeToken, silent: !interactive.current },
-          catalogCard.nullable(),
-        ),
-      );
-      const data = { card, checkedAt };
-      persistResult(identity, data);
-      return data;
+      // A newer lookup can populate the same query while this check is pending.
+      // Neither its old answer nor its late error should replace that result.
+      const newerResult = () => {
+        const current = client.getQueryData<Result>(queryKey);
+        return current && current.checkedAt > checkedAt ? current : undefined;
+      };
+      try {
+        const card = await session.call((officeToken) =>
+          chzCommand(
+            "chz_catalog_card",
+            { ...saved, gtin, environment: target, officeToken, silent: !interactive.current },
+            catalogCard.nullable(),
+          ),
+        );
+        const data = newerResult() ?? { card, checkedAt };
+        persistResult(identity, data);
+        return data;
+      } catch (error) {
+        const current = newerResult();
+        if (current) return current;
+        throw error;
+      }
     },
   });
   if (session.user.role !== "admin" || (inOrder && saved === null)) return null;
   const card = result.data?.card;
   const current =
-    card === null
-      ? "unavailable"
-      : card === undefined
-        ? "unchecked"
-        : (statuses.find((status) => card.detailedStatuses.includes(status)) ??
-          statuses.find((status) => status === card.status) ??
-          "unknown");
+    card === null ? "unavailable" : card === undefined ? "unchecked" : catalogState(card);
   const ready = current === "published" && card?.canIntroduce === true;
   return (
     <section className="chz-catalog-status" aria-label={t("office.chzCatalog.title")}>
@@ -141,7 +186,7 @@ export function CatalogStatus({
           })}
         </small>
       )}
-      {result.isError && <p role="status">{orderErrorText(t, result.error)}</p>}
+      {result.isError && <p role="status">{catalogErrorText(t, result.error)}</p>}
       {saved !== null && org.isSuccess && !inn && (
         <small>{t("office.chzCatalog.missingInn")}</small>
       )}
@@ -149,20 +194,23 @@ export function CatalogStatus({
       {saved === null ? (
         <Link to="/chz">{t("office.chzCatalog.configure")}</Link>
       ) : (
-        <Button
-          type="button"
-          size="compact"
-          variant="secondary"
-          disabled={identity === null || result.isFetching}
-          onClick={() => {
-            interactive.current = true;
-            void result.refetch().finally(() => {
-              interactive.current = false;
-            });
-          }}
-        >
-          {t(result.isFetching ? "office.chzCatalog.checking" : "office.chzCatalog.check")}
-        </Button>
+        <div className="chz-catalog-status__header">
+          <Button
+            type="button"
+            size="compact"
+            variant="secondary"
+            disabled={identity === null || result.isFetching}
+            onClick={() => {
+              interactive.current = true;
+              void result.refetch().finally(() => {
+                interactive.current = false;
+              });
+            }}
+          >
+            {t(result.isFetching ? "office.chzCatalog.checking" : "office.chzCatalog.check")}
+          </Button>
+          {action}
+        </div>
       )}
     </section>
   );

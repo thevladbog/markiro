@@ -1,12 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Alert, Button, FileDropZone } from "@markiro/ui";
 
 import type { ProductPhotoState } from "../../host/protocol.js";
 import { alertFailure, type AlertFailure } from "../form-errors.js";
-import { officeKeys, useOfficeMutation, useOfficeQuery } from "../office-query.js";
+import { officeKeys, useOfficeQuery } from "../office-query.js";
+import { usePhotoWritePending, useProductPhotoMutation } from "./use-save-product-photo.js";
 import { WriteFailureAlert } from "../page-state.js";
 import {
   encodePhoto,
@@ -26,9 +27,8 @@ export interface ProductPhotoFieldProps {
   /** Tests pass a fake; `encodePhoto` by default. */
   encode?: PhotoEncoder;
   /**
-   * For a product not saved yet: the picture picked so far, kept by the
-   * drawer and written once the product exists. Ignored for a saved product,
-   * whose photo is written at once.
+   * Kept by the drawer until the product write succeeds. Also used for
+   * imported replacements. Discarding one restores the saved photo.
    */
   staged?: EncodedPhoto | null;
   onStage?: (photo: EncodedPhoto | null) => void;
@@ -58,12 +58,18 @@ export function ProductPhotoField({
   const alt = t(set ? "office.products.photo.setAlt" : "office.products.photo.alt", {
     name: productName,
   });
-  if (productId === null) {
+  if (productId === null || staged !== null) {
     return (
       <StagedProductPhoto
         title={title}
         alt={alt}
-        note={t(set ? "office.products.photo.setStagedNote" : "office.products.photo.stagedNote")}
+        note={t(
+          productId !== null
+            ? "office.catalogImport.photoPending"
+            : set
+              ? "office.products.photo.setStagedNote"
+              : "office.products.photo.stagedNote",
+        )}
         encode={encode}
         staged={staged}
         {...(onStage === undefined ? {} : { onStage })}
@@ -159,10 +165,18 @@ function PhotoCard({
 type Problem = { kind: "picture"; message: string } | { kind: "write"; failure: AlertFailure };
 
 /** Turns a picked file into the photo, or says why it cannot be one (`undefined` after a newer pick). */
-function useEncoder(encode: PhotoEncoder) {
+function useEncoder(encode: PhotoEncoder, staged?: EncodedPhoto | null) {
   const { t } = useTranslation();
   // The latest picked file wins: a slow encode of an earlier one is dropped.
   const pick = useRef(0);
+  // A catalogue selection can replace the staged image without remounting
+  // the picker. Invalidate previous encodes before the next user interaction.
+  useLayoutEffect(
+    () => () => {
+      pick.current += 1;
+    },
+    [staged],
+  );
   const [picture, setPicture] = useState<string | null>(null);
   return {
     picture,
@@ -211,7 +225,7 @@ function StagedProductPhoto({
   staged: EncodedPhoto | null;
   onStage?: (photo: EncodedPhoto | null) => void;
 }) {
-  const encoder = useEncoder(encode);
+  const encoder = useEncoder(encode, staged);
   return (
     <PhotoSection title={title}>
       {encoder.picture !== null && <Alert tone="error">{encoder.picture}</Alert>}
@@ -253,15 +267,10 @@ function SavedProductPhoto({
   const state = useOfficeQuery(officeKeys.productPhoto(productId), (api, token) =>
     api.getProductPhoto(token, productId),
   );
-  const put = useOfficeMutation((api, token, photo: EncodedPhoto) =>
-    api.putProductPhoto(token, productId, photo),
-  );
-  const clear = useOfficeMutation((api, token, _: null) =>
-    api.deleteProductPhoto(token, productId),
-  );
+  const write = useProductPhotoMutation(productId);
   const [problem, setProblem] = useState<Problem | null>(null);
   const encoder = useEncoder(encode);
-  const busy = put.isPending || clear.isPending;
+  const busy = usePhotoWritePending(productId);
   const photo = state.data?.photo ?? null;
 
   const stored = (next: ProductPhotoState) => {
@@ -274,7 +283,7 @@ function SavedProductPhoto({
     const encoded = await encoder.run(file);
     if (encoded === null) return;
     try {
-      stored(await put.mutateAsync(encoded));
+      stored(await write.mutateAsync({ id: productId, photo: encoded }));
     } catch (error) {
       setProblem({ kind: "write", failure: alertFailure(error) });
     }
@@ -285,7 +294,7 @@ function SavedProductPhoto({
     encoder.supersede();
     setProblem(null);
     try {
-      stored(await clear.mutateAsync(null));
+      stored(await write.mutateAsync({ id: productId, photo: null }));
     } catch (error) {
       setProblem({ kind: "write", failure: alertFailure(error) });
     }

@@ -1,0 +1,78 @@
+.nk-import,
+.nk-lookup,
+.nk-preview,
+.nk-options,
+.nk-list,
+.nk-list li {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-3);
+  overflow-wrap: anywhere;
+}
+.nk-lookup {
+  gap: var(--sp-2);
+}
+.nk-preview {
+  padding: var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-3);
+  gap: var(--sp-2);
+}
+.nk-heading,
+.nk-facts {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+  flex-wrap: wrap;
+}
+.nk-heading > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.nk-heading > small,
+.nk-list small,
+.nk-facts,
+.nk-attributes {
+  color: var(--muted);
+  font: var(--text-caption);
+}
+.nk-attributes > div {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: var(--sp-2);
+  padding-block: var(--sp-1);
+}
+.nk-attributes dd {
+  margin: 0;
+  color: var(--fg);
+}
+.nk-photo {
+  width: 64px;
+  height: 64px;
+  object-fit: contain;
+  border-radius: var(--r-2);
+  border: 1px solid var(--line);
+}
+.nk-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  gap: 0;
+}
+.nk-list li {
+  gap: var(--sp-1);
+  border-top: 1px solid var(--line);
+  padding-block: var(--sp-3);
+}
+.nk-list code {
+  font: var(--text-code);
+  color: var(--fg-2);
+}
+.nk-preview summary {
+  font: var(--text-body);
+  cursor: pointer;
+}
+.nk-options:empty {
+  display: none;
+}

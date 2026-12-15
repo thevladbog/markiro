@@ -401,6 +401,8 @@ pub fn invoke_handler<R: tauri::Runtime>(
         chz_aggregation::chz_run_code_check,
         chz_aggregation::chz_check_connection,
         chz_aggregation::chz_catalog_card,
+        chz_aggregation::chz_catalog_import,
+        chz_aggregation::chz_catalog_photo,
         chz_aggregation::chz_pack_contents,
         chz_aggregation::chz_sync_documents,
         chz_direct::chz_direct_send,
