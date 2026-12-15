@@ -96,7 +96,7 @@ export function ProductDrawer({ product, onClose, onSaved, onReload }: ProductDr
       ? api.createProduct(token, productCreate(input))
       : api.updateProduct(token, product.id, productUpdate(input, archived, product.rev)),
   );
-  const writePhoto = useSaveProductPhoto();
+  const writePhoto = useSaveProductPhoto(product?.id);
   const {
     register,
     setValue,

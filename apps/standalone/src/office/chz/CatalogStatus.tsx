@@ -124,7 +124,7 @@ export function CatalogStatus({
       const cached = identity === null ? undefined : readResult(identity);
       return cached === undefined ? undefined : Date.parse(cached.checkedAt);
     },
-    queryFn: async () => {
+    queryFn: async ({ client, queryKey }) => {
       if (identity === null || saved === null || target === undefined) {
         throw new Error("invalid_inn");
       }
@@ -136,6 +136,9 @@ export function CatalogStatus({
           catalogCard.nullable(),
         ),
       );
+      // A newer lookup can populate this same query during the native call.
+      const current = client.getQueryData<Result>(queryKey);
+      if (current && current.checkedAt > checkedAt) return current;
       const data = { card, checkedAt };
       persistResult(identity, data);
       return data;

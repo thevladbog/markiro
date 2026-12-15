@@ -57,10 +57,16 @@ impl ChzClient {
             429 => return Err("chz_rate_limit"),
             _ => return Err("chz_unreachable"),
         }
-        let mut value: Value = serde_json::from_slice(&bounded(response, 16 * 1024 * 1024).await?)
-            .map_err(|_| "chz_invalid_response")?;
-        match value.get_mut("result").map(Value::take) {
+        let mut reply: serde_json::Map<String, Value> =
+            serde_json::from_slice(&bounded(response, 16 * 1024 * 1024).await?)
+                .map_err(|_| "chz_invalid_response")?;
+        match reply.remove("result") {
             Some(Value::Array(rows)) => Ok(rows),
+            // An empty feed may omit result. Keep the public lookup available,
+            // but never turn explicit errors or malformed rows into misses.
+            None if !reply.contains_key("error_message") && !reply.contains_key("error_code") => {
+                Ok(Vec::new())
+            }
             _ => Err("chz_invalid_response"),
         }
     }
@@ -365,6 +371,43 @@ mod tests {
             result[25],
             json!({"gtin":gtins[25],"issue":"notLoaded","reason":"chz_rate_limit"})
         );
+    }
+
+    #[tokio::test]
+    async fn catalog_import_falls_back_only_for_empty_feed_and_refuses_malformed_result() {
+        use wiremock::{matchers::path, Mock, MockServer, ResponseTemplate};
+        let gtin = "04600682000013".to_owned();
+        for body in [
+            json!({}),
+            json!({"result":null}),
+            json!({"result":{}}),
+            json!({"error_message":"bad request"}),
+            json!([]),
+        ] {
+            let server = MockServer::start().await;
+            let empty = body == json!({});
+            Mock::given(path("/api/v3/true-api/nk/feed-product"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .expect(1)
+                .mount(&server)
+                .await;
+            Mock::given(path("/api/v3/true-api/nk/product"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "result":[{"identified_by":[{"type":"gtin","value":gtin}],"good_name":"Кефир"}]
+                })))
+                .expect(if empty { 1u64 } else { 0u64 })
+                .mount(&server)
+                .await;
+            let client = ChzClient::at_origin(&server.uri()).unwrap();
+            let result = client
+                .import_cards("synthetic", std::slice::from_ref(&gtin))
+                .await;
+            if empty {
+                assert_eq!(result.unwrap()[0]["card"]["name"], "Кефир");
+            } else {
+                assert_eq!(result, Err("chz_invalid_response"));
+            }
+        }
     }
 
     #[test]

@@ -17,6 +17,7 @@ import { catalogErrorText } from "../chz/connection.js";
 import { useOfficeSession } from "../office-session.js";
 import { proposal, recipeLabel, type Proposal, type CatalogChange } from "./catalog-import.js";
 import { encodePhoto } from "./photo-encode.js";
+import { usePhotoWritePending } from "./use-save-product-photo.js";
 import "./catalog-import.css";
 
 interface LookupProps {
@@ -106,6 +107,7 @@ function Compare({
   const session = useOfficeSession();
   const { card, group, name, recipe } = source;
   const editing = fields.product !== null;
+  const photoWriting = usePhotoWritePending(fields.product?.id);
   const [useName, setName] = useState(!editing && !fields.name.trim());
   const [useGroup, setGroup] = useState(!editing && !fields.group);
   const [useRecipe, setRecipe] = useState(!editing && !fields.recipe);
@@ -202,7 +204,11 @@ function Compare({
           <Button
             type="button"
             size="compact"
-            disabled={Object.keys(change).length === 0 || (usePhoto && photo.isFetching)}
+            disabled={
+              Object.keys(change).length === 0 ||
+              (usePhoto && photo.isFetching) ||
+              (change.photo !== undefined && photoWriting)
+            }
             onClick={() => {
               fields.onApply(change);
               onDone();

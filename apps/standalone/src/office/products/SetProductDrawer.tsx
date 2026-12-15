@@ -89,7 +89,7 @@ export function SetProductDrawer({
       : api.updateProduct(token, product.id, productUpdate(input, product.archived, product.rev)),
   );
 
-  const writePhoto = useSaveProductPhoto();
+  const writePhoto = useSaveProductPhoto(product?.id);
 
   function updateLines(next: RecipeLine[]) {
     setLines(next);

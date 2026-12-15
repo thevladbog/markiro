@@ -1,6 +1,6 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router";
+import { Link, useBlocker } from "react-router";
 import { Alert, Badge, Button, Checkbox, SidePanel, Textarea } from "@markiro/ui";
 
 import {
@@ -79,6 +79,16 @@ export function CatalogImportDrawer({ products, groups, onClose, onRefresh }: Pr
   const [limit, setLimit] = useState(50);
   const busy = progress !== "";
   useReportDirty(busy);
+  // Keep the stop control and per-row outcomes available on route changes.
+  // Session expiry can still tear down the office during a host request.
+  useBlocker(busy);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   if (session.user.role !== "admin") return null;
   const eligible = (rows ?? []).filter((row) => row.source !== undefined);
   const created = Array.from(outcomes?.values() ?? []).filter(
@@ -95,7 +105,7 @@ export function CatalogImportDrawer({ products, groups, onClose, onRefresh }: Pr
     const gtins = input.filter((row) => !row.issue).map((row) => row.gtin);
     const found = new Map<string, ImportResult>();
     try {
-      for (let offset = 0; offset < gtins.length; offset += CATALOG_BATCH) {
+      for (let offset = 0; mounted.current && offset < gtins.length; offset += CATALOG_BATCH) {
         setProgress(t("office.catalogImport.searching", { count: offset, total: gtins.length }));
         const batch = gtins.slice(offset, offset + CATALOG_BATCH);
         const result = await session.call((token) => lookupCatalog(token, connection, batch));
@@ -132,6 +142,7 @@ export function CatalogImportDrawer({ products, groups, onClose, onRefresh }: Pr
     let stop = false;
     try {
       for (const row of eligible) {
+        if (!mounted.current) break;
         const { gtin, source } = row;
         if (!selected.has(gtin) || !source?.create) continue;
         if (stop || stopRequested.current) {
@@ -160,19 +171,21 @@ export function CatalogImportDrawer({ products, groups, onClose, onRefresh }: Pr
         }
         let status: Outcome = "created";
         const url = source.card.photo;
-        if (photos && url) {
+        if (mounted.current && photos && url) {
           try {
             const photo = await encodePhoto(
               await session.call((token) => catalogPhoto(token, url)),
             );
-            saved = await writePhoto(saved, photo);
+            if (mounted.current) saved = await writePhoto(saved, photo);
           } catch {
             status = "photoFailed";
           }
         }
+        if (!mounted.current) return;
         store(saved);
         results.set(gtin, status);
       }
+      if (!mounted.current) return;
       setLimit(50);
       setOutcomes(results);
       if (stop || [...results.values()].includes("conflict")) onRefresh();

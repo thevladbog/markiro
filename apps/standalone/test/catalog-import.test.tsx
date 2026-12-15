@@ -69,6 +69,14 @@ async function open(
   renderOffice(session);
   fireEvent.click(await screen.findByRole("link", { name: "Товары" }));
   await screen.findByRole("button", { name: "Добавить товар" });
+  if (admin && !pendingGroups) {
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Импорт из ЧЗ" })).toHaveProperty(
+        "disabled",
+        false,
+      ),
+    );
+  }
   return api;
 }
 
@@ -417,6 +425,99 @@ it("reports a mismatched reply as a catalogue error and never offers a different
   ).toBeTruthy();
   expect(screen.queryByText("Заполнить карточку")).toBeNull();
   expect(api.createProduct).not.toHaveBeenCalled();
+});
+
+it("keeps a newer imported status when the previous manual check finishes last", async () => {
+  await open();
+  let finish: (value: unknown) => void = () => undefined;
+  invoke
+    .mockReturnValueOnce(
+      new Promise<unknown>((resolve) => {
+        finish = resolve;
+      }),
+    )
+    .mockResolvedValueOnce([{ gtin: milk.gtin14, card }]);
+  const edit = "Изменить товар «" + milk.name + "»";
+  fireEvent.click(await screen.findByRole("button", { name: edit }));
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Проверить в ЧЗ" })).toHaveProperty(
+      "disabled",
+      false,
+    ),
+  );
+  click("Проверить в ЧЗ");
+  await waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
+  click("Обновить из ЧЗ");
+  await screen.findByText("Опубликована");
+  await act(async () => finish({ ...card, status: "archived", detailedStatuses: ["archived"] }));
+  click("Отмена");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  click(edit);
+  expect(within(screen.getByRole("dialog")).getByText("Опубликована")).toBeTruthy();
+});
+
+it("does not stage an imported photo until the previous manual upload has settled", async () => {
+  const api = await open();
+  api.getProductPhoto.mockResolvedValue({ photo: null });
+  let finish: (value: { photo: null }) => void = () => undefined;
+  api.putProductPhoto.mockReturnValueOnce(
+    new Promise<{ photo: null }>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  invoke
+    .mockResolvedValueOnce([
+      {
+        gtin: milk.gtin14,
+        card: { ...card, photo: "https://национальный-каталог.рф/i/med/test.jpg" },
+      },
+    ])
+    .mockResolvedValueOnce({ mediaType: "image/jpeg", dataBase64: "/9j/" });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Изменить товар «" + milk.name + "»" }),
+  );
+  click("Обновить из ЧЗ");
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Добавить фото" }));
+  fireEvent.change(await screen.findByTestId("file-drop-input"), {
+    target: {
+      files: [new File([new Uint8Array([0xff, 0xd8])], "manual.jpg", { type: "image/jpeg" })],
+    },
+  });
+  await waitFor(() => expect(api.putProductPhoto).toHaveBeenCalledTimes(1));
+  const apply = screen.getByRole("button", { name: "Применить выбранное" });
+  expect(apply).toHaveProperty("disabled", true);
+  await act(async () => finish({ photo: null }));
+  await waitFor(() => expect(apply).toHaveProperty("disabled", false));
+  fireEvent.click(apply);
+  expect(screen.getByRole("button", { name: "Удалить фото" })).toBeTruthy();
+  expect(api.putProductPhoto).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the import and its stop control on screen during sidebar navigation", async () => {
+  const api = await open();
+  const link = screen.getByRole("link", { name: "Смены" });
+  let finish: (product: OfficeProduct) => void = () => undefined;
+  api.createProduct.mockReturnValueOnce(
+    new Promise<OfficeProduct>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  invoke.mockResolvedValueOnce([
+    { gtin, card },
+    { gtin: "04006381333931", card },
+  ]);
+  click("Импорт из ЧЗ");
+  enter("Список GTIN", gtin + " 04006381333931");
+  click("Найти товары");
+  fireEvent.click(await screen.findByRole("button", { name: "Создать товары (2)" }));
+  await waitFor(() => expect(api.createProduct).toHaveBeenCalledTimes(1));
+  await act(async () => {
+    fireEvent.click(link);
+  });
+  click("Остановить после текущего товара");
+  await act(async () => finish({ ...milk, name: card.name, gtin14: gtin }));
+  expect(await screen.findByText("Создано товаров 1 из 2.")).toBeTruthy();
+  expect(api.createProduct).toHaveBeenCalledTimes(1);
 });
 
 it("allows stopping after the current product without submitting the rest", async () => {
