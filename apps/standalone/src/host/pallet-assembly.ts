@@ -4,6 +4,12 @@ import { lotNumberSchema } from "./protocol.js";
 
 const ssccSchema = z.string().regex(/^\d{18}$/);
 
+export const palletIssuerSchema = z.object({
+  issuerPrefix: z.string().regex(/^\d{4,12}$/),
+  extension: z.number().int().min(0).max(9),
+});
+export type PalletIssuer = z.infer<typeof palletIssuerSchema>;
+
 /** `markiro_proto::BoxRegistryItem`. A removal carries only the identity and change time. */
 export const boxRegistryItemSchema = z.object({
   kind: z.enum(["upsert", "remove"]),
@@ -12,6 +18,8 @@ export const boxRegistryItemSchema = z.object({
   boxId: z.string().optional(),
   productId: z.string().optional(),
   bottleCount: z.number().int().nonnegative().optional(),
+  counterpartyId: z.uuid().optional(),
+  palletIssuer: palletIssuerSchema.optional(),
   palletId: z.string().optional(),
   palletSscc: ssccSchema.optional(),
   palletActive: z.boolean().optional(),

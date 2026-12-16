@@ -40,6 +40,23 @@ class HostBackendPalletsTest {
     fun close() = db.close()
 
     @Test
+    fun aWarehouseRefillKeepsCustomerNumbersSeparateFromTheSitePool() = runTest {
+        val transport = routes(
+            "/v1/device/sscc/blocks" to listOf(ok("""{"id":"6e5d4c3b-2a1f-4e0d-9c8b-7a6f5e4d3c2b","issuerPrefix":"4601234","extension":3,"fromSerial":80,"toSerial":279}""")),
+        )
+        val api = HostApi(transport)
+        val meta = MetaStore(db)
+        val pool = SsccPool(db)
+        val backend = HostBackend(
+            { api }, db.deviceConfigDao(), db, HostBlockSupplier(db, meta, api, pool, SsccBlockApplier(pool)), HostCalls { }, null, db.operatorDao(),
+            HostOrgPrint(api, meta), HostBoxRegistry(db, meta, api),
+        )
+        backend.ensureWarehouseRange("4601234", 3)
+        assertEquals(80L, pool.burn("4601234", 3))
+        assertEquals(0L, pool.remaining("460068200", 1))
+    }
+
+    @Test
     fun theBootstrapIsWhatTheFeedWroteToRoomPlusTheOrgPrintAndTheExtensionOneBlock() = runTest {
         db.palletProductDao().upsert(PalletProductEntity("p1", "04600682000013", "Вода", null, 365, 40, 3))
         db.palletPermissionDao().upsert(PalletPermissionEntity("op1", true))

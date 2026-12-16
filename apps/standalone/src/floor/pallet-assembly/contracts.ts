@@ -1,5 +1,7 @@
 import type { LabelTemplateSpec } from "@markiro/domain";
 
+import type { PalletIssuer } from "../../host/pallet-assembly.js";
+
 export interface PalletAssemblyProduct {
   id: string;
   name: string;
@@ -22,6 +24,7 @@ export interface PalletAssemblyBox {
 export type PalletPrintState = "pending" | "printing" | "sent" | "failed" | "unknown" | "confirmed";
 
 export interface PalletAssemblyPallet {
+  palletIssuer?: PalletIssuer;
   id: string;
   product: PalletAssemblyProduct;
   boxes: PalletAssemblyBox[];
@@ -86,7 +89,16 @@ export type AddPalletBoxResult =
 
 export type CloseAssemblyPalletResult =
   | { kind: "closed"; pallet: PalletAssemblyPallet }
-  | { kind: "empty" | "no_serials" | "invalid_serial" | "forbidden" | "blocked" | "stale" };
+  | {
+      kind:
+        | "registry_required"
+        | "empty"
+        | "no_serials"
+        | "invalid_serial"
+        | "forbidden"
+        | "blocked"
+        | "stale";
+    };
 
 export interface PalletAssemblyStore {
   read(): Promise<PalletAssemblyView>;

@@ -141,6 +141,12 @@ class ClosePalletTest {
         db.recovery.commit {
             db.palletDao().insert(pallet)
             repeat(boxes) { index ->
+                db.boxRegistryDao().upsert(
+                    app.markiro.handheld.core.storage.BoxRegistryEntity(
+                        sscc = "03460068200000000$index", boxId = "b-$index", productId = "p-1",
+                        bottleCount = 6, contentKeysJson = "[]", updatedAt = "t", palletId = null, palletSscc = null,
+                    ),
+                )
                 db.palletMembershipDao().insert(
                     app.markiro.handheld.core.storage.PalletMembershipEntity(
                         palletId = pallet.palletId, sscc = "03460068200000000$index", addedAt = "t", operatorId = "op1",

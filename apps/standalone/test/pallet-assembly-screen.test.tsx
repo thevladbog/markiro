@@ -102,7 +102,7 @@ async function station(capacity: number | null = null, sent = false) {
       fireEvent.click(screen.getByRole("button", { name }));
       await gate.drain();
     });
-  return { store, local, hardware, scanner, show, scan, press };
+  return { db, store, local, hardware, scanner, show, scan, press };
 }
 
 it("pauses scanner writes while a manual form owns focus", async () => {
@@ -256,4 +256,37 @@ it("requires replacement of a corrected label whose old barcode still matches", 
   expect((await at.store.get(id))?.printState).toBe("sent");
   await at.press("Новая этикетка наклеена");
   expect((await at.store.get(id))?.printState).toBe("confirmed");
+});
+
+it("requests a missing customer block and finishes a capacity-one pallet on the first scan", async () => {
+  const at = await station(1, true);
+  const owner = { issuerPrefix: "4601234", extension: 3 };
+  at.db
+    .prepare(
+      "UPDATE pallet_registry_boxes SET payload=json_set(payload,'$.counterpartyId',?,'$.palletIssuer',json(?))",
+    )
+    .run(PAIRING.hostId, JSON.stringify(owner));
+  const onTopUp = vi
+    .fn(async () => undefined)
+    .mockImplementationOnce(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      seedBlock(at.db, {
+        blockId: "10000000-0000-4000-8000-000000000002",
+        prefix: owner.issuerPrefix,
+        extension: owner.extension,
+        from: 80,
+        to: 99,
+      });
+    });
+  at.show({ online: true, onTopUp });
+  await screen.findByText("Отсканируйте SSCC закрытого короба");
+  await at.scan(BOX_SSCC);
+  expect(onTopUp).toHaveBeenCalledWith(owner);
+  expect((await at.store.read()).open).toBeNull();
+  expect(at.hardware.sends).toHaveLength(1);
+  expect(
+    at.db.prepare("SELECT next_serial FROM floor_sscc_blocks WHERE extension=3").get()?.[
+      "next_serial"
+    ],
+  ).toBe(81);
 });

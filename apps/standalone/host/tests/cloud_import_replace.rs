@@ -350,6 +350,17 @@ async fn every_host_table_has_an_explicit_replacement_ownership_decision() {
 async fn issued_sscc_ranges_and_shift_number_floors_survive_the_business_wipe() {
     let mut a = admin().await;
     backups(&mut a);
+    let (status, customer) = a
+        .call(
+            "POST",
+            "/v1/office/counterparties",
+            Some(json!({
+                "name":"Берег","gln":"4601234000017","gs1Prefixes":["4601234"],
+                "sscc":{"issuerPrefix":"4601234","box":2,"pallet":3,"boxNextSerial":260}
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{customer}");
     let (prefix,extension):(String,i64)=sqlx::query_as("SELECT issuer_prefix,extension FROM sscc_counters ORDER BY issuer_prefix,extension LIMIT 1").fetch_one(&a.app.state.pool).await.unwrap();
     sqlx::query("INSERT INTO sscc_blocks(id,issuer_prefix,extension,device_id,request_id,from_serial,to_serial,issued_at) VALUES('c0000000-0000-4000-8000-000000000001',?,?,(SELECT id FROM devices LIMIT 1),'test-range',0,200000,'2026-09-21T14:00:00Z')")
         .bind(&prefix).bind(extension).execute(&a.app.state.pool).await.unwrap();
@@ -365,6 +376,10 @@ async fn issued_sscc_ranges_and_shift_number_floors_survive_the_business_wipe() 
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{value}");
+    let (assignments,floor):(i64,i64)=sqlx::query_as(
+        "SELECT (SELECT count(*) FROM counterparty_sscc),next_serial FROM sscc_counters WHERE issuer_prefix='4601234' AND extension=2"
+    ).fetch_one(&a.app.state.pool).await.unwrap();
+    assert_eq!((assignments, floor), (0, 260));
     assert!(
         sqlx::query_scalar::<_, i64>(
             "SELECT next_serial FROM sscc_counters WHERE issuer_prefix=? AND extension=?"

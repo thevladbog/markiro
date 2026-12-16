@@ -186,17 +186,20 @@ class ClosePallet(
     ): ClosePalletResult {
         lock.requireHeld(held)
         lock.requireNoTransaction("Closing a pallet")
-        if (issuerPrefix == null) return ClosePalletResult.NoIssuer
-        val boxCount = db.palletMembershipDao().countOnPallet(pallet.palletId)
-        if (boxCount == 0) return ClosePalletResult.Empty
-
         return try {
             db.recovery.commit {
-                val digit = pool.palletDigit(null)
-                val serial = pool.burn(issuerPrefix, digit)
+                val boxCount = db.palletMembershipDao().countOnPallet(pallet.palletId)
+                if (boxCount == 0) {
+                    return@commit if (issuerPrefix == null) ClosePalletResult.NoIssuer else ClosePalletResult.Empty
+                }
+                val owner = db.palletMembershipDao().warehouseIssuer(pallet.palletId)
+                    ?: return@commit ClosePalletResult.Unavailable
+                val prefix = owner.issuerPrefix ?: issuerPrefix ?: return@commit ClosePalletResult.NoIssuer
+                val digit = owner.palletExtension ?: pool.palletDigit(null)
+                val serial = pool.burn(prefix, digit)
                     ?: return@commit ClosePalletResult.NoSerials
                 val sscc = try {
-                    Sscc.build(digit, issuerPrefix, serial)
+                    Sscc.build(digit, prefix, serial)
                 } catch (_: SsccException) {
                     return@commit ClosePalletResult.InvalidSerial
                 }

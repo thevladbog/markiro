@@ -1,15 +1,18 @@
 import { zodResolver } from "@hookform/resolvers/zod";
+import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 
 import { Checkbox, Input } from "@markiro/ui";
 
+import { HostError } from "../../host/client.js";
+import { useCounterpartySscc } from "./CounterpartySsccFields.js";
 import type { CounterpartyRecord } from "../../host/protocol.js";
 import { counterpartyCreate, counterpartyUpdate } from "../../host/requests.js";
 import { useFieldError, writeFailure, type AlertFailure } from "../form-errors.js";
 import { FormDialog } from "../FormDialog.js";
-import { useOfficeMutation } from "../office-query.js";
+import { officeKeys, useOfficeMutation } from "../office-query.js";
 import { WriteFailureAlert } from "../page-state.js";
 import {
   COUNTERPARTY_FIELDS,
@@ -41,18 +44,20 @@ export function CounterpartyDialog({
   const { t } = useTranslation();
   const fieldError = useFieldError();
   const [failure, setFailure] = useState<AlertFailure | null>(null);
+  const queryClient = useQueryClient();
   const save = useOfficeMutation((api, token, values: CounterpartyFields) => {
     const company = toCompanyInput(values);
     return counterparty === null
-      ? api.createCounterparty(token, counterpartyCreate(company))
+      ? api.createCounterparty(token, counterpartyCreate(company, sscc.input ?? undefined))
       : api.updateCounterparty(
           token,
           counterparty.id,
-          counterpartyUpdate(company, values.archived, counterparty.rev),
+          counterpartyUpdate(company, values.archived, counterparty.rev, sscc.input),
         );
   });
   const {
     register,
+    watch,
     control,
     handleSubmit,
     setError,
@@ -62,12 +67,43 @@ export function CounterpartyDialog({
     defaultValues: counterpartyFields(counterparty),
   });
 
+  const sscc = useCounterpartySscc(counterparty, watch("gln"), watch("gs1Prefixes"));
   const submit = handleSubmit(async (values) => {
+    if (sscc.invalid) return;
     setFailure(null);
     let saved: CounterpartyRecord;
     try {
       saved = await save.mutateAsync(values);
     } catch (error) {
+      if (error instanceof HostError) {
+        if (
+          error.details.constraint === "sscc_extensions_in_use" ||
+          error.details.constraint === "sscc_range_overlap"
+        ) {
+          setFailure({
+            kind: "alert",
+            message:
+              error.details.constraint === "sscc_extensions_in_use"
+                ? "office.counterparties.sscc.locked"
+                : "office.counterparties.sscc.overlap",
+          });
+          return;
+        }
+        if (error.code === "sscc_below_floor" && typeof error.details.minSerial === "number") {
+          const min = error.details.minSerial;
+          setFailure({
+            kind: "alert",
+            message: "office.counterparties.sscc.floor",
+            values: { min, last: min - 1 },
+          });
+          void queryClient.invalidateQueries({ queryKey: officeKeys.sscc });
+          return;
+        }
+        if (typeof error.details.field === "string" && error.details.field.startsWith("sscc.")) {
+          setFailure({ kind: "alert", message: "office.counterparties.sscc.invalid" });
+          return;
+        }
+      }
       const outcome = writeFailure(error, COUNTERPARTY_FIELDS);
       if (outcome.kind === "field") {
         setError(outcome.field, { type: "server", message: outcome.message });
@@ -76,6 +112,7 @@ export function CounterpartyDialog({
       }
       return;
     }
+    if (sscc.dirty) void queryClient.invalidateQueries({ queryKey: officeKeys.sscc });
     onSaved(saved);
   });
 
@@ -89,7 +126,8 @@ export function CounterpartyDialog({
       submitLabel={
         counterparty === null ? t("office.counterparties.create") : t("office.common.save")
       }
-      submitDisabled={counterparty !== null && !isDirty}
+      width={620}
+      submitDisabled={sscc.invalid || (counterparty !== null && !isDirty && !sscc.dirty)}
       onSubmit={submit}
       onClose={onClose}
       alert={<WriteFailureAlert failure={failure} onReload={onReload} />}
@@ -122,6 +160,7 @@ export function CounterpartyDialog({
         {...fieldError(errors.gs1Prefixes?.message)}
         {...register("gs1Prefixes")}
       />
+      {sscc.fields}
       {counterparty !== null && (
         <Controller
           control={control}

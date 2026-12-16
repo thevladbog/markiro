@@ -292,3 +292,43 @@ async fn migration_0075_keeps_previous_labels_and_their_issued_ranges() {
         .unwrap()
         .is_empty());
 }
+
+#[tokio::test]
+async fn migration_0078_keeps_legacy_prefixes_and_reserved_numbers_without_opt_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = pool(&dir.path().join("host.db")).await;
+    through(77).run(&pool).await.unwrap();
+    let prefixes = r#"["4601234","4609876"]"#;
+    sqlx::query("INSERT INTO counterparties(id,name,gln,gs1_prefixes,rev) VALUES('c','Берег','4601234000017',?,1)")
+        .bind(prefixes).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO sscc_counters(issuer_prefix,extension,next_serial,rev) VALUES('4601234',2,260,5),('4601234',3,80,5)")
+        .execute(&pool).await.unwrap();
+    MIGRATOR.run(&pool).await.unwrap();
+    let legacy:(String,Option<String>)=sqlx::query_as(
+        "SELECT c.gs1_prefixes,s.issuer_prefix FROM counterparties c LEFT JOIN counterparty_sscc s ON s.counterparty_id=c.id WHERE c.id='c'"
+    ).fetch_one(&pool).await.unwrap();
+    assert_eq!(legacy, (prefixes.to_owned(), None));
+    assert!(
+        sqlx::query("INSERT INTO counterparty_sscc VALUES ('c','4601234',2,2)")
+            .execute(&pool)
+            .await
+            .is_err()
+    );
+    assert!(
+        sqlx::query("INSERT INTO counterparty_sscc VALUES ('c','4601234',2,4)")
+            .execute(&pool)
+            .await
+            .is_err()
+    );
+    sqlx::query("INSERT INTO counterparty_sscc VALUES ('c','4601234',2,3)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let starts: Vec<i64> = sqlx::query_scalar(
+        "SELECT next_serial FROM sscc_counters WHERE issuer_prefix='4601234' ORDER BY extension",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(starts, vec![260, 80]);
+}

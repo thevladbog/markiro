@@ -440,6 +440,12 @@ in the attention colour, and opening it lands on a full-screen refusal naming th
 and where a manager grants it. A tile that vanishes teaches an operator that the terminal
 is broken; one that says why teaches them whom to ask.
 
+In Автоном, refresh the registry after changing counterparty SSCC settings.
+For boxes belonging to one counterparty with custom numbering, the device uses
+the pallet prefix and digit from the host registry. Mixed pallets use the site
+range. The device requests a block on the first scan and can work offline
+with the remaining numbers. An empty customer range leaves the pallet open.
+
 The device decides everything offline against `box_registry`, a tenant-wide mirror that
 is shared with write-off — the table itself is the same one the write-off screen has
 always used (it was internally renamed from `writeoff_boxes`, but the sync cursor and
@@ -460,8 +466,8 @@ date do not depend on registry rows a later delta or re-walk could drop.
 
 The pallet closes automatically at the product's `palletBoxCapacity`, or earlier through
 an explicit «Закрыть паллету досрочно» that names the current count. Closing burns a
-serial from the device's own extension-1 pool, exactly like a box in the aggregation
-mode; a pool that runs dry leaves the pallet open with the reason shown, and a missing
+serial from the device's corresponding pallet pool (extension 1 by default).
+A pool that runs dry leaves the pallet open with the reason shown, and a missing
 label template reads «Нет шаблона этикетки паллеты — задайте его в кабинете». Printer
 selection reuses the shared `PrinterChoiceScreen`.
 

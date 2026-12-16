@@ -1,0 +1,51 @@
+{
+  "counters": [
+    {
+      "issuerPrefix": "460068200",
+      "extension": 0,
+      "nextSerial": 1500,
+      "maxSerial": 9999999,
+      "rev": 1
+    },
+    {
+      "issuerPrefix": "460068200",
+      "extension": 1,
+      "nextSerial": 40,
+      "maxSerial": 9999999,
+      "rev": 1
+    },
+    {
+      "issuerPrefix": "460068200",
+      "extension": 2,
+      "nextSerial": 1,
+      "maxSerial": 9999999,
+      "rev": 8
+    },
+    {
+      "issuerPrefix": "460068200",
+      "extension": 3,
+      "nextSerial": 0,
+      "maxSerial": 9999999,
+      "rev": 8
+    },
+    {
+      "issuerPrefix": "4601234",
+      "extension": 2,
+      "nextSerial": 260,
+      "maxSerial": 999999999,
+      "rev": 8,
+      "counterpartyKind": "box",
+      "counterpartyLocked": true
+    }
+  ],
+  "boxBlockSize": 2000,
+  "palletBlockSize": 200,
+  "currentIssuerPrefix": "460068200",
+  "blockSizesRev": 1,
+  "extensions": {
+    "box": 2,
+    "pallet": 3
+  },
+  "extensionsRev": 8,
+  "extensionsLocked": false
+}

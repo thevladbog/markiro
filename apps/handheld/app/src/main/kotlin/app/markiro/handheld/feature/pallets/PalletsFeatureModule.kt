@@ -40,6 +40,7 @@ interface PalletsGateway {
     val stampAt: Flow<Long?>
 
     suspend fun refresh(): MirrorOutcome
+    suspend fun prepareIssuer(palletId: String) = Unit
 
     fun observeOpen(): Flow<PalletEntity?>
 
@@ -159,7 +160,13 @@ class PalletsRepository(
     override suspend fun remove(palletId: String, sscc: String, operatorId: String?): Boolean =
         pallets.remove(palletId, sscc, operatorId)
 
-    override suspend fun close(operatorId: String?): ClosePalletResult = pallets.close(operatorId)
+    override suspend fun prepareIssuer(palletId: String) = mirror.prepareIssuer(palletId, onlyIfEmpty = false)
+
+    override suspend fun close(operatorId: String?): ClosePalletResult {
+        val open = pallets.deviceId()?.let { db.palletDao().openWarehouse(it) }
+        if (open != null) mirror.prepareIssuer(open.palletId, onlyIfEmpty = true)
+        return pallets.close(operatorId)
+    }
 
     override suspend fun acknowledge(palletId: String) = pallets.acknowledgeRejections(palletId)
 

@@ -602,3 +602,14 @@ val MIGRATION_27_28 = object : Migration(27, 28) {
         }
     }
 }
+
+/** The next host walk refreshes old registry rows. Keep local claims and pending pallets. */
+val MIGRATION_28_29 = object : Migration(28, 29) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        val columns = db.columnsOf("box_registry")
+        if ("counterpartyId" !in columns) db.execSQL("ALTER TABLE box_registry ADD COLUMN counterpartyId TEXT")
+        if ("issuerPrefix" !in columns) db.execSQL("ALTER TABLE box_registry ADD COLUMN issuerPrefix TEXT")
+        if ("palletExtension" !in columns) db.execSQL("ALTER TABLE box_registry ADD COLUMN palletExtension INTEGER")
+        db.execSQL("DELETE FROM meta WHERE `key` = 'writeoff_registry_until' AND EXISTS (SELECT 1 FROM device_config WHERE backend = 'host')")
+    }
+}

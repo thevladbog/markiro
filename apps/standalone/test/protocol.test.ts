@@ -370,6 +370,8 @@ const RESPONSES = [
   ["pairing-code.json", pairingCodeSchema],
   ["changes-response.json", changesResponseSchema],
   ["counterparty-record.json", counterpartyRecordSchema],
+  ["counterparty-sscc-record.json", counterpartyRecordSchema],
+  ["sscc-state-counterparty.json", ssccStateSchema],
   ["employee-record.json", employeeRecordSchema],
   ["office-line.json", officeLineSchema],
   ["office-warehouse-pallets.json", officeWarehousePalletsSchema],
@@ -430,6 +432,9 @@ const REQUESTS = [
   ["office-user-update.json", officeUserUpdateSchema],
   ["password-set.json", passwordSetSchema],
   ["password-change.json", passwordChangeSchema],
+  ["counterparty-sscc-create.json", counterpartyCreateSchema],
+  ["counterparty-sscc-update.json", counterpartyUpdateSchema],
+  ["counterparty-sscc-reset.json", counterpartyUpdateSchema],
   ["counterparty-create.json", counterpartyCreateSchema],
   ["counterparty-update.json", counterpartyUpdateSchema],
   ["employee-create.json", employeeCreateSchema],
@@ -4130,4 +4135,12 @@ it("builds only two distinct SSCC digits and the organization revision", () => {
   for (const bad of [{ box: 3 }, { pallet: 10 }, { box: -1 }, { box: 2.5 }, { extra: 1 }]) {
     expect(ssccExtensionsUpdateSchema.safeParse({ ...valid, ...bad }).success).toBe(false);
   }
+});
+
+it("ignores future SSCC response fields but rejects them on writes", () => {
+  const sscc = { issuerPrefix: "4601234", box: 2, pallet: 3, future: true };
+  const record = counterpartyRecordSchema.parse(fixture("counterparty-sscc-record.json"));
+  expect(counterpartyRecordSchema.parse({ ...record, sscc })).toEqual(record);
+  const input = counterpartyCreateSchema.parse(fixture("counterparty-sscc-create.json"));
+  expect(counterpartyCreateSchema.safeParse({ ...input, sscc }).success).toBe(false);
 });

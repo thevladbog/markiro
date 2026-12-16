@@ -84,6 +84,10 @@ export function CounterDialog({
         setError("nextSerial", { type: "server", message: "office.sscc.errors.belowFloor" });
         return;
       }
+      if (error instanceof HostError && error.details.constraint === "sscc_extensions_in_use") {
+        setFailure({ kind: "alert", message: "office.counterparties.sscc.locked" });
+        return;
+      }
       const outcome = writeFailure(error, COUNTER_FIELDS);
       if (outcome.kind === "field") {
         setError(outcome.field, { type: "server", message: outcome.message });

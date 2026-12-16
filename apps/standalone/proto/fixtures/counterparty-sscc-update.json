@@ -1,0 +1,15 @@
+{
+  "name": "ООО «Северный берег»",
+  "inn": "7812345678",
+  "gln": "4601234000017",
+  "gs1Prefixes": ["4601234", "4609876"],
+  "archived": true,
+  "expectedRev": 12,
+  "sscc": {
+    "issuerPrefix": "4601234",
+    "box": 2,
+    "pallet": 3,
+    "boxNextSerial": 300,
+    "boxRev": 8
+  }
+}

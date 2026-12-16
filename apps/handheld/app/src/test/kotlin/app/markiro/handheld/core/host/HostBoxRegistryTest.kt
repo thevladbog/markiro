@@ -45,6 +45,17 @@ class HostBoxRegistryTest {
     private val lastPage = """{"until":"2026-10-08T07:30:00Z","items":[]}"""
 
     @Test
+    fun hostRegistryStoresThePalletIssuerForOfflineAssembly() = runTest {
+        val page = ok(fixtureBody("station-box-registry-issuer.json"))
+        val transport = routes("/v1/device/box-registry" to listOf(page, page))
+        assertEquals(MirrorOutcome.Ok, HostBoxRegistry(db, meta, HostApi(transport)).catchUp())
+        val box = checkNotNull(db.boxRegistryDao().bySscc("046006820000015000"))
+        assertEquals("d2b7c9e1-4f3a-4b6c-8d5e-9f0a1b2c3d4e", box.counterpartyId)
+        assertEquals("4601234", box.issuerPrefix)
+        assertEquals(3, box.palletExtension)
+    }
+
+    @Test
     fun aRegistryDeltaPagedByCursorFillsTheLocalRegistryAndMovesTheMarkOnlyAfterTheLastPage() = runTest {
         // the first answer is the guard's question about the host's epoch, then the walk: a page with a cursor, the last page
         val transport = routes("/v1/device/box-registry" to listOf(ok(fixtureBody("box-registry-page.json")), ok(fixtureBody("box-registry-page.json")), ok(lastPage)))

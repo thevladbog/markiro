@@ -922,11 +922,15 @@ pub async fn snapshot(
             height: logo.height,
             pixels_base64: logo.pixels_base64,
         });
+    let customer = crate::routes::sscc::customer_issuer(conn, counterparty_id).await?;
     Ok(ShiftSnapshot {
         sscc_extensions: if demo {
             None
         } else {
-            crate::routes::sscc::digits(conn).await?.custom()
+            match &customer {
+                Some((_, digits)) => digits.custom(),
+                None => crate::routes::sscc::digits(conn).await?.custom(),
+            }
         },
         lot_number: None,
         product: ShiftSnapshotProduct {
@@ -946,7 +950,9 @@ pub async fn snapshot(
         issuer_prefix: if demo {
             crate::demo::DEMO_PREFIX.to_owned()
         } else {
-            crate::validate::issuer_prefix(&gln).to_owned()
+            customer
+                .map(|(prefix, _)| prefix)
+                .unwrap_or_else(|| crate::validate::issuer_prefix(&gln).to_owned())
         },
         counterparty_name,
         pallet_template,

@@ -29,6 +29,8 @@ class BackendSelector(
     override suspend fun enter(shiftId: String, body: ShiftEntryRequest): ShiftDto = current().enter(shiftId, body)
     override suspend fun bundle(shiftId: String): ShiftBundleDto = current().bundle(shiftId)
     override suspend fun topUpBoxSscc(shiftId: String): BoxSsccTopUpDto = current().topUpBoxSscc(shiftId)
+    override suspend fun ensureWarehouseRange(prefix: String, extension: Int) =
+        current().ensureWarehouseRange(prefix, extension)
     override suspend fun palletBootstrap(): PalletBootstrapDto = current().palletBootstrap()
     override suspend fun boxRegistry(since: String?, until: String?, cursor: String?, limit: Int): BoxRegistryPageDto =
         current().boxRegistry(since, until, cursor, limit)

@@ -168,6 +168,10 @@ class HostBackend(
         )
     }
 
+    override suspend fun ensureWarehouseRange(prefix: String, extension: Int) {
+        calls.run { supplier.ensure(prefix, extension, pallet = true) }
+    }
+
     override suspend fun boxRegistry(since: String?, until: String?, cursor: String?, limit: Int): BoxRegistryPageDto =
         calls.run { runCatching { checkNotNull(registry) { "the box registry is not wired" }.page(since, until, cursor, limit) } }
 

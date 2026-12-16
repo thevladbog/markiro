@@ -28,7 +28,8 @@ const WRITERS: &[(&str, &str, usize)] = &[
     // A box taken apart by a disaggregation document: touches the box.
     ("disaggregation.rs", "UPDATE boxes SET", 1),
     // `registry_touch` itself.
-    ("facts/registry_touch.rs", "UPDATE boxes SET", 4),
+    // Includes refreshing warehouse issuers when counterparty settings change.
+    ("facts/registry_touch.rs", "UPDATE boxes SET", 5),
     // A unit-test fixture of the restore module, not a writer.
     ("restore.rs", "INSERT INTO boxes", 1),
 ];

@@ -87,3 +87,22 @@ pub async fn warehouse_pallet_boxes(
     .map_err(ApiError::internal)?;
     Ok(())
 }
+
+/// Refresh the warehouse issuer of existing boxes without rewriting their shift snapshots.
+pub async fn counterparty_boxes(
+    conn: &mut SqliteConnection,
+    id: &str,
+    at: &str,
+) -> Result<(), ApiError> {
+    let at = stamp(conn, at).await?;
+    sqlx::query(
+        "UPDATE boxes SET changed_at=? WHERE closed_at IS NOT NULL AND disassembled_at IS NULL \
+         AND shift_id IN (SELECT id FROM shifts WHERE counterparty_id=?)",
+    )
+    .bind(at)
+    .bind(id)
+    .execute(conn)
+    .await
+    .map_err(ApiError::internal)?;
+    Ok(())
+}

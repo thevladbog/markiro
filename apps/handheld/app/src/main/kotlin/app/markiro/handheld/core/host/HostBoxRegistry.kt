@@ -4,6 +4,7 @@ import app.markiro.handheld.core.backend.NoBackend
 import app.markiro.handheld.core.backend.StationBackend
 import app.markiro.handheld.core.network.BoxRegistryItemDto
 import app.markiro.handheld.core.network.BoxRegistryPageDto
+import app.markiro.handheld.core.network.PalletIssuerDto
 import app.markiro.handheld.core.network.host.HostApi
 import app.markiro.handheld.core.pallets.BoxRegistryMirror
 import app.markiro.handheld.core.storage.HandheldDatabase
@@ -26,6 +27,8 @@ private data class HostRegistryItem(
     val palletActive: Boolean? = null,
     val closedAt: String? = null,
     val productionDate: String? = null,
+    val counterpartyId: String? = null,
+    val palletIssuer: PalletIssuerDto? = null,
 )
 
 @Serializable
@@ -59,6 +62,7 @@ class HostBoxRegistry(private val db: HandheldDatabase, private val meta: MetaSt
                     kind = it.kind, sscc = it.sscc, updatedAt = it.updatedAt, boxId = it.boxId, productId = it.productId, bottleCount = it.bottleCount,
                     contentKeys = if (it.kind == "upsert") emptyList() else null, palletId = it.palletId, palletSscc = it.palletSscc,
                     palletActive = it.palletActive, closedAt = it.closedAt, productionDate = it.productionDate,
+                    counterpartyId = it.counterpartyId, palletIssuer = it.palletIssuer,
                 )
             },
             nextCursor = page.nextCursor,

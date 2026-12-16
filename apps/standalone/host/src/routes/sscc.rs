@@ -34,6 +34,8 @@ fn counter(
 ) -> Result<SsccCounter, ApiError> {
     let max_serial = validate::serial_capacity(&issuer_prefix) - 1;
     Ok(SsccCounter {
+        counterparty_kind: None,
+        counterparty_locked: false,
         issuer_prefix,
         extension: u8::try_from(extension).map_err(ApiError::internal)?,
         next_serial: u64::try_from(next_serial).map_err(ApiError::internal)?,
@@ -47,8 +49,18 @@ fn counter(
 async fn read_state(conn: &mut SqliteConnection) -> Result<SsccState, ApiError> {
     // The demo prefix's counters (spec 2026-10-21, decision О4) are no organization's: the
     // office neither lists nor moves them while the demo data is there.
-    let rows: Vec<(String, i64, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT issuer_prefix, extension, next_serial, rev FROM sscc_counters \
+    #[derive(sqlx::FromRow)]
+    struct CounterRow {
+        issuer_prefix: String,
+        extension: i64,
+        next_serial: i64,
+        rev: i64,
+        pallet: Option<bool>,
+        locked: Option<bool>,
+    }
+    let rows: Vec<CounterRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT issuer_prefix, extension, next_serial, rev, r.pallet, r.locked \
+         FROM sscc_counters LEFT JOIN counterparty_sscc_ranges r USING(issuer_prefix,extension) \
          WHERE {NOT_DEMO} ORDER BY issuer_prefix, extension"
     )))
     .bind(crate::demo::DEMO_PREFIX)
@@ -86,7 +98,20 @@ async fn read_state(conn: &mut SqliteConnection) -> Result<SsccState, ApiError> 
         extensions_rev: Some(rev),
         counters: rows
             .into_iter()
-            .map(|(prefix, extension, next, rev)| counter(prefix, extension, next, rev))
+            .map(|row| {
+                use markiro_proto::SsccCounterKind;
+                let mut value =
+                    counter(row.issuer_prefix, row.extension, row.next_serial, row.rev)?;
+                value.counterparty_kind = row.pallet.map(|pallet| {
+                    if pallet {
+                        SsccCounterKind::Pallet
+                    } else {
+                        SsccCounterKind::Box
+                    }
+                });
+                value.counterparty_locked = row.locked.unwrap_or(false);
+                Ok(value)
+            })
             .collect::<Result<_, _>>()?,
         box_block_size: u32::try_from(box_block_size).map_err(ApiError::internal)?,
         pallet_block_size: u32::try_from(pallet_block_size).map_err(ApiError::internal)?,
@@ -110,6 +135,29 @@ pub async fn get_sscc(
     let snapshot = read_state(&mut tx).await;
     tx.rollback().await.map_err(ApiError::internal)?;
     snapshot.map(Json)
+}
+
+pub(crate) async fn require_unlocked_counter(
+    conn: &mut SqliteConnection,
+    prefix: &str,
+    extension: u8,
+) -> Result<(), ApiError> {
+    let locked: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM counterparty_sscc_ranges \
+         WHERE issuer_prefix=? AND extension=? AND locked=1)",
+    )
+    .bind(prefix)
+    .bind(extension)
+    .fetch_one(conn)
+    .await
+    .map_err(ApiError::internal)?;
+    if locked {
+        return Err(ApiError::conflict(
+            "sscc_extensions_in_use",
+            "a customer shift is planned or active",
+        ));
+    }
+    Ok(())
 }
 
 pub async fn put_counter(
@@ -148,6 +196,7 @@ pub async fn put_counter(
         )
         .map(Json);
     }
+    require_unlocked_counter(&mut tx, &prefix, extension).await?;
     if update.next_serial < current {
         return Err(ApiError::new(
             StatusCode::CONFLICT,
@@ -292,6 +341,55 @@ pub(crate) async fn digits(conn: &mut SqliteConnection) -> Result<SsccExtensions
     Ok(SsccExtensions { box_digit, pallet })
 }
 
+/// A device requests by prefix and digit only. The same key cannot mean
+/// different block sizes at once. Nested prefixes can encode identical SSCCs.
+pub(crate) async fn check_assignment(
+    conn: &mut SqliteConnection,
+    prefix: &str,
+    pair: SsccExtensions,
+    customer: Option<&str>,
+) -> Result<(), ApiError> {
+    let conflict: bool = sqlx::query_scalar(
+        "SELECT EXISTS(
+        SELECT 1 FROM counterparty_sscc WHERE counterparty_id IS NOT ?4 AND issuer_prefix=?1
+            AND (box_extension=?3 OR pallet_extension=?2)
+        UNION ALL SELECT 1 FROM org_profile WHERE ?4 IS NOT NULL AND substr(gln,1,9)=?1
+            AND (box_extension=?3 OR pallet_extension=?2)
+        UNION ALL SELECT 1 FROM sscc_counters WHERE issuer_prefix<>?1 AND extension IN (?2,?3)
+            AND (instr(issuer_prefix,?1)=1 OR instr(?1,issuer_prefix)=1))",
+    )
+    .bind(prefix)
+    .bind(pair.box_digit)
+    .bind(pair.pallet)
+    .bind(customer)
+    .fetch_one(conn)
+    .await
+    .map_err(ApiError::internal)?;
+    if conflict {
+        return Err(ApiError::conflict(
+            "sscc_range_overlap",
+            "ambiguous SSCC prefix or digit role",
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) async fn customer_issuer(
+    conn: &mut SqliteConnection,
+    id: Option<&str>,
+) -> Result<Option<(String, SsccExtensions)>, ApiError> {
+    let Some(id) = id else { return Ok(None) };
+    let row: Option<(String, u8, u8)> = sqlx::query_as(
+        "SELECT issuer_prefix, box_extension, pallet_extension \
+         FROM counterparty_sscc WHERE counterparty_id=?",
+    )
+    .bind(id)
+    .fetch_optional(conn)
+    .await
+    .map_err(ApiError::internal)?;
+    Ok(row.map(|(prefix, box_digit, pallet)| (prefix, SsccExtensions { box_digit, pallet })))
+}
+
 /// Preserve floors when a digit returns, changes role or already occurs in imported history.
 pub(crate) async fn ensure_counters(
     conn: &mut SqliteConnection,
@@ -299,6 +397,7 @@ pub(crate) async fn ensure_counters(
     pair: SsccExtensions,
     rev: i64,
 ) -> Result<(), ApiError> {
+    check_assignment(conn, prefix, pair, None).await?;
     for (digit, is_pallet) in [(pair.box_digit, false), (pair.pallet, true)] {
         ensure_counter(conn, prefix, digit, is_pallet, rev).await?;
     }

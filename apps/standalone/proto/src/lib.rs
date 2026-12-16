@@ -1337,10 +1337,21 @@ pub struct SsccExtensionsUpdate {
     pub expected_rev: i64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SsccCounterKind {
+    Box,
+    Pallet,
+}
+
 /// One SSCC counter (`GET /v1/office/sscc`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SsccCounter {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counterparty_kind: Option<SsccCounterKind>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub counterparty_locked: bool,
     pub issuer_prefix: String,
     /// One independent serial namespace per prefix and digit.
     pub extension: u8,
@@ -1462,11 +1473,43 @@ pub struct PasswordChange {
     pub new_password: Secret,
 }
 
+/// The active assignment, independent of the floors retained in sscc_counters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CounterpartySscc {
+    pub issuer_prefix: String,
+    #[serde(rename = "box")]
+    pub box_digit: u8,
+    pub pallet: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CounterpartySsccInput {
+    pub issuer_prefix: String,
+    #[serde(rename = "box")]
+    pub box_digit: u8,
+    pub pallet: u8,
+    /// Omit a serial to resume the existing range, including after a reassignment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub box_next_serial: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pallet_next_serial: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub box_rev: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pallet_rev: Option<i64>,
+}
+
 /// A counterparty (`GET /v1/office/counterparties`): a customer of contract
 /// manufacturing. Archived instead of deleted; not in the station feed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CounterpartyRecord {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sscc: Option<CounterpartySscc>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sscc_locked: bool,
     pub id: String,
     pub name: String,
     pub inn: Option<String>,
@@ -1480,6 +1523,8 @@ pub struct CounterpartyRecord {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CounterpartyCreate {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sscc: Option<CounterpartySsccInput>,
     pub name: String,
     #[serde(default)]
     pub inn: Option<String>,
@@ -1492,6 +1537,9 @@ pub struct CounterpartyCreate {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CounterpartyUpdate {
+    /// Omission (old office) preserves the assignment. Explicit null restores organisation numbering.
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "nullable")]
+    pub sscc: Option<Option<CounterpartySsccInput>>,
     pub name: String,
     #[serde(default)]
     pub inn: Option<String>,
