@@ -15,6 +15,7 @@ test("upgrade phases are independently protected, serialized and stdin-only", ()
     "post-migration-prepare",
     "post-migration-activate",
     "healthy-forward-rollout",
+    "reconcile-healthy-edge",
   ]);
   assert.deepEqual(w.concurrency, {
     group: "timeweb-platform-production",
@@ -38,6 +39,7 @@ test("upgrade implementation and workflow select required platform contracts and
     "deploy/platform/upgrade-transport.mjs",
     "deploy/platform/host/upgrade-command-runtime.mjs",
     "deploy/platform/host/healthy-forward-rollout-runtime.mjs",
+    "deploy/platform/host/healthy-edge-reconciliation.mjs",
     ".github/workflows/upgrade-platform.yml",
     ".github/workflows/ci.yml",
     "deploy/platform/forward-ci.mjs",
