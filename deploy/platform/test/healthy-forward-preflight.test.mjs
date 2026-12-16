@@ -318,9 +318,18 @@ async function fixture(t) {
   };
 }
 
-test("preflight accepts the completed rollout as the source of the next admitted release", async (t) => {
+async function successorFixture(t, { addStandalone = false } = {}) {
   const f = await fixture(t);
   const { drift: _drift, ...input } = f.input;
+  const additions = [];
+  if (addStandalone) {
+    const policy = JSON.parse(f.candidateEnvironment.RELEASE_CATALOG_PUBLISHERS_JSON);
+    for (const pin of policy.workflows.filter((w) => w.mode === "pinned-tag"))
+      pin.workflowSha = pin.jobWorkflowSha = "b67e31fe3de45d727b502d8db6ebd6d8287f9afe";
+    additions.push(policy.workflows.pop());
+    f.candidateEnvironment.RELEASE_CATALOG_PUBLISHERS_JSON = JSON.stringify(policy);
+    await f.putEnv(input.candidateRuntime.path, f.candidateEnvironment);
+  }
   const prior = input.candidateIdentity;
   const admitted = prior.admission;
   const manifest = admitted.manifest;
@@ -377,6 +386,11 @@ test("preflight accepts the completed rollout as the source of the next admitted
     MARKIRO_API_IMAGE_DIGEST: nextApiDigest,
     MARKIRO_PLATFORM_EDGE_IMAGE_DIGEST: nextEdgeDigest,
   };
+  if (addStandalone) {
+    const policy = JSON.parse(nextEnv.RELEASE_CATALOG_PUBLISHERS_JSON);
+    policy.workflows.push(...additions);
+    nextEnv.RELEASE_CATALOG_PUBLISHERS_JSON = JSON.stringify(policy);
+  }
   await f.putEnv(input.candidateRuntime.path, nextEnv);
   const candidateMigrationProof = buildProductMigrationProof({
     productSha: nextSha,
@@ -394,8 +408,24 @@ test("preflight accepts the completed rollout as the source of the next admitted
       ...input.candidateRuntime,
       sha256: digest(await readFile(join(f.host, input.candidateRuntime.path))),
     },
-    pinnedPublisherConfig: { ...input.pinnedPublisherConfig, workflows: [] },
+    pinnedPublisherConfig: { ...input.pinnedPublisherConfig, workflows: additions },
   };
+  return { f, input, prior, manifest, admitted, containers, candidateMigrationProof, successor };
+}
+
+test("preflight binds a standalone addition to the approved successor operation", async (t) => {
+  const { f, successor, prior } = await successorFixture(t, { addStandalone: true });
+  const result = await verifyHealthyForwardPreflight(successor, f.dependencies);
+  assert.equal(result.predecessorOperationId, prior.operationId);
+  successor.pinnedPublisherConfig.workflows = [];
+  await assert.rejects(verifyHealthyForwardPreflight(successor, f.dependencies), {
+    code: "ERR_HEALTHY_FORWARD_PREFLIGHT",
+  });
+});
+
+test("preflight accepts the completed rollout as the source of the next admitted release", async (t) => {
+  const { f, input, prior, manifest, admitted, containers, candidateMigrationProof, successor } =
+    await successorFixture(t);
   const result = await verifyHealthyForwardPreflight(successor, f.dependencies);
   assert.equal(result.predecessorOperationId, prior.operationId);
   assert.equal(result.sourceSha, manifest.sourceSha);

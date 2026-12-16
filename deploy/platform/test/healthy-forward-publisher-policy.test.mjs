@@ -199,3 +199,77 @@ test("a verified successor may retain the complete publisher configuration uncha
     refusal,
   );
 });
+
+const pairedSha = "b67e31fe3de45d727b502d8db6ebd6d8287f9afe";
+
+function pendingStandalone() {
+  const { before, after, manifest, approved } = fixtures();
+  for (const pin of approved.workflows) pin.workflowSha = pin.jobWorkflowSha = pairedSha;
+  const [handheld, standalone] = approved.workflows;
+  const policy = (workflows) => JSON.stringify({ ...identity, workflows });
+  before.RELEASE_CATALOG_PUBLISHERS_JSON = policy([legacy, handheld]);
+  after.RELEASE_CATALOG_PUBLISHERS_JSON = policy([legacy, handheld, standalone]);
+  approved.workflows = [standalone];
+  return { before, after, manifest, approved, handheld, standalone, policy };
+}
+
+test("a successor can add just the missing standalone v1 publisher alongside handheld v1", () => {
+  const { before, after, manifest, approved } = pendingStandalone();
+  assert.doesNotThrow(() =>
+    validateHealthyForwardPublisherDelta(before, after, manifest, approved, {
+      allowUnchanged: true,
+    }),
+  );
+});
+
+test("successor admission is explicit, append-only and bound to the reviewed pair", () => {
+  const { before, after, manifest, approved, handheld, standalone, policy } = pendingStandalone();
+  const refused = (current, candidate, pins) =>
+    assert.throws(
+      () =>
+        validateHealthyForwardPublisherDelta(
+          { ...before, RELEASE_CATALOG_PUBLISHERS_JSON: policy(current) },
+          { ...after, RELEASE_CATALOG_PUBLISHERS_JSON: policy(candidate) },
+          manifest,
+          { ...approved, workflows: pins },
+          { allowUnchanged: true },
+        ),
+      { code: "ERR_HEALTHY_FORWARD_PUBLISHER_DELTA" },
+    );
+  const live = [legacy, handheld];
+  const next = [...live, standalone];
+  refused(live, next, []);
+  refused(live, live, [standalone]);
+  refused(live, [legacy, standalone], [standalone]);
+  refused(live, [handheld, legacy, standalone], [standalone]);
+  refused([legacy], [legacy, standalone], [standalone]);
+  refused([legacy, standalone], [legacy, standalone, handheld], [handheld]);
+  refused(next, next, [standalone]);
+  const v2 = standalone.workflowRef.replace(/-v1$/u, "-v2");
+  const otherTag = { ...standalone, workflowRef: v2, jobWorkflowRef: v2 };
+  refused([...live, otherTag], [...live, otherTag, standalone], [standalone]);
+  for (const pin of [
+    otherTag,
+    { ...standalone, workflowSha: "e".repeat(40), jobWorkflowSha: "e".repeat(40) },
+    { ...standalone, jobWorkflowSha: "e".repeat(40) },
+    {
+      ...standalone,
+      subject: "repo:thevladbog@2/markiro@1:environment:standalone-stable-publisher",
+    },
+    { ...standalone, extra: true },
+  ])
+    refused(live, [...live, pin], [pin]);
+  const other = { ...handheld, workflowSha: "e".repeat(40), jobWorkflowSha: "e".repeat(40) };
+  refused([legacy, other], [legacy, other, standalone], [standalone]);
+  assert.throws(
+    () =>
+      validateHealthyForwardPublisherDelta(
+        before,
+        { ...after, RELEASE_CATALOG_WRITERS_ENABLED: "false" },
+        manifest,
+        approved,
+        { allowUnchanged: true },
+      ),
+    { code: "ERR_HEALTHY_FORWARD_PUBLISHER_DELTA" },
+  );
+});
