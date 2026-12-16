@@ -119,6 +119,26 @@ describe("«Обзор» with several devices on a line (plan 2b)", () => {
     expect(within(attention).getAllByText(/Станция линии 1: нет связи/)).toHaveLength(1);
   });
 
+  it("keeps the office-only close action and the station link when the catalog fails", async () => {
+    const session = overviewSession();
+    const waiting: OfficeShift = {
+      ...RUNNING,
+      participants: [
+        participant({ state: "left", leftAt: agoIso(15 * MIN) }),
+        { ...PARTICIPANT_B, state: "closed", closedBy: "device", closedAt: agoIso(5 * MIN) },
+      ],
+    };
+    session.api.listProducts.mockRejectedValue(new Error("unavailable"));
+    session.api.listShifts.mockResolvedValue([waiting]);
+    session.api.getShift.mockResolvedValue(waiting);
+    renderOffice(session);
+    await screen.findByText("Не удалось загрузить товары для расчёта выпуска");
+    const action = await screen.findByRole("button", { name: /Станции: Смена OCT26-004 ждёт/ });
+    fireEvent.click(action);
+    const dialog = await screen.findByRole("dialog", { name: "Смена OCT26-004" });
+    expect(await within(dialog).findByRole("region", { name: "Станции смены" })).toBeTruthy();
+  });
+
   it("asks for the reason of a shift closed without one, and goes to its card", async () => {
     renderOffice(overviewSession());
     const attention = await screen.findByRole("region", { name: "Требует внимания" });

@@ -322,10 +322,12 @@ export interface AttentionItem {
 
 export interface AttentionInput {
   /** The unreviewed conflicts; `oldestDetectedAt` only when every one of them is on the page read. */
-  conflicts: { total: number; oldestDetectedAt: string | null } | null;
+  conflicts: { total: number; oldestDetectedAt: string | null; cachedAt?: string | null } | null;
   /** `null` for a role that cannot read devices, or while they are not read. */
   devices: readonly DeviceRecord[] | null;
   backups: BackupState | null;
+  /** A cached backup snapshot still reports a restore hold but cannot measure clock skew. */
+  backupsCachedAt?: string | null;
   license: OfficeLicense | null;
   settings: ExportSettings | null;
   idleLines: readonly { lineName: string; shiftId: string; minutes: number }[];
@@ -367,8 +369,16 @@ export function attentionItems(input: AttentionInput): AttentionItem[] {
       severity: "err",
       titleKey: "office.overview.attention.conflicts.title",
       titleValues: { count: conflicts.total },
-      detailKey: age === null ? null : "office.overview.attention.conflicts.oldest",
-      detailValues: age === null ? {} : { unit: age.unit, count: age.count },
+      detailKey: conflicts.cachedAt
+        ? "office.overview.attention.cached"
+        : age === null
+          ? null
+          : "office.overview.attention.conflicts.oldest",
+      detailValues: conflicts.cachedAt
+        ? { time: conflicts.cachedAt }
+        : age === null
+          ? {}
+          : { unit: age.unit, count: age.count },
       to: "/conflicts",
       actionKey: "office.overview.attention.conflicts.action",
     });
@@ -463,8 +473,8 @@ export function attentionItems(input: AttentionInput): AttentionItem[] {
         severity: warningTone(warning) === "error" ? "err" : "warn",
         titleKey: `office.overview.attention.backup.${warning.kind}`,
         titleValues: {},
-        detailKey: null,
-        detailValues: {},
+        detailKey: input.backupsCachedAt ? "office.overview.attention.cached" : null,
+        detailValues: input.backupsCachedAt ? { time: input.backupsCachedAt } : {},
         to: "/backups",
         actionKey: "office.overview.attention.backup.action",
       });
@@ -487,11 +497,11 @@ export function attentionItems(input: AttentionInput): AttentionItem[] {
       });
     }
   }
-  const skew = clockSkewMs(
-    input.backups?.now ?? new Date(input.nowMs).toISOString(),
-    input.pcNowMs,
-  );
-  if (input.backups !== null && Math.abs(skew) > CLOCK_SKEW_MS) {
+  const skew =
+    input.backups === null || input.backupsCachedAt
+      ? null
+      : clockSkewMs(input.backups.now, input.pcNowMs);
+  if (skew !== null && Math.abs(skew) > CLOCK_SKEW_MS) {
     items.push({
       id: "clock",
       kind: "clock_skew",

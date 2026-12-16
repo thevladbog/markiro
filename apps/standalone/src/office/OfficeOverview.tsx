@@ -11,6 +11,7 @@ import { LineDialog } from "./lines/LineDialog.js";
 import { ShiftCreateDrawer } from "./shifts/ShiftEditor.js";
 import { BlockError } from "./overview/blocks.js";
 import { useCan } from "./access.js";
+import { formatWhen } from "./backups/backup-format.js";
 import { backupWarnings } from "./backups/backup-warnings.js";
 import { useBackupTime } from "./backups/backup-time.js";
 import { BackupWarnings } from "./backups/BackupWarnings.js";
@@ -90,20 +91,19 @@ export function OfficeOverview() {
     () => answer.filter((shift) => inOverviewPeriod(shift, today)),
     [answer, today],
   );
-  // The demo shifts (spec 2026-10-21) are no production: the day's figures, the chart, the line
-  // table and the first steps leave them out. The schedule still includes every shift.
-  const shifts = useMemo(
-    () => (data.products.data ? withoutDemo(allShifts, data.products.data) : NO_SHIFTS),
-    [allShifts, data.products.data],
-  );
-  // A missing catalog prevents computing output, but does not clear the host's
-  // outstanding reasons. The wizard summary can still identify its demo product.
-  const owingReason = useMemo(() => {
+  // A catalog failure must not hide a shift that the office needs to close or
+  // explain. The wizard summary can still identify the demo product.
+  const { alertShifts, owingReason } = useMemo(() => {
     const candidates = data.products.data
       ? withoutDemo(answer, data.products.data)
       : answer.filter((shift) => shift.productId !== demo.data?.productId);
-    return reasonMissingShifts(candidates);
-  }, [answer, data.products.data, demo.data?.productId]);
+    return {
+      alertShifts: candidates.filter((shift) => inOverviewPeriod(shift, today)),
+      owingReason: reasonMissingShifts(candidates),
+    };
+  }, [answer, data.products.data, demo.data?.productId, today]);
+  // Production totals and setup require a verified catalog (spec 2026-10-21).
+  const shifts = data.products.data ? alertShifts : NO_SHIFTS;
   const shiftsState = blockState(data.shifts);
   const productionState = blockState(data.shifts, data.products);
   const linesState = blockState(data.lines);
@@ -115,8 +115,16 @@ export function OfficeOverview() {
     [admin, data.devices.data],
   );
   const cards = useMemo(
-    () => lineCards(shifts, data.lines.data ?? [], data.products.data ?? [], nowMs, today, revoked),
-    [shifts, data.lines.data, data.products.data, nowMs, today, revoked],
+    () =>
+      lineCards(
+        alertShifts,
+        data.lines.data ?? [],
+        data.products.data ?? [],
+        nowMs,
+        today,
+        revoked,
+      ),
+    [alertShifts, data.lines.data, data.products.data, nowMs, today, revoked],
   );
 
   const sources = [data.conflicts, data.backups, data.license, ...(admin ? [data.devices] : [])];
@@ -124,22 +132,29 @@ export function OfficeOverview() {
   const stale = data.hostDown || data.shifts.isRefetchError;
   const hasClock = !data.hostDown && hostNowMs(data.backups) !== null;
   const live = !stale && hasClock;
-  const conflictsPage = data.conflicts.isSuccess ? data.conflicts.data : undefined;
+  const conflictsPage = data.conflicts.data;
+  const conflictsCached = data.hostDown || data.conflicts.isRefetchError;
+  const readAt = (ms: number) => formatWhen(new Date(ms).toISOString(), zone);
   const items = attentionItems({
     conflicts:
       conflictsPage === undefined
         ? null
         : {
             total: conflictsPage.total,
+            cachedAt: conflictsCached ? readAt(data.conflicts.dataUpdatedAt) : null,
             oldestDetectedAt:
-              hasClock && conflictsPage.pageCount === 1 && conflictsPage.items.length > 0
+              !conflictsCached &&
+              hasClock &&
+              conflictsPage.pageCount === 1 &&
+              conflictsPage.items.length > 0
                 ? (conflictsPage.items
                     .map((conflict) => conflict.detectedAt)
                     .sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null)
                 : null,
           },
     devices: admin && hasClock && data.devices.isSuccess ? data.devices.data : null,
-    backups: hasClock ? (data.backups.data ?? null) : null,
+    backups: data.backups.data ?? null,
+    backupsCachedAt: !hasClock && data.backups.data ? readAt(data.backups.dataUpdatedAt) : null,
     license: data.license.data ?? null,
     settings: settings.data ?? null,
     idleLines: live
@@ -152,9 +167,9 @@ export function OfficeOverview() {
           }))
       : [],
     silentParticipants: live
-      ? silentParticipants(shifts, data.lines.data ?? [], nowMs, revoked)
+      ? silentParticipants(alertShifts, data.lines.data ?? [], nowMs, revoked)
       : [],
-    waitingShifts: waitingOnAbsentDevices(shifts, revoked),
+    waitingShifts: waitingOnAbsentDevices(alertShifts, revoked),
     reasonMissing: owingReason,
     nowMs,
     pcNowMs: Date.now(),

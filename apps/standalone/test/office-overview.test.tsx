@@ -518,6 +518,59 @@ describe("«Обзор» of the office", () => {
     expect(screen.getByRole("button", { name: "Повторить" })).toBeTruthy();
   });
 
+  it("retains a known conflict backlog and action until a successful refresh clears it", async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    vi.setSystemTime(NOW);
+    const session = overviewSession();
+    renderOffice(session);
+    const name = /Разобрать: Расхождения ждут разбора: 3/;
+    await screen.findByRole("button", { name });
+    session.api.listConflicts.mockRejectedValue(new Error("unavailable"));
+    await advanceToNextPoll();
+    await screen.findByText("Не удалось загрузить расхождения");
+    const row = screen.getByRole("button", { name }).closest("li");
+    if (!row) throw new Error("missing conflict warning");
+    expect(within(row).getByText(/Данные на .*12:00/)).toBeTruthy();
+    expect(screen.queryByText("Расхождений нет")).toBeNull();
+    session.api.listConflicts.mockResolvedValue({ items: [], page: 1, pageCount: 1, total: 0 });
+    fireEvent.click(screen.getByRole("button", { name: "Повторить" }));
+    await screen.findByText("Расхождений нет");
+    expect(screen.queryByRole("button", { name })).toBeNull();
+  });
+
+  it("retains the last known restore hold without comparing a cached host clock to the PC", async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    vi.setSystemTime(NOW);
+    const session = overviewSession();
+    session.api.getBackups.mockResolvedValue({
+      ...HEALTHY_BACKUPS,
+      now: NOW.toISOString(),
+      restoreHold: {
+        since: agoIso(20 * MIN),
+        epoch: "5d2c8e1a-7b3f-4c9d-a0e1-2f3a4b5c6d7e",
+        stations: [],
+      },
+    });
+    renderOffice(session);
+    const name = /Копии: Станции ждут возврата данных после восстановления/;
+    await screen.findByRole("button", { name });
+    session.api.getBackups.mockRejectedValue(new Error("unavailable"));
+    vi.setSystemTime(NOW.getTime() + 7 * MIN);
+    await advanceToNextPoll();
+    await screen.findByText("Не удалось загрузить часть сведений");
+    const row = screen.getByRole("button", { name }).closest("li");
+    if (!row) throw new Error("missing restore hold");
+    expect(within(row).getByText(/Данные на .*12:00/)).toBeTruthy();
+    expect(screen.queryByText(/Часы ПК и хоста/)).toBeNull();
+    expect(screen.queryByText(/Станция склада: нет связи/)).toBeNull();
+    session.api.getBackups.mockResolvedValue({ ...HEALTHY_BACKUPS, now: new Date().toISOString() });
+    await advanceToNextPoll();
+    await waitFor(() => expect(screen.queryByRole("button", { name })).toBeNull());
+    expect(screen.queryByText("Не удалось загрузить часть сведений")).toBeNull();
+  });
+
   it("uses an open shift without claiming a pace or an interruption when the host clock is unavailable", async () => {
     const session = overviewSession();
     session.api.getBackups.mockRejectedValue(new Error("clock unavailable"));
