@@ -85,9 +85,7 @@ WITH documents AS (
                    o.received_count >= o.quantity OR o.expires_at IS NULL OR julianday(o.report_due_at) <= julianday(o.expires_at)
                ) THEN 'application'
                WHEN o.received_count < o.quantity AND o.expires_at IS NOT NULL THEN 'receive'
-               WHEN o.received_count >= o.quantity AND o.payment_type = 1
-                   AND o.product_group IN ('milk','chemistry','beer','nabeer','antiseptic','bio','wheelchairs',
-                                           'water','petfood','conserve','vegetableoil','vetpharma','seafood','softdrinks') THEN 'none'
+               WHEN o.received_count >= o.quantity AND o.payment_type = 1 THEN 'none'
                ELSE 'unknown'
            END,
            o.buffer_status, o.received_count, o.quantity, NULL, NULL

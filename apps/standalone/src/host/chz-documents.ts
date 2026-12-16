@@ -196,26 +196,7 @@ export function chzOrderDeadline(order: ChzOrder): {
   if (canReceive && order.expiresAt !== null) {
     return { kind: "receive", expiresAt: order.expiresAt };
   }
-  if (
-    !canReceive &&
-    order.paymentType === 1 &&
-    [
-      "milk",
-      "chemistry",
-      "beer",
-      "nabeer",
-      "antiseptic",
-      "bio",
-      "wheelchairs",
-      "water",
-      "petfood",
-      "conserve",
-      "vegetableoil",
-      "vetpharma",
-      "seafood",
-      "softdrinks",
-    ].includes(order.productGroup)
-  ) {
+  if (!canReceive && order.paymentType === 1) {
     return { kind: "none", expiresAt: null };
   }
   return { kind: "unknown", expiresAt: null };

@@ -2,7 +2,11 @@ pub mod printing;
 
 use std::collections::HashSet;
 
-use axum::{extract::State, Json};
+use axum::{
+    extract::State,
+    http::{HeaderMap, StatusCode},
+    Json,
+};
 use markiro_proto::chz_orders::rules::{unit_rules, Verification};
 use markiro_proto::chz_orders::{
     BufferStatus, CodesPage, CodesRow, Event, Format, Options, Order, OrderStatus, ReceiptDeadline,
@@ -148,14 +152,41 @@ async fn profile(conn: &mut SqliteConnection, id: Uuid) -> Result<Profile, ApiEr
     })
 }
 
+// The office schema predating this capability requires a numeric paymentType.
+// Refuse incompatible operations before mutation, including retries, without
+// locking older stations out of unrelated work on the same host.
+fn check_payment_compatibility(
+    headers: &HeaderMap,
+    has_payment_type: bool,
+) -> Result<(), ApiError> {
+    if has_payment_type
+        || headers
+            .get(markiro_proto::chz_orders::NULLABLE_PAYMENT_HEADER)
+            .is_some_and(|value| value == "1")
+    {
+        return Ok(());
+    }
+    Err(ApiError::new(
+        StatusCode::BAD_REQUEST,
+        markiro_proto::codes::PROTOCOL_UNSUPPORTED,
+        "Update the office application to work with orders without a payment type",
+    )
+    .with_details(
+        json!({"requiredCapability":"chz-orders-nullable-payment", "updateRequired":true}),
+    ))
+}
+
 pub async fn options(
     State(state): State<AppState>,
     context: OfficeContext,
+    headers: HeaderMap,
     ApiPath(id): ApiPath<Uuid>,
 ) -> Result<Json<Options>, ApiError> {
     context.require_admin()?;
     let mut conn = state.pool.acquire().await.map_err(ApiError::internal)?;
-    Ok(Json(profile(&mut conn, id).await?.options))
+    let options = profile(&mut conn, id).await?.options;
+    check_payment_compatibility(&headers, options.payment_selectable)?;
+    Ok(Json(options))
 }
 
 #[derive(sqlx::FromRow)]
@@ -270,12 +301,15 @@ async fn read(
 pub async fn get(
     State(state): State<AppState>,
     context: OfficeContext,
+    headers: HeaderMap,
     ApiPath(id): ApiPath<Uuid>,
 ) -> Result<Json<Order>, ApiError> {
     context.require_admin()?;
     let mut tx = state.pool.begin().await.map_err(ApiError::internal)?;
     let site = Site::read(&mut tx).await?;
-    Ok(Json(read(&mut tx, &id.to_string(), &site).await?.0))
+    let (order, _) = read(&mut tx, &id.to_string(), &site).await?;
+    check_payment_compatibility(&headers, order.payment_type.is_some())?;
+    Ok(Json(order))
 }
 
 // GS1 AI encodable character set 82. The country prefix in the emitted serial
@@ -327,6 +361,7 @@ fn validate_request(request: &Reserve, options: &Options) -> Result<(), ApiError
 pub async fn reserve(
     State(state): State<AppState>,
     context: OfficeContext,
+    headers: HeaderMap,
     ApiJson(request): ApiJson<Reserve>,
 ) -> Result<Json<Order>, ApiError> {
     context.require_admin()?;
@@ -348,10 +383,12 @@ pub async fn reserve(
         {
             return Err(conflict("chz_order_request"));
         }
+        check_payment_compatibility(&headers, existing.payment_type.is_some())?;
         return Ok(Json(view(&mut tx, existing, &site).await?));
     }
     site.require_writable(&mut tx).await?;
     let profile = profile(&mut tx, request.product_id).await?;
+    check_payment_compatibility(&headers, profile.options.payment_selectable)?;
     validate_request(&request, &profile.options)?;
     let at = format_timestamp(state.clock.now());
     sqlx::query(
@@ -393,6 +430,7 @@ pub async fn reserve(
 pub async fn cancel_reserve(
     State(state): State<AppState>,
     context: OfficeContext,
+    headers: HeaderMap,
     ApiPath(id): ApiPath<Uuid>,
 ) -> Result<Json<Order>, ApiError> {
     context.require_admin()?;
@@ -401,6 +439,7 @@ pub async fn cancel_reserve(
     let site = Site::read(&mut tx).await?;
     let id = id.to_string();
     let (order, restored) = read(&mut tx, &id, &site).await?;
+    check_payment_compatibility(&headers, order.payment_type.is_some())?;
     if order.status == OrderStatus::Cancelled {
         return Ok(Json(order));
     }
@@ -483,6 +522,7 @@ async fn record_audit(
 pub async fn transition(
     State(state): State<AppState>,
     context: OfficeContext,
+    headers: HeaderMap,
     ApiPath(id): ApiPath<Uuid>,
     ApiJson(event): ApiJson<Event>,
 ) -> Result<Json<Transition>, ApiError> {
@@ -496,6 +536,7 @@ pub async fn transition(
     site.require_writable(&mut tx).await?;
     let id = id.to_string();
     let (mut order, restored) = read(&mut tx, &id, &site).await?;
+    check_payment_compatibility(&headers, order.payment_type.is_some())?;
     let now = state.clock.now();
     let change = apply(&mut tx, &site, &id, &order, restored, event, now).await?;
     if let Some((event, outcome, details)) = change.audit {

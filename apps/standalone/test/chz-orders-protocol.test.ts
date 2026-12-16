@@ -61,6 +61,16 @@ describe("СУЗ wire contract", () => {
       status: "complete",
     });
     expect(chzOrderDeadline(beer)).toEqual({ kind: "none", expiresAt: null });
+    expect(chzOrderDeadline({ ...beer, productGroup: "sweets", templateId: 66 })).toEqual({
+      kind: "none",
+      expiresAt: null,
+    });
+    expect(
+      chzOrderDeadline({ ...beer, productGroup: "frozen", templateId: 83, paymentType: null }),
+    ).toEqual({
+      kind: "unknown",
+      expiresAt: null,
+    });
     expect(chzOrderDeadline({ ...beer, paymentType: 2 })).toEqual({
       kind: "unknown",
       expiresAt: null,

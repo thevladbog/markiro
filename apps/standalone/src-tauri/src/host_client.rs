@@ -172,6 +172,13 @@ impl PinnedClient {
             .client
             .request(method, format!("{}{path}", self.address))
             .header(PROTOCOL_HEADER, PROTOCOL_VERSION.to_string());
+        // Both the webview and native СУЗ operations use this transport.
+        let route = path.split('?').next().unwrap_or(path);
+        if credentials.office_token.is_some()
+            && (route == "/v1/office/chz-orders" || route.starts_with("/v1/office/chz-orders/"))
+        {
+            request = request.header(markiro_proto::chz_orders::NULLABLE_PAYMENT_HEADER, "1");
+        }
         if let Some(limit) = limit {
             request = request.timeout(limit);
         }
@@ -605,6 +612,50 @@ mod tests {
             bounded_body(response).await.map(|body| body.len()),
             Some(1000)
         );
+    }
+
+    #[tokio::test]
+    async fn office_advertises_nullable_payment_only_on_order_requests() {
+        use wiremock::{matchers::method, Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        let client = PinnedClient {
+            client: reqwest::Client::new(),
+            address: server.uri(),
+        };
+        for path in [
+            "/v1/office/chz-orders",
+            "/v1/office/chz-orders/options/id",
+            "/v1/office/chz-orders/id",
+            "/v1/office/org",
+        ] {
+            client
+                .send(
+                    "GET",
+                    path,
+                    None,
+                    Credentials {
+                        office_token: Some("synthetic"),
+                        ..Credentials::default()
+                    },
+                )
+                .await
+                .unwrap();
+        }
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 4);
+        for req in &requests[..3] {
+            assert_eq!(
+                req.headers.get("x-markiro-chz-nullable-payment").unwrap(),
+                "1"
+            );
+        }
+        assert!(!requests[3]
+            .headers
+            .contains_key("x-markiro-chz-nullable-payment"));
     }
 
     #[test]

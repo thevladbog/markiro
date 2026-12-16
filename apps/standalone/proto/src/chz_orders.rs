@@ -6,6 +6,10 @@ use uuid::Uuid;
 
 pub use super::chz_aggregation::Environment;
 
+/// An office opts into orders without an explicit payment type by sending
+/// this header with value "1". Old offices still receive numeric orders.
+pub const NULLABLE_PAYMENT_HEADER: &str = "x-markiro-chz-nullable-payment";
+
 pub const MAX_ORDER_CODES: u32 = 150_000;
 pub const MAX_BLOCK_CODES: u32 = 1_000;
 

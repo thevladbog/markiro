@@ -25,14 +25,121 @@ fn draft(id: Uuid, product: &str) -> Value {
     })
 }
 
+async fn current_office(
+    admin: &Admin,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let builder = support::app::with_session(request(method, path), &admin.key, &admin.token)
+        .header("x-markiro-chz-nullable-payment", "1");
+    let request = match body {
+        Some(body) => support::app::json(builder, body),
+        None => empty(builder),
+    };
+    admin.app.send(request).await
+}
+
+#[tokio::test]
+async fn legacy_offices_read_numeric_orders_but_must_update_before_using_nullable_payment() {
+    let admin = admin().await;
+    let (old_path, old) = seed(&admin).await;
+    assert_eq!(
+        admin.call("GET", &old_path, None).await,
+        (StatusCode::OK, old.clone())
+    );
+    assert_eq!(
+        admin.call("DELETE", &old_path, None).await.0,
+        StatusCode::OK
+    );
+    let product = old["productId"].as_str().unwrap();
+    sqlx::query("UPDATE products SET chz_group_code=2 WHERE id=?")
+        .bind(product)
+        .execute(&admin.app.state.pool)
+        .await
+        .unwrap();
+    let mut body = draft(Uuid::new_v4(), product);
+    body["templateId"] = json!(1);
+    body["paymentType"] = Value::Null;
+    body["serialNumbers"] = json!([]);
+    let path = format!("{COLLECTION}/{}", body["id"].as_str().unwrap());
+    let refused = |(status, reply): (StatusCode, Value)| {
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(reply["error"]["code"], "protocol_unsupported");
+        assert_eq!(reply["error"]["details"]["updateRequired"], true);
+    };
+    refused(
+        admin
+            .call("GET", &format!("{COLLECTION}/options/{product}"), None)
+            .await,
+    );
+    refused(admin.call("POST", COLLECTION, Some(body.clone())).await);
+    assert_eq!(
+        admin.call("GET", &path, None).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let order = post(&admin, COLLECTION, body.clone(), StatusCode::OK).await;
+    assert_eq!(order["paymentType"], Value::Null);
+    refused(admin.call("POST", COLLECTION, Some(body)).await);
+    refused(admin.call("GET", &path, None).await);
+    refused(
+        admin
+            .call(
+                "POST",
+                &path,
+                Some(json!({"kind":"beginSend","epoch":order["epoch"],"attemptId":Uuid::new_v4()})),
+            )
+            .await,
+    );
+    refused(admin.call("DELETE", &path, None).await);
+    assert_eq!(get(&admin, &path).await, order);
+    assert_eq!(
+        current_office(&admin, "DELETE", &path, None).await.0,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn registry_distinguishes_paid_sweets_from_an_unspecified_payment_type() {
+    let admin = admin().await;
+    let product = shift_setup(&admin).await.product;
+    for (group, template, payment, kind) in [
+        ("sweets", 66, Some(1), "none"),
+        ("frozen", 83, None, "unknown"),
+    ] {
+        sqlx::query("UPDATE products SET chz_group_code=(SELECT code FROM chz_product_groups WHERE alias=?) WHERE id=?")
+            .bind(group).bind(&product).execute(&admin.app.state.pool).await.unwrap();
+        let id = Uuid::new_v4();
+        let mut body = draft(id, &product);
+        body["templateId"] = json!(template);
+        body["paymentType"] = json!(payment);
+        body["serialNumbers"] = json!([]);
+        let order = post(&admin, COLLECTION, body, StatusCode::OK).await;
+        let path = format!("{COLLECTION}/{id}");
+        let save = start_two_code_receipt(&admin, &path, &order).await;
+        let codes = [RAW, RAW_2]
+            .map(|raw| raw.replace("ABC", if payment.is_some() { "ABC" } else { "XYZ" }));
+        post(&admin, &path, save(json!(codes)), StatusCode::OK).await;
+        let list = get(&admin, "/v1/office/chz-documents?type=order").await;
+        let row = list["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == order["id"])
+            .unwrap();
+        assert_eq!(row["expiryKind"], kind);
+        assert!(row["expiresAt"].is_null());
+    }
+}
+
 async fn get(admin: &Admin, path: &str) -> Value {
-    let (status, body) = admin.call("GET", path, None).await;
+    let (status, body) = current_office(admin, "GET", path, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     body
 }
 
 async fn post(admin: &Admin, path: &str, body: Value, expected: StatusCode) -> Value {
-    let (status, body) = admin.call("POST", path, Some(body)).await;
+    let (status, body) = current_office(admin, "POST", path, Some(body)).await;
     assert_eq!(status, expected, "{body}");
     body
 }
@@ -311,7 +418,7 @@ async fn long_serials_fit_a_single_supported_order() {
     request["serialNumbers"] = json!((0..quantity)
         .map(|i| format!("{i:019}"))
         .collect::<Vec<_>>());
-    let (status, order) = admin.call("POST", COLLECTION, Some(request)).await;
+    let (status, order) = current_office(&admin, "POST", COLLECTION, Some(request)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         order["serialNumbers"].as_array().unwrap().len(),
