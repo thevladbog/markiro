@@ -49,6 +49,8 @@ export interface HostStatusDotProps {
   sync: SyncState | null;
   /** Office headers may collapse a healthy link to its accessible dot. */
   compactWhenHealthy?: boolean;
+  /** Successful reference sync, when the caller groups it with the host's details. */
+  syncSummary?: string | null;
 }
 
 /**
@@ -58,7 +60,12 @@ export interface HostStatusDotProps {
  * sync, records not accepted). Escape or a press outside closes it. A hidden
  * live region says a change of state to a screen reader, as the chip did.
  */
-export function HostStatusDot({ status, sync, compactWhenHealthy = false }: HostStatusDotProps) {
+export function HostStatusDot({
+  status,
+  sync,
+  compactWhenHealthy = false,
+  syncSummary,
+}: HostStatusDotProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -120,6 +127,7 @@ export function HostStatusDot({ status, sync, compactWhenHealthy = false }: Host
       {open && (
         <div className="host-dot__panel" id={panelId} role="region" aria-label={label}>
           <HostStatusLine status={status} sync={sync} />
+          {syncSummary && <span>{syncSummary}</span>}
         </div>
       )}
     </div>

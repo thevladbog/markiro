@@ -21,18 +21,16 @@ export interface BlockErrorProps {
   title: string;
   error: unknown;
   onRetry: () => void;
-  /** The error beside the title in one row (the strip), or centred under it (the chart). */
-  layout?: "row" | "center";
 }
 
 /**
  * One block that did not load: what it is, the host's reason (its code, as every error of the
  * office names it) and «Повторить»; the other blocks stand untouched.
  */
-export function BlockError({ title, error, onRetry, layout = "row" }: BlockErrorProps) {
+export function BlockError({ title, error, onRetry }: BlockErrorProps) {
   const { t } = useTranslation();
   return (
-    <div className={`ov-error ov-error--${layout}`} role="group" aria-label={title}>
+    <div className="ov-error" role="group" aria-label={title}>
       <OverviewIcon name="alertCircle" size={24} className="ov-error__icon" />
       <div className="ov-error__text">
         <strong>{title}</strong>

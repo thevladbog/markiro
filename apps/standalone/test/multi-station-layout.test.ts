@@ -59,10 +59,10 @@ describe("the multi-station office's own rules", () => {
     }
   });
 
-  it("keeps the line cards' dense spacing, so the extra row costs one line and a 4 px gap in a low window", () => {
-    const dense = declarations(overview, ".ov-line", DENSE);
-    expect(dense).toContain("gap: var(--sp-1)");
-    expect(dense).toContain("padding: var(--sp-3) var(--sp-4)");
+  it("keeps station counts within the line cell in a low window", () => {
+    const dense = declarations(overview, ".ov-line th", DENSE);
+    expect(dense).toContain("padding-block: var(--sp-1)");
+    expect(declarations(overview, ".ov-line__stations", null)).toContain("gap: var(--sp-1)");
   });
 });
 

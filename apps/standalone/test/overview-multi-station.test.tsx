@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DeviceRecord, OfficeLine, OfficeShift } from "../src/host/protocol.js";
@@ -103,7 +103,7 @@ describe("«Обзор» with several devices on a line (plan 2b)", () => {
   it("says on a line's card how many of its devices are at work, and says nothing on a line of one", async () => {
     renderOffice(overviewSession());
     const lines = await screen.findByRole("region", { name: "Линии" });
-    const card = await within(lines).findByRole("article", { name: "Линия 2" });
+    const card = await within(lines).findByRole("row", { name: /Линия 2/ });
     expect(within(card).getByText("станций в смене: 2 из 3")).toBeTruthy();
     expect(within(lines).getAllByText(/станций в смене/)).toHaveLength(1);
   });
@@ -117,6 +117,26 @@ describe("«Обзор» with several devices on a line (plan 2b)", () => {
     expect(within(row).getByText("Станция линии 1: нет связи 19 мин")).toBeTruthy();
     expect(row.className).toContain("ov-attn__row--warn");
     expect(within(attention).getAllByText(/Станция линии 1: нет связи/)).toHaveLength(1);
+  });
+
+  it("keeps the office-only close action and the station link when the catalog fails", async () => {
+    const session = overviewSession();
+    const waiting: OfficeShift = {
+      ...RUNNING,
+      participants: [
+        participant({ state: "left", leftAt: agoIso(15 * MIN) }),
+        { ...PARTICIPANT_B, state: "closed", closedBy: "device", closedAt: agoIso(5 * MIN) },
+      ],
+    };
+    session.api.listProducts.mockRejectedValue(new Error("unavailable"));
+    session.api.listShifts.mockResolvedValue([waiting]);
+    session.api.getShift.mockResolvedValue(waiting);
+    renderOffice(session);
+    await screen.findByText("Не удалось загрузить товары для расчёта выпуска");
+    const action = await screen.findByRole("button", { name: /Станции: Смена OCT26-004 ждёт/ });
+    fireEvent.click(action);
+    const dialog = await screen.findByRole("dialog", { name: "Смена OCT26-004" });
+    expect(await within(dialog).findByRole("region", { name: "Станции смены" })).toBeTruthy();
   });
 
   it("asks for the reason of a shift closed without one, and goes to its card", async () => {
@@ -165,14 +185,23 @@ describe("a shift closed without its reason long ago (spec §12.9: the request s
     });
   });
 
+  it("keeps the host's missing-reason warning when products are unavailable", async () => {
+    const session = overviewSession();
+    session.api.listShifts.mockResolvedValue([OLD]);
+    session.api.listProducts.mockRejectedValue(new Error("unavailable"));
+    renderOffice(session);
+    await screen.findByText("Не удалось загрузить товары для расчёта выпуска");
+    expect(await screen.findByRole("button", { name: /Указать: Смена OCT26-003/ })).toBeTruthy();
+  });
+
   it("leaves it out of the line cards: it is no shift of the Overview's days", async () => {
     const session = overviewSession();
     session.api.listShifts.mockResolvedValue([OLD]);
     renderOffice(session);
     const lines = await screen.findByRole("region", { name: "Линии" });
-    await within(lines).findByRole("article", { name: "Линия 2" });
+    const row = await within(lines).findByRole("row", { name: /Линия 2/ });
     await screen.findByText("Смена OCT26-003 закрыта без причины");
-    expect(within(lines).queryByText(/Последняя: OCT26-003/)).toBeNull();
+    expect(within(row).queryByRole("link", { name: /OCT26-003/ })).toBeNull();
   });
 });
 
@@ -204,7 +233,9 @@ describe("the silent mark follows the Overview's own clock (the host's time, rea
 
     // The host's clock moves on by two minutes with the next poll; nothing else changed.
     session.api.getBackups.mockResolvedValue(backupsAt(new Date(NOW.getTime() + 2 * MIN)));
-    await vi.advanceTimersByTimeAsync(31_000);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(31_000);
+    });
     await waitFor(() => expect(screen.getByText(/Станция линии 1: нет связи 11 мин/)).toBeTruthy());
   });
 });

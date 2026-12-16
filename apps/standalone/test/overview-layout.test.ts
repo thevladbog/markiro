@@ -44,34 +44,24 @@ function media(query: string): string {
 const COMPACT = "(max-height: 799px), (max-width: 1365px)";
 
 describe("the overview's layout rules", () => {
-  it("is two columns, the side one 400 px, as tall as the window leaves it and never shorter than its content", () => {
+  it("keeps the line table full width, with a single scroll area for the page", () => {
     const page = rule(".office-shell__content > .ov-page");
     expect(page).toContain("display: grid");
-    expect(page).toContain("grid-template-columns: minmax(0, 1fr) 400px");
-    // `1 0 auto`: it fills a tall window and scrolls the shell's own page in a low one.
     expect(page).toContain("flex: 1 0 auto");
+    expect(rule(".ov-lines__table")).toContain("width: 100%");
+    expect(rule(".ov-lines__table")).toContain("table-layout: fixed");
+    expect(rule(".ov-line__link::after")).toContain("inset: 0");
+    expect(rule(".ov-line:focus-within")).toContain("var(--focus-ring)");
   });
 
-  it("lets the chart take the room that is left, between a floor and the content", () => {
-    expect(rule(".ov-main")).toContain("grid-template-rows: auto minmax(220px, 1fr) auto");
-    expect(rule(".ov-side")).toContain("grid-template-rows: minmax(0, 1fr) auto auto");
-  });
-
-  it("becomes one column in a narrow window", () => {
+  it("stacks daily and weekly figures on narrow screens and keeps every step visible", () => {
     expect(media("(max-width: 1099px)")).toContain("grid-template-columns: minmax(0, 1fr)");
-  });
-
-  it("is denser in a low or narrow window: less padding, three rows of attention, and the shell's page padding is cut so 690 px needs no scroll", () => {
-    const dense = media(COMPACT);
-    expect(dense).toMatch(/\.ov-attn__row\s*\{[^}]*min-height: 48px/);
-    expect(dense).toMatch(/nth-child\(n \+ 4\)[^{]*\{[^}]*display: none/);
-    expect(media("(max-height: 799px)")).toMatch(
-      /office-shell__content:has\(> \.ov-page\)\s*\{[^}]*padding-block: var\(--sp-4\)/,
-    );
+    expect(css).not.toMatch(/nth-child\(n\s*\+[^}]*display: none/);
+    expect(media(COMPACT)).toContain("padding-block: var(--sp-2)");
   });
 
   it("keeps every target at 40 px or more, in the dense layout too", () => {
-    const selectors = [".ov-days__link", ".ov-sys__link", ".ov-line__link", ".ov-panel__link"];
+    const selectors = [".ov-sys__link", ".ov-line__link", ".ov-panel__link"];
     const dense = media(COMPACT);
     for (const selector of selectors) {
       const min = /min-height: (\d+)px/.exec(rule(selector))?.[1];
@@ -98,11 +88,9 @@ describe("the overview's layout rules", () => {
   it("tells the series apart by form: today a solid bar, the days before an outlined one", () => {
     expect(rule(".ov-chart__bar")).toContain("border: 2px solid var(--fg-3)");
     expect(rule(".ov-chart__bar--today")).toContain("background: var(--ok-solid)");
-    expect(rule(".ov-chart__swatch--past")).toContain("border: 2px solid var(--fg-3)");
-    expect(rule(".ov-chart__swatch--today")).toContain("background: var(--ok-solid)");
     // Today's label is also marked by a bar under it and a heavier weight, never colour alone.
     expect(rule(".ov-chart__label--today")).toContain("font-weight: 700");
-    expect(rule(".ov-chart__label--today::after")).toContain("height: 3px");
+    expect(rule(".ov-chart__label--today")).toContain("text-decoration: underline");
   });
 
   it("hides the table of the chart's view from the eye without removing it from the page", () => {
