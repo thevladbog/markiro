@@ -454,6 +454,27 @@ async fn all_catalog_groups_have_order_rules_or_an_explicit_refusal() {
 }
 
 #[tokio::test]
+async fn reserve_checks_the_current_admin_role_before_reading_any_body() {
+    let admin = admin().await;
+    sqlx::query("UPDATE office_users SET role = 'technologist' WHERE id = ?")
+        .bind(&admin.id)
+        .execute(&admin.app.state.pool)
+        .await
+        .unwrap();
+
+    let unread = futures_util::stream::poll_fn::<std::io::Result<&str>, _>(|_| {
+        panic!("a non-admin order body must not be read")
+    });
+    let req = support::app::with_session(request("POST", COLLECTION), &admin.key, &admin.token)
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from_stream(unread))
+        .unwrap();
+    let (status, error) = admin.app.send(req).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(error["error"]["code"], "forbidden");
+}
+
+#[tokio::test]
 async fn long_serials_fit_a_single_supported_order() {
     let admin = admin().await;
     let product = shift_setup(&admin).await.product;

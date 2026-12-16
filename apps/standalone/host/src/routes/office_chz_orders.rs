@@ -3,7 +3,7 @@ pub mod printing;
 use std::collections::HashSet;
 
 use axum::{
-    extract::State,
+    extract::{FromRequest, Request, State},
     http::{HeaderMap, StatusCode},
     Json,
 };
@@ -367,9 +367,12 @@ pub async fn reserve(
     State(state): State<AppState>,
     context: OfficeContext,
     headers: HeaderMap,
-    ApiJson(request): ApiJson<Reserve>,
+    request: Request,
 ) -> Result<Json<Order>, ApiError> {
+    // A batch of custom serials can be several MiB. Check the role before
+    // buffering the body and recheck it under the write lock below.
     context.require_admin()?;
+    let ApiJson(request) = ApiJson::<Reserve>::from_request(request, &state).await?;
     let mut tx = begin_write(&state.pool).await.map_err(ApiError::internal)?;
     context.require_admin_in(&mut tx).await?;
     let site = Site::read(&mut tx).await?;
