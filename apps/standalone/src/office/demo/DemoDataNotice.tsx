@@ -4,8 +4,8 @@ import { useTranslation } from "react-i18next";
 
 import { Alert, Button } from "@markiro/ui";
 
+import type { DemoDataSummary } from "../../host/protocol.js";
 import { useCan } from "../access.js";
-import { officeKeys, useOfficeQuery } from "../office-query.js";
 import { DeleteDemoDataDialog } from "./DeleteDemoDataDialog.js";
 
 /**
@@ -13,11 +13,10 @@ import { DeleteDemoDataDialog } from "./DeleteDemoDataDialog.js";
  * out of the documents for ГИС МТ and the reports, and, for an administrator, «Удалить
  * демо-данные». Nothing is shown when there is no demo data or it could not be read.
  */
-export function DemoDataNotice() {
+export function DemoDataNotice({ summary }: { summary: DemoDataSummary | undefined }) {
   const { t } = useTranslation();
   const client = useQueryClient();
   const admin = useCan("manageDemoData");
-  const demo = useOfficeQuery(officeKeys.demoData, (api, token) => api.getDemoData(token));
   const [asking, setAsking] = useState(false);
   const [removed, setRemoved] = useState(false);
 
@@ -28,7 +27,7 @@ export function DemoDataNotice() {
       </Alert>
     );
   }
-  if (!demo.isSuccess || !demo.data.present) return null;
+  if (!summary?.present) return null;
   const deleted = () => {
     setAsking(false);
     setRemoved(true);
@@ -53,7 +52,7 @@ export function DemoDataNotice() {
       </Alert>
       {asking && (
         <DeleteDemoDataDialog
-          summary={demo.data}
+          summary={summary}
           onClose={() => setAsking(false)}
           onDeleted={deleted}
         />

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { HostError } from "../src/host/client.js";
@@ -330,6 +330,31 @@ describe("«Обзор» of the office", () => {
     expect(await screen.findByRole("heading", { name: "Конфликты", level: 1 })).toBeTruthy();
   });
 
+  it("keeps the warning dialog open when polling clears the list and respects dismissal on the next poll", async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    vi.setSystemTime(NOW);
+    const session = overviewSession();
+    const silent = Array.from({ length: 5 }, (_, i) =>
+      device({ id: String(i), name: `Станция ${i + 1}`, lastSeenAt: agoIso(47 * MIN) }),
+    );
+    session.api.listDevices.mockResolvedValue(silent);
+    session.api.listConflicts.mockResolvedValue({ items: [], page: 1, pageCount: 1, total: 0 });
+    session.api.listShifts.mockResolvedValue([YESTERDAY]);
+    renderOffice(session);
+    fireEvent.click(await screen.findByRole("button", { name: "Все (5)" }));
+    const dialog = await screen.findByRole("dialog", { name: "Всё, что требует внимания" });
+    session.api.listDevices.mockResolvedValue([]);
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(await within(dialog).findByText("Сейчас нет предупреждений")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Закрыть" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    session.api.listDevices.mockResolvedValue(silent.slice(0, 1));
+    await vi.advanceTimersByTimeAsync(31_000);
+    await screen.findByText(/Станция 1: нет связи/);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("says the system is fine in one line when nothing needs a person, and keeps the steady state in its own panel", async () => {
     const session = overviewSession();
     session.api.listConflicts.mockResolvedValue({ items: [], page: 1, pageCount: 1, total: 0 });
@@ -506,6 +531,9 @@ describe("«Обзор» of the office", () => {
     await screen.findByText("Не удалось загрузить товары для расчёта выпуска");
     expect(screen.queryByRole("group", { name: "Показатели за сутки" })).toBeNull();
     expect(screen.queryByText("18 420")).toBeNull();
+    const shifts = await screen.findByRole("region", { name: "Смены" });
+    expect(await within(shifts).findByText("1 в плане")).toBeTruthy();
+    expect(within(shifts).getByText("2 открыты")).toBeTruthy();
     expect(
       within(panel("Требует внимания")).getByRole("button", { name: /Разобрать/ }),
     ).toBeTruthy();
@@ -530,13 +558,23 @@ describe("«Обзор» of the office", () => {
     session.api.listLines.mockResolvedValue([]);
     session.api.listProducts.mockResolvedValue([]);
     session.api.listDevices.mockResolvedValue([]);
-    session.api.listConflicts.mockResolvedValue({ items: [], page: 1, pageCount: 1, total: 0 });
+    session.api.listConflicts
+      .mockRejectedValueOnce(new Error("unavailable"))
+      .mockResolvedValue({ items: [], page: 1, pageCount: 1, total: 0 });
     renderOffice(session);
     const steps = await screen.findByRole("region", { name: "Первые шаги" });
     expect(within(steps).getByText("1 из 5")).toBeTruthy();
     expect(within(steps).getAllByRole("listitem")).toHaveLength(5);
     expect(screen.queryByRole("img", { name: /Выпуск/ })).toBeNull();
     expect(screen.queryByRole("group", { name: "Показатели за сутки" })).toBeNull();
+    // A retry can still be reading the old line list when the first line is saved.
+    let finishRead: () => void = () => undefined;
+    const pending = new Promise<[]>((resolve) => {
+      finishRead = () => resolve([]);
+    });
+    session.api.listLines.mockReturnValueOnce(pending);
+    fireEvent.click(await screen.findByRole("button", { name: "Повторить" }));
+    await waitFor(() => expect(session.api.listLines).toHaveBeenCalledTimes(2));
     fireEvent.click(within(steps).getByRole("button", { name: "Добавить линию" }));
     const modal = await screen.findByRole("dialog", { name: "Новая линия" });
     session.api.createLine.mockResolvedValue(LINE_2);
@@ -545,6 +583,13 @@ describe("«Обзор» of the office", () => {
     });
     fireEvent.click(within(modal).getByRole("button", { name: "Добавить" }));
     expect(await within(steps).findByText("2 из 5")).toBeTruthy();
+    await act(async () => {
+      finishRead();
+      await pending;
+      // Let the query notify its observers.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(within(steps).getByText("2 из 5")).toBeTruthy();
     expect(within(steps).getByRole("button", { name: "Устройства" })).toBeTruthy();
     expect(session.api.createLine).toHaveBeenCalledTimes(1);
     expect(session.api.createPairingCode).not.toHaveBeenCalled();
@@ -725,6 +770,26 @@ describe("the demo data on «Обзор» (spec 2026-10-21)", () => {
   afterEach(() => {
     vi.useRealTimers();
     window.innerWidth = 1024;
+  });
+
+  it("uses the demo summary to exclude a known demo reminder when the catalog fails", async () => {
+    const session = overviewSession();
+    session.api.listProducts.mockRejectedValue(new Error("unavailable"));
+    session.api.getDemoData.mockResolvedValue(DEMO);
+    session.api.listShifts.mockResolvedValue([
+      { ...YESTERDAY, productId: MILK.id, closeReasonMissing: true },
+      {
+        ...YESTERDAY,
+        id: IDLE.id,
+        number: "DEMO-001",
+        productId: WATER.id,
+        closeReasonMissing: true,
+      },
+    ]);
+    renderOffice(session);
+    await screen.findByText("Не удалось загрузить товары для расчёта выпуска");
+    await screen.findByRole("button", { name: /Указать: Смена OCT26-003/ });
+    expect(screen.queryByRole("button", { name: /Указать: Смена DEMO-001/ })).toBeNull();
   });
 
   it("leaves a demo shift out of the day's figures", async () => {

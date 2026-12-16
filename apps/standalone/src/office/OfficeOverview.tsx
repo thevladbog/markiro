@@ -68,7 +68,11 @@ export function OfficeOverview() {
   }, [notice, noticeId]);
   const storeLine = useStoreRecord<OfficeLine>(officeKeys.lines);
   const queryClient = useQueryClient();
-  const refreshShifts = () => void queryClient.invalidateQueries({ queryKey: officeKeys.shifts });
+  const refreshShifts = () => {
+    // Invalidation alone can reuse a first read that started before the save.
+    const lists = { queryKey: officeKeys.shifts };
+    void queryClient.cancelQueries(lists).then(() => queryClient.invalidateQueries(lists));
+  };
   const plan = () => {
     setNotice(null);
     setDialog("shift");
@@ -76,6 +80,7 @@ export function OfficeOverview() {
   const settings = useOfficeQuery(officeKeys.exportSettings, (api, token) =>
     api.getExportSettings(token),
   );
+  const demo = useOfficeQuery(officeKeys.demoData, (api, token) => api.getDemoData(token));
   const { admin, zone, today, nowMs } = data;
 
   const answer = data.shifts.data ?? NO_SHIFTS;
@@ -91,11 +96,16 @@ export function OfficeOverview() {
     () => (data.products.data ? withoutDemo(allShifts, data.products.data) : NO_SHIFTS),
     [allShifts, data.products.data],
   );
-  const owingReason = useMemo(
-    () => (data.products.data ? reasonMissingShifts(withoutDemo(answer, data.products.data)) : []),
-    [answer, data.products.data],
-  );
-  const shiftsState = blockState(data.shifts, data.products);
+  // A missing catalog prevents computing output, but does not clear the host's
+  // outstanding reasons. The wizard summary can still identify its demo product.
+  const owingReason = useMemo(() => {
+    const candidates = data.products.data
+      ? withoutDemo(answer, data.products.data)
+      : answer.filter((shift) => shift.productId !== demo.data?.productId);
+    return reasonMissingShifts(candidates);
+  }, [answer, data.products.data, demo.data?.productId]);
+  const shiftsState = blockState(data.shifts);
+  const productionState = blockState(data.shifts, data.products);
   const linesState = blockState(data.lines);
   const days = useMemo(() => recentDays(shifts, today, 7), [shifts, today]);
   const todayFigures = dayFigures(shifts, today);
@@ -153,7 +163,15 @@ export function OfficeOverview() {
 
   const retry = data.refetchAll;
   const asOf = zoneClock(new Date(data.updatedAt || Date.now()), zone);
-  const loading = shiftsState === "loading";
+  const loading = productionState === "loading";
+  const schedule = (
+    <ShiftsPanel
+      loading={shiftsState === "loading"}
+      stale={stale}
+      today={shiftDayRow(allShifts, today, true)}
+      tomorrow={shiftDayRow(allShifts, data.tomorrow, false)}
+    />
+  );
   const steps = firstSteps({
     org: data.org.data ?? null,
     lines: data.lines.data ?? [],
@@ -165,7 +183,7 @@ export function OfficeOverview() {
   // A quiet week alone cannot distinguish a new installation from an established site.
   const setup =
     canEdit &&
-    shiftsState === "ready" &&
+    productionState === "ready" &&
     data.lines.isSuccess &&
     !stale &&
     shifts.length === 0 &&
@@ -214,7 +232,7 @@ export function OfficeOverview() {
       */}
       <div className="backup-alerts" aria-live="polite">
         <OverviewLicense />
-        <DemoDataNotice />
+        <DemoDataNotice summary={demo.isSuccess ? demo.data : undefined} />
         <OverviewBackups />
         {admin && <HostAddressNotice />}
       </div>
@@ -254,18 +272,21 @@ export function OfficeOverview() {
           items={items}
           onRetry={retry}
         />
-        {shiftsState === "error" ? (
-          !data.hostDown && (
-            <BlockError
-              title={t(
-                data.shifts.isError
-                  ? "office.overview.shifts.errorTitle"
-                  : "office.overview.shifts.productError",
-              )}
-              error={data.shifts.error ?? data.products.error}
-              onRetry={retry}
-            />
-          )
+        {productionState === "error" ? (
+          <>
+            {!data.hostDown && (
+              <BlockError
+                title={t(
+                  shiftsState === "error"
+                    ? "office.overview.shifts.errorTitle"
+                    : "office.overview.shifts.productError",
+                )}
+                error={shiftsState === "error" ? data.shifts.error : data.products.error}
+                onRetry={retry}
+              />
+            )}
+            {shiftsState !== "error" && schedule}
+          </>
         ) : setup ? (
           <FirstSteps
             steps={steps}
@@ -292,12 +313,7 @@ export function OfficeOverview() {
                 <KpiStrip loading={loading} today={todayFigures} asOf={asOf.hm} />
                 <OutputChart loading={loading} days={days} asOf={asOf.hm} />
               </div>
-              <ShiftsPanel
-                loading={loading}
-                stale={stale}
-                today={shiftDayRow(allShifts, today, true)}
-                tomorrow={shiftDayRow(allShifts, data.tomorrow, false)}
-              />
+              {schedule}
             </div>
           </>
         )}
@@ -323,7 +339,10 @@ export function OfficeOverview() {
           mode={{ kind: "create" }}
           onClose={() => setDialog(null)}
           onSaved={(line) => {
-            storeLine(line);
+            // A retry that still sees the old list must not undo the saved line.
+            void queryClient
+              .cancelQueries({ queryKey: officeKeys.lines })
+              .then(() => storeLine(line));
             setDialog(null);
             setNotice(t("office.lines.created", { name: line.name }));
           }}

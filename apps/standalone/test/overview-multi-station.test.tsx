@@ -165,14 +165,23 @@ describe("a shift closed without its reason long ago (spec §12.9: the request s
     });
   });
 
+  it("keeps the host's missing-reason warning when products are unavailable", async () => {
+    const session = overviewSession();
+    session.api.listShifts.mockResolvedValue([OLD]);
+    session.api.listProducts.mockRejectedValue(new Error("unavailable"));
+    renderOffice(session);
+    await screen.findByText("Не удалось загрузить товары для расчёта выпуска");
+    expect(await screen.findByRole("button", { name: /Указать: Смена OCT26-003/ })).toBeTruthy();
+  });
+
   it("leaves it out of the line cards: it is no shift of the Overview's days", async () => {
     const session = overviewSession();
     session.api.listShifts.mockResolvedValue([OLD]);
     renderOffice(session);
     const lines = await screen.findByRole("region", { name: "Линии" });
-    await within(lines).findByRole("row", { name: /Линия 2/ });
+    const row = await within(lines).findByRole("row", { name: /Линия 2/ });
     await screen.findByText("Смена OCT26-003 закрыта без причины");
-    expect(within(lines).queryByText(/Последняя: OCT26-003/)).toBeNull();
+    expect(within(row).queryByRole("link", { name: /OCT26-003/ })).toBeNull();
   });
 });
 

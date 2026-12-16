@@ -70,7 +70,7 @@ export function AttentionPanel({ items, loading, failure, onRetry }: AttentionPa
   const { t } = useTranslation();
   const navigate = useNavigate();
   const [all, setAll] = useState(false);
-  if (!items.length && !failure && !loading) return null;
+  if (!all && !items.length && !failure && !loading) return null;
   const go = (to: string) => {
     setAll(false);
     void navigate(to);
@@ -103,11 +103,19 @@ export function AttentionPanel({ items, loading, failure, onRetry }: AttentionPa
         closeLabel={t("office.overview.attention.close")}
         width={560}
       >
-        <ul className="ov-attn__list ov-attn__list--modal">
-          {items.map((item) => (
-            <AttentionRow key={item.id} item={item} onGo={go} />
-          ))}
-        </ul>
+        {items.length > 0 ? (
+          <ul className="ov-attn__list ov-attn__list--modal">
+            {items.map((item) => (
+              <AttentionRow key={item.id} item={item} onGo={go} />
+            ))}
+          </ul>
+        ) : failure ? (
+          <BlockError {...failure} onRetry={onRetry} />
+        ) : loading ? (
+          <Skel className="ov-skel--line" />
+        ) : (
+          <p role="status">{t("office.overview.attention.empty")}</p>
+        )}
       </Modal>
     </section>
   );

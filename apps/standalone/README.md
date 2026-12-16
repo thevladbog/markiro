@@ -7,12 +7,16 @@ changes: [AGENTS.md](AGENTS.md).
 
 ## Office overview
 
-«Обзор» lists exceptions first, then all lines in name order. Select a row
-to open its current shift, the next planned shift, or the latest closed
-shift in the overview period. «Нет данных» means that the host has received
-no new facts for more than ten minutes. Check the shift and its stations
-before concluding that production has stopped. If the shift list cannot be
-refreshed, the overview marks the last successful read and hides forecasts.
+«Обзор» lists exceptions first, then all lines in name order. Each line
+links to its current shift, next planned shift or latest closed shift,
+in that order. Only shifts with a planned date from six days ago through
+tomorrow (inclusive) qualify. A line with no matching shift has no link.
+Open «Смены» for other dates.
+
+«Нет данных» means that the host has received no new facts for more
+than ten minutes. Check the shift and its stations before concluding that
+production has stopped. If the shift list cannot be refreshed, the
+overview marks the last successful read and hides forecasts.
 
 Daily output uses the shift's planned date. Units count accepted codes for
 validation shifts and units in closed boxes for other shifts. The weekly
