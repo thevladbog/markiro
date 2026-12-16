@@ -70,6 +70,50 @@ function fixture(lots: readonly (string | null)[] = []) {
 }
 
 describe("warehouse pallet assembly", () => {
+  it("waits for complete, consistent issuer data and burns nothing across a partial update", async () => {
+    const { db, store, load } = fixture();
+    await load();
+    const update = db.prepare(
+      "UPDATE pallet_registry_boxes SET payload=json_set(payload,'$.counterpartyId',?,'$.palletIssuer',json(?)) WHERE sscc=?",
+    );
+    const issuer = { issuerPrefix: "4601234", extension: 3 };
+    update.run(HOST_ID, JSON.stringify(issuer), FIRST);
+    update.run(HOST_ID, JSON.stringify(issuer), SECOND);
+    const added = await store().add(FIRST);
+    if (added.kind !== "added") throw new Error(added.kind);
+    await expect(store().add(SECOND)).resolves.toMatchObject({ kind: "added" });
+    const close = () => store().close(added.pallet.id, PREFIX, template.spec);
+    update.run(HOST_ID, JSON.stringify({ ...issuer, extension: 4 }), SECOND);
+    await expect(close()).resolves.toEqual({ kind: "registry_required" });
+    db.prepare(
+      "UPDATE pallet_registry_boxes SET payload=json_remove(payload,'$.palletIssuer') WHERE sscc=?",
+    ).run(SECOND);
+    await expect(close()).resolves.toEqual({ kind: "registry_required" });
+    db.prepare("DELETE FROM pallet_registry_boxes WHERE sscc=?").run(FIRST);
+    await expect(close()).resolves.toEqual({ kind: "registry_required" });
+    expect(db.prepare("SELECT next_serial FROM floor_sscc_blocks").get()?.["next_serial"]).toBe(40);
+    await load();
+    await expect(close()).resolves.toMatchObject({
+      kind: "closed",
+      pallet: { sscc: buildSscc(1, PREFIX, 40) },
+    });
+  });
+  it("rolls back a close if the registry changes between issuer selection and serial spend", async () => {
+    const { db, local, store, load } = fixture();
+    await load();
+    const added = await store().add(FIRST);
+    if (added.kind !== "added") throw new Error(added.kind);
+    const commit = local.transaction.bind(local);
+    vi.spyOn(local, "transaction").mockImplementationOnce(async (statements) => {
+      db.prepare("DELETE FROM pallet_registry_boxes WHERE sscc=?").run(FIRST);
+      return commit(statements);
+    });
+    await expect(store().close(added.pallet.id, PREFIX, template.spec)).resolves.toEqual({
+      kind: "stale",
+    });
+    expect(db.prepare("SELECT next_serial FROM floor_sscc_blocks").get()?.["next_serial"]).toBe(40);
+    expect((await store().read()).open?.id).toBe(added.pallet.id);
+  });
   it.each([true, false])(
     "selects the issuer by all current box owners (same = %s)",
     async (same) => {
@@ -77,12 +121,12 @@ describe("warehouse pallet assembly", () => {
       await load();
       const issuerPrefix = "4601234";
       const setOwner = db.prepare(
-        "UPDATE pallet_registry_boxes SET payload=json_set(payload,'$.palletIssuer',json(?)) WHERE sscc=?",
+        "UPDATE pallet_registry_boxes SET payload=json_set(payload,'$.counterpartyId',?,'$.palletIssuer',json(?)) WHERE sscc=?",
       );
       for (const sscc of [FIRST, SECOND]) {
         setOwner.run(
+          same || sscc === FIRST ? HOST_ID : DEVICE_ID,
           JSON.stringify({
-            counterpartyId: same || sscc === FIRST ? HOST_ID : DEVICE_ID,
             issuerPrefix,
             extension: 3,
           }),

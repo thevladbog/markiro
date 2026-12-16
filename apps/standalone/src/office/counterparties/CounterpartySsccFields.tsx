@@ -57,7 +57,17 @@ export function useCounterpartySscc(record: CounterpartyRecord | null, gln: stri
     const exhausted = validPrefix && min > max;
     const invalid = !/^\d+$/.test(value) || number < min || number > max;
     if (!digitValid || (invalid && !exhausted)) changed = true;
-    if (!digitValid || invalid || (counter?.counterpartyLocked && number !== min)) valid = false;
+    const unchangedExhausted =
+      exhausted &&
+      old?.issuerPrefix === prefix &&
+      old[kind] === draft[kind] &&
+      edits[key] === undefined;
+    if (
+      !digitValid ||
+      (invalid && !unchangedExhausted) ||
+      (counter?.counterpartyLocked && number !== min)
+    )
+      valid = false;
     if (number !== min) {
       changed = true;
       draft[box ? "boxNextSerial" : "palletNextSerial"] = number;

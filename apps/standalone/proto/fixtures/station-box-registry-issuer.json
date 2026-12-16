@@ -13,8 +13,8 @@
       "productionDate": "2026-10-08",
       "shiftNumber": "OCT26-001",
       "lotNumber": "0042Бк07A",
+      "counterpartyId": "d2b7c9e1-4f3a-4b6c-8d5e-9f0a1b2c3d4e",
       "palletIssuer": {
-        "counterpartyId": "d2b7c9e1-4f3a-4b6c-8d5e-9f0a1b2c3d4e",
         "issuerPrefix": "4601234",
         "extension": 3
       }

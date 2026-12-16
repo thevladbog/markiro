@@ -260,10 +260,12 @@ it("requires replacement of a corrected label whose old barcode still matches", 
 
 it("requests a missing customer block and finishes a capacity-one pallet on the first scan", async () => {
   const at = await station(1, true);
-  const owner = { counterpartyId: PAIRING.hostId, issuerPrefix: "4601234", extension: 3 };
+  const owner = { issuerPrefix: "4601234", extension: 3 };
   at.db
-    .prepare("UPDATE pallet_registry_boxes SET payload=json_set(payload,'$.palletIssuer',json(?))")
-    .run(JSON.stringify(owner));
+    .prepare(
+      "UPDATE pallet_registry_boxes SET payload=json_set(payload,'$.counterpartyId',?,'$.palletIssuer',json(?))",
+    )
+    .run(PAIRING.hostId, JSON.stringify(owner));
   const onTopUp = vi
     .fn(async () => undefined)
     .mockImplementationOnce(async () => {

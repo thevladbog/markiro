@@ -574,6 +574,20 @@ async fn counterparty_sscc_follows_the_shift_and_only_locks_its_owner() {
     plan["counterpartyId"] = cp["id"].clone();
     let shift = plan_shift(&admin, plan).await;
     let device = |m, path: &str| with_device(request(m, path), &admin.key);
+    let reservation = |digit: u8| {
+        json!({
+            "requestId": uuid::Uuid::new_v4().to_string(), "issuerPrefix":"4601234", "extension":digit
+        })
+    };
+    let boxes = reservation(2);
+    // A configured assignment alone does not entitle an idle device to reserve either range.
+    for request in [boxes.clone(), reservation(3)] {
+        let (status, err) = admin
+            .app
+            .send(body(device("POST", "/v1/device/sscc/blocks"), request))
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{err}");
+    }
     for active in [false, true] {
         let (_, list) = admin.call("GET", "/v1/office/counterparties", None).await;
         assert_eq!(list[0]["ssccLocked"], true);
@@ -653,8 +667,11 @@ async fn counterparty_sscc_follows_the_shift_and_only_locks_its_owner() {
             .0,
         StatusCode::OK
     );
-    for (digit, first, last) in [(2, 260, 2259), (3, 80, 279)] {
-        let (status,block)=admin.app.send(body(device("POST","/v1/device/sscc/blocks"),json!({"requestId":uuid::Uuid::new_v4().to_string(),"issuerPrefix":"4601234","extension":digit}))).await;
+    for (request, first, last) in [(boxes.clone(), 260, 2259), (reservation(3), 80, 279)] {
+        let (status, block) = admin
+            .app
+            .send(body(device("POST", "/v1/device/sscc/blocks"), request))
+            .await;
         assert_eq!(status, StatusCode::OK, "{block}");
         assert_eq!(
             (block["fromSerial"].clone(), block["toSerial"].clone()),
@@ -663,6 +680,20 @@ async fn counterparty_sscc_follows_the_shift_and_only_locks_its_owner() {
     }
     support::app::close_from_office(&admin, shift["id"].as_str().unwrap(), "Завершение работы")
         .await;
+    let (status, replay) = admin
+        .app
+        .send(body(device("POST", "/v1/device/sscc/blocks"), boxes))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{replay}");
+    assert_eq!(replay["fromSerial"], 260);
+    let (status, _) = admin
+        .app
+        .send(body(
+            device("POST", "/v1/device/sscc/blocks"),
+            reservation(2),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, saved) = admin.call("PUT", &path, Some(original)).await;
     assert_eq!(status, StatusCode::OK, "{saved}");
     assert_eq!(saved["sscc"]["box"], 4);

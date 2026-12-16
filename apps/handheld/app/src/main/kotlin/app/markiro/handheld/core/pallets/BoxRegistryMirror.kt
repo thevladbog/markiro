@@ -157,7 +157,7 @@ class BoxRegistryMirror(
         // of its own (any palletId), at which point the claim is settled either way.
         val localPalletId = if (item.palletId != null) null else existing?.localPalletId
         return BoxRegistryEntity(
-            counterpartyId = item.palletIssuer?.counterpartyId, issuerPrefix = item.palletIssuer?.issuerPrefix,
+            counterpartyId = item.counterpartyId, issuerPrefix = item.palletIssuer?.issuerPrefix,
             palletExtension = item.palletIssuer?.extension,
             sscc = item.sscc, boxId = boxId, productId = productId, bottleCount = bottleCount,
             contentKeysJson = Json.encodeToString(KEYS, contentKeys), updatedAt = item.updatedAt,

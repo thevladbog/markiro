@@ -55,8 +55,12 @@ const palletRow = z.object({
   cancelled: z.number().int(),
   sync_state: z.enum(["pending", "accepted", "rejected"]),
 });
+// json_extract with two paths distinguishes a missing row (SQL NULL) from
+// a known site box ([null,null]). Compare the same evidence at serial spend.
+const ORIGIN = "json_extract(r.payload, '$.counterpartyId', '$.palletIssuer')";
+const originSchema = z.tuple([z.uuid().nullable(), palletIssuerSchema.nullable()]);
 const memberRow = z.object({
-  issuer: z.string().nullable(),
+  origin: z.string().nullable(),
   sscc: z.string(),
   shiftNumber: z.string().nullable(),
   productionDate: z.string().nullable(),
@@ -64,6 +68,24 @@ const memberRow = z.object({
   itemCount: z.number().int().nonnegative(),
   syncState: z.enum(["pending", "accepted"]),
 });
+function resolveIssuer(boxes: z.infer<typeof memberRow>[]) {
+  const owners = new Map<string | null, z.infer<typeof palletIssuerSchema> | null>();
+  for (const { origin } of boxes) {
+    if (origin === null) return undefined;
+    const [id, issuer] = originSchema.parse(JSON.parse(origin));
+    if (issuer && !id) return undefined;
+    const previous = owners.get(id);
+    if (
+      previous !== undefined &&
+      (previous?.issuerPrefix !== issuer?.issuerPrefix || previous?.extension !== issuer?.extension)
+    )
+      return undefined;
+    owners.set(id, issuer);
+  }
+  // undefined defers closure. null means confirmed site numbering.
+  return owners.size === 1 ? owners.values().next().value : null;
+}
+
 const conflictRow = z.object({
   palletId: z.string(),
   palletSscc: z.string().nullable(),
@@ -126,10 +148,10 @@ export function createPalletAssemblyStore(context: PalletAssemblyContext): Palle
   const unblocked = async () =>
     (await local.query(`SELECT 1 AS n WHERE ${NOT_BLOCKED}`, owner, ownerRow)).length > 0;
 
-  async function toPallet(row: z.infer<typeof palletRow>): Promise<PalletAssemblyPallet> {
+  async function readMembers(row: z.infer<typeof palletRow>) {
     const boxes = await local.query(
       "SELECT m.sscc, m.shift_number AS shiftNumber, m.production_date AS productionDate, m.lot_number AS lotNumber, " +
-        "json_extract(r.payload, '$.palletIssuer') AS issuer, m.item_count AS itemCount, coalesce(o.outcome, 'pending') AS syncState FROM pallet_assembly_members m " +
+        `${ORIGIN} AS origin, m.item_count AS itemCount, coalesce(o.outcome, 'pending') AS syncState FROM pallet_assembly_members m ` +
         "JOIN pallet_assembly_outbox o ON o.id = m.add_id " +
         "LEFT JOIN pallet_registry_boxes r ON r.host_id=m.host_id AND r.device_id=m.device_id AND r.sscc=m.sscc " +
         "WHERE m.pallet_id = ? AND m.host_id = ? " +
@@ -137,15 +159,12 @@ export function createPalletAssemblyStore(context: PalletAssemblyContext): Palle
       [row.id, ...owner, row.accepted_members, row.accepted_members],
       memberRow,
     );
-    const issuer = boxes[0]?.issuer;
-    // The registry is normalized by the wire schema, including the owner ID.
-    const common =
-      row.closed_at === null && issuer != null && boxes.every((box) => box.issuer === issuer);
-    return {
+    const issuer = row.closed_at === null ? resolveIssuer(boxes) : null;
+    const pallet: PalletAssemblyPallet = {
       id: row.id,
-      ...(common ? { palletIssuer: palletIssuerSchema.parse(JSON.parse(issuer)) } : {}),
+      ...(issuer ? { palletIssuer: issuer } : {}),
       product: productSchema.parse(JSON.parse(row.product)),
-      boxes: boxes.map(({ lotNumber, issuer: _issuer, ...box }) =>
+      boxes: boxes.map(({ lotNumber, origin: _origin, ...box }) =>
         lotNumber == null ? box : { ...box, lotNumber },
       ),
       openedAt: row.opened_at,
@@ -160,6 +179,11 @@ export function createPalletAssemblyStore(context: PalletAssemblyContext): Palle
       cancelled: row.cancelled === 1,
       syncState: row.sync_state,
     };
+    return { pallet, issuer, boxes };
+  }
+
+  async function toPallet(row: z.infer<typeof palletRow>) {
+    return (await readMembers(row)).pallet;
   }
 
   async function get(id: string): Promise<PalletAssemblyPallet | null> {
@@ -414,7 +438,7 @@ export function createPalletAssemblyStore(context: PalletAssemblyContext): Palle
       if (!(await unblocked())) return { kind: "blocked" };
       const [row] = await getRow(palletId);
       if (row === undefined || row.closed_at !== null) return { kind: "stale" };
-      const pallet = await toPallet(row);
+      const { pallet, issuer, boxes } = await readMembers(row);
       if (
         expectedBoxSsccs !== undefined &&
         (pallet.boxes.length !== expectedBoxSsccs.length ||
@@ -422,6 +446,7 @@ export function createPalletAssemblyStore(context: PalletAssemblyContext): Palle
       )
         return { kind: "stale" };
       if (pallet.boxes.length === 0) return { kind: "empty" };
+      if (issuer === undefined) return { kind: "registry_required" };
       const prefix = pallet.palletIssuer?.issuerPrefix ?? issuerPrefix;
       const digit = pallet.palletIssuer?.extension ?? extension;
       const [block] = await local.query(
@@ -434,8 +459,18 @@ export function createPalletAssemblyStore(context: PalletAssemblyContext): Palle
       const serial = block.next_serial;
       const time = at();
       const spend = {
-        sql: "UPDATE floor_sscc_blocks SET next_serial = next_serial + 1 WHERE block_id = ? AND next_serial = ?",
-        values: [block.block_id, serial],
+        sql:
+          "UPDATE floor_sscc_blocks SET next_serial = next_serial + 1 WHERE block_id = ? AND next_serial = ? " +
+          "AND NOT EXISTS (SELECT 1 FROM json_each(?) e LEFT JOIN pallet_registry_boxes r " +
+          "ON r.host_id=? AND r.device_id=? AND r.sscc=e.key WHERE " +
+          ORIGIN +
+          " IS NOT e.value)",
+        values: [
+          block.block_id,
+          serial,
+          JSON.stringify(Object.fromEntries(boxes.map(({ sscc, origin }) => [sscc, origin]))),
+          ...owner,
+        ],
         expectedChanges: 1,
       };
       let sscc: string | null;

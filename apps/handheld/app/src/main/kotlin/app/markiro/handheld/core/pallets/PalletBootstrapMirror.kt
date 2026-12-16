@@ -62,6 +62,7 @@ class PalletBootstrapMirror(
     suspend fun prepareIssuer(palletId: String, onlyIfEmpty: Boolean) {
         db.recovery.work {
             val issuer = db.palletMembershipDao().warehouseIssuer(palletId) ?: return@work
+            if (issuer.issuerPrefix == null || issuer.palletExtension == null) return@work
             // Do not wait on a background refill when the device still holds a usable number.
             if (onlyIfEmpty && db.ssccPoolDao().lowestWithRoom(issuer.issuerPrefix, issuer.palletExtension) != null) {
                 return@work

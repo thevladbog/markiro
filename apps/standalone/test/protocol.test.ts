@@ -4136,3 +4136,11 @@ it("builds only two distinct SSCC digits and the organization revision", () => {
     expect(ssccExtensionsUpdateSchema.safeParse({ ...valid, ...bad }).success).toBe(false);
   }
 });
+
+it("ignores future SSCC response fields but rejects them on writes", () => {
+  const sscc = { issuerPrefix: "4601234", box: 2, pallet: 3, future: true };
+  const record = counterpartyRecordSchema.parse(fixture("counterparty-sscc-record.json"));
+  expect(counterpartyRecordSchema.parse({ ...record, sscc })).toEqual(record);
+  const input = counterpartyCreateSchema.parse(fixture("counterparty-sscc-create.json"));
+  expect(counterpartyCreateSchema.safeParse({ ...input, sscc }).success).toBe(false);
+});

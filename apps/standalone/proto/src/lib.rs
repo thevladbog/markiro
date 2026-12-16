@@ -1475,7 +1475,7 @@ pub struct PasswordChange {
 
 /// The active assignment, independent of the floors retained in sscc_counters.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct CounterpartySscc {
     pub issuer_prefix: String,
     #[serde(rename = "box")]

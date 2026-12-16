@@ -706,7 +706,7 @@ const counterpartySsccFields = {
   pallet: digit,
 };
 export const counterpartySsccSchema = z
-  .strictObject(counterpartySsccFields)
+  .object(counterpartySsccFields)
   .refine((v) => v.box !== v.pallet);
 export const counterpartySsccInputSchema = z
   .strictObject({

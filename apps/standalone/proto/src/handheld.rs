@@ -217,6 +217,8 @@ pub enum BoxRegistryKind {
 #[serde(rename_all = "camelCase")]
 pub struct BoxRegistryItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counterparty_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pallet_issuer: Option<PalletIssuer>,
     pub kind: BoxRegistryKind,
     pub sscc: String,
@@ -249,7 +251,6 @@ pub struct BoxRegistryItem {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PalletIssuer {
-    pub counterparty_id: String,
     pub issuer_prefix: String,
     pub extension: u8,
 }
@@ -259,6 +260,7 @@ impl BoxRegistryItem {
     pub fn remove(sscc: String, updated_at: String) -> Self {
         Self {
             kind: BoxRegistryKind::Remove,
+            counterparty_id: None,
             pallet_issuer: None,
             sscc,
             updated_at,

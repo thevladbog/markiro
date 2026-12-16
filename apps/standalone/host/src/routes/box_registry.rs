@@ -122,7 +122,7 @@ pub async fn box_registry(
         until
     };
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT b.sscc AS sscc, b.changed_at AS changed_at, b.id AS id, sh.product_id AS product_id, cs.counterparty_id, cs.issuer_prefix, cs.pallet_extension, \
+        "SELECT b.sscc AS sscc, b.changed_at AS changed_at, b.id AS id, sh.product_id AS product_id, sh.counterparty_id, cs.issuer_prefix, cs.pallet_extension, \
          b.item_count_reported AS item_count_reported, b.closed_at AS closed_at, \
          b.disassembled_at AS disassembled_at, sh.production_date AS production_date, \
          sh.number_month_key, sh.number_seq, sh.number_origin AS created_from, sh.lot_number, \
@@ -210,13 +210,13 @@ fn item(row: &Row, station: bool) -> Result<BoxRegistryItem, ApiError> {
     };
     Ok(BoxRegistryItem {
         kind: BoxRegistryKind::Upsert,
+        counterparty_id: row.counterparty_id.clone(),
         pallet_issuer: match (
             &row.counterparty_id,
             &row.issuer_prefix,
             row.pallet_extension,
         ) {
-            (Some(id), Some(prefix), Some(extension)) => Some(markiro_proto::PalletIssuer {
-                counterparty_id: id.clone(),
+            (Some(_), Some(prefix), Some(extension)) => Some(markiro_proto::PalletIssuer {
                 issuer_prefix: prefix.clone(),
                 extension,
             }),

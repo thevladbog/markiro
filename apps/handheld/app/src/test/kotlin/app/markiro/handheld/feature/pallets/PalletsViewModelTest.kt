@@ -91,6 +91,7 @@ class PalletsViewModelTest {
         var permission: Boolean? = true
         var ready: Boolean = true
         var next: AttachResult = AttachResult.UnknownBox
+        var closeWait: CompletableDeferred<Unit>? = null
         var closeResult: ClosePalletResult = ClosePalletResult.Empty
         var printOutcome: PrintOutcome = PrintOutcome.Printed
 
@@ -176,6 +177,7 @@ class PalletsViewModelTest {
 
         override suspend fun close(operatorId: String?): ClosePalletResult {
             closeCalls++
+            closeWait?.await()
             closeThrows?.let { throw it() }
             return closeResult
         }
@@ -483,6 +485,24 @@ class PalletsViewModelTest {
         assertEquals(1, vm.state.value.members.size)
         assertEquals(12, vm.state.value.capacity)
         assertEquals("Вода 0,5 л", vm.state.value.productName)
+    }
+
+    @Test
+    fun earlyCloseDoesNotAcceptScansWhileWaitingForNumbers() = runTest {
+        gateway.open.value = openPallet
+        val wait = CompletableDeferred<Unit>()
+        gateway.closeWait = wait
+        val vm = vm()
+        advanceUntilIdle()
+        vm.requestEarlyClose()
+        vm.confirmEarlyClose()
+        advanceUntilIdle()
+        assertEquals(1, gateway.closeCalls)
+        scans.emit(ScanEvent("034600682000000014", null, "wedge", 0))
+        advanceUntilIdle()
+        wait.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(0, gateway.attachCalls)
     }
 
     @Test

@@ -188,7 +188,7 @@ class PalletsViewModel(
             // A closed pallet's label owns the screen; a scan landing behind it
             // would attach a box to a pallet the operator has already finished.
             scans.events.collect { event ->
-                if (scanning.value && _state.value.blocked == null && _state.value.closeStep is PalletCloseStep.Idle) {
+                if (scanning.value && !closing.get() && _state.value.blocked == null && _state.value.closeStep is PalletCloseStep.Idle) {
                     onScan(event.raw)
                 }
             }
@@ -283,6 +283,7 @@ class PalletsViewModel(
     }
 
     fun remove(sscc: String) {
+        if (closing.get()) return
         val pallet = _state.value.pallet ?: return
         viewModelScope.launch { runCatching { recovery.work { gateway.remove(pallet.palletId, sscc, operatorId) } } }
     }

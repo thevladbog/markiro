@@ -2591,3 +2591,15 @@ fn code_order_print_wire_round_trips() {
     assert_wire::<TransitionResult>(&wire["transition"]);
     assert_wire::<History>(&wire["history"]);
 }
+
+#[test]
+fn sscc_assignment_allows_additive_response_fields_only() {
+    let mut record = fixture("counterparty-sscc-record.json");
+    record["sscc"]["future"] = serde_json::json!(true);
+    let response: CounterpartyRecord = serde_json::from_value(record.clone()).unwrap();
+    assert_eq!(response.sscc.unwrap().pallet, 3);
+    assert!(
+        serde_json::from_value::<markiro_proto::CounterpartySsccInput>(record["sscc"].clone())
+            .is_err()
+    );
+}

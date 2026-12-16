@@ -89,7 +89,16 @@ export type AddPalletBoxResult =
 
 export type CloseAssemblyPalletResult =
   | { kind: "closed"; pallet: PalletAssemblyPallet }
-  | { kind: "empty" | "no_serials" | "invalid_serial" | "forbidden" | "blocked" | "stale" };
+  | {
+      kind:
+        | "registry_required"
+        | "empty"
+        | "no_serials"
+        | "invalid_serial"
+        | "forbidden"
+        | "blocked"
+        | "stale";
+    };
 
 export interface PalletAssemblyStore {
   read(): Promise<PalletAssemblyView>;

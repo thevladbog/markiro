@@ -48,19 +48,37 @@ data class PalletMembershipEntity(
     val productionDate: String? = null,
 )
 
-data class WarehouseIssuer(val issuerPrefix: String, val palletExtension: Int)
+data class WarehouseOrigin(
+    val missing: Boolean,
+    val counterpartyId: String?,
+    val issuerPrefix: String?,
+    val palletExtension: Int?,
+)
+
+data class WarehouseIssuer(val issuerPrefix: String?, val palletExtension: Int?)
 
 @Dao
 interface PalletMembershipDao {
-    /** One owner across ALL live members. A missing issuer or a mixed pallet uses the site. */
     @Query(
-        "SELECT MIN(r.issuerPrefix) AS issuerPrefix, MIN(r.palletExtension) AS palletExtension " +
+        "SELECT DISTINCT r.sscc IS NULL AS missing, r.counterpartyId, r.issuerPrefix, r.palletExtension " +
             "FROM pallet_memberships m LEFT JOIN box_registry r ON r.sscc=m.sscc " +
-            "WHERE m.palletId=:palletId AND m.status <> 'rejected' GROUP BY m.palletId " +
-            "HAVING COUNT(*)=COUNT(r.counterpartyId) AND COUNT(DISTINCT r.counterpartyId)=1 " +
-            "AND COUNT(DISTINCT r.issuerPrefix)=1 AND COUNT(DISTINCT r.palletExtension)=1",
+            "WHERE m.palletId=:palletId AND m.status <> 'rejected'",
     )
-    suspend fun warehouseIssuer(palletId: String): WarehouseIssuer?
+    suspend fun warehouseOrigins(palletId: String): List<WarehouseOrigin>
+
+    /** Null defers closure. Only confirmed mixed or unconfigured owners use the site. */
+    suspend fun warehouseIssuer(palletId: String): WarehouseIssuer? {
+        val origins = warehouseOrigins(palletId)
+        if (origins.isEmpty() || origins.any {
+                it.missing || (it.issuerPrefix == null) != (it.palletExtension == null) ||
+                    (it.counterpartyId == null && it.issuerPrefix != null)
+            }
+        ) return null
+        // Two distinct configurations for the same owner mean a delta is still being applied.
+        if (origins.distinctBy { it.counterpartyId }.size != origins.size) return null
+        val owner = origins.singleOrNull()
+        return WarehouseIssuer(owner?.issuerPrefix, owner?.palletExtension)
+    }
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(row: PalletMembershipEntity)

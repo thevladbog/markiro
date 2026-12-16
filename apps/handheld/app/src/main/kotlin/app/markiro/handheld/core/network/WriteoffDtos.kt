@@ -79,9 +79,9 @@ data class WriteoffBootstrapDto(
 
 /** One registry change; `remove` carries only `sscc` and `updatedAt`. */
 @Serializable
-data class PalletIssuerDto(val counterpartyId: String, val issuerPrefix: String, val extension: Int) {
+data class PalletIssuerDto(val issuerPrefix: String, val extension: Int) {
     init {
-        require(counterpartyId.isNotBlank() && issuerPrefix.matches(Regex("[0-9]{4,12}")) && extension in 0..9)
+        require(issuerPrefix.matches(Regex("[0-9]{4,12}")) && extension in 0..9)
     }
 }
 
@@ -99,6 +99,7 @@ data class BoxRegistryItemDto(
     val palletActive: Boolean? = null,
     val closedAt: String? = null,
     val productionDate: String? = null,
+    @kotlinx.serialization.Transient val counterpartyId: String? = null,
     @kotlinx.serialization.Transient val palletIssuer: PalletIssuerDto? = null,
 )
 

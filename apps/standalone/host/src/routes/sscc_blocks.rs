@@ -52,6 +52,70 @@ async fn read(
     .transpose()
 }
 
+/// Only fresh, dedicated customer reservations need evidence of work. Replays
+/// and ranges shared with the site retain their existing device-wide semantics.
+async fn require_customer_work(
+    app: &AppState,
+    conn: &mut SqliteConnection,
+    device_id: &str,
+    request: &SsccBlockRequest,
+    pallet: bool,
+) -> Result<(), ApiError> {
+    let working: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM org_profile WHERE id=1 AND substr(gln,1,9)=?1 \
+            AND ?2 IN (box_extension,pallet_extension) \
+         UNION ALL SELECT 1 FROM shift_participants sp \
+            JOIN shifts s ON s.id=sp.shift_id JOIN products p ON p.id=s.product_id \
+            JOIN counterparty_sscc c ON c.counterparty_id=s.counterparty_id \
+            WHERE sp.device_id=?3 AND sp.state='active' AND s.status='active' AND p.demo=0 \
+            AND c.issuer_prefix=?1 AND (c.box_extension=?2 OR (c.pallet_extension=?2 AND s.pallets_enabled=1)))",
+    )
+    .bind(&request.issuer_prefix)
+    .bind(request.extension)
+    .bind(device_id)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(ApiError::internal)?;
+    if working {
+        return Ok(());
+    }
+    if pallet {
+        // A first scan can precede upload of the warehouse events. The site
+        // may open pallets for available boxes, or finish its own open pallet.
+        let license = app
+            .license
+            .snapshot(app, conn)
+            .await
+            .map_err(ApiError::internal)?;
+        let can_open =
+            crate::license::seats::Feature::Pallets.enabled(&license.evaluation.features);
+        let eligible: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM counterparty_sscc c \
+             JOIN shifts s ON s.counterparty_id=c.counterparty_id JOIN boxes b ON b.shift_id=s.id \
+             LEFT JOIN pallets p ON p.id=b.pallet_id \
+             LEFT JOIN warehouse_pallet_boxes wb ON wb.box_sscc=b.sscc AND wb.removed_at IS NULL \
+             LEFT JOIN warehouse_pallets wp ON wp.id=wb.pallet_id \
+             WHERE c.issuer_prefix=?1 AND c.pallet_extension=?2 AND b.sscc IS NOT NULL \
+               AND b.closed_at IS NOT NULL AND b.disassembled_at IS NULL \
+               AND (p.id IS NULL OR p.disassembled_at IS NOT NULL) \
+               AND ((?4 AND wp.id IS NULL) OR (wp.device_id=?3 AND wp.closed_at IS NULL AND wp.assembly_cancelled_at IS NULL)))",
+        )
+        .bind(&request.issuer_prefix)
+        .bind(request.extension)
+        .bind(device_id)
+        .bind(can_open)
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(ApiError::internal)?;
+        if eligible {
+            return Ok(());
+        }
+    }
+    Err(ApiError::forbidden(
+        "no eligible work for this customer SSCC range",
+    ))
+}
+
 pub async fn issue_block(
     State(state): State<AppState>,
     device: AuthDevice,
@@ -106,6 +170,14 @@ pub async fn issue_block(
         .await
         .map_err(ApiError::internal)?;
         if let Some((box_digit, pallet)) = custom {
+            require_customer_work(
+                &state,
+                &mut tx,
+                &device.id,
+                &request,
+                request.extension == pallet,
+            )
+            .await?;
             markiro_proto::SsccExtensions { box_digit, pallet }
         } else {
             let other: bool = sqlx::query_scalar(

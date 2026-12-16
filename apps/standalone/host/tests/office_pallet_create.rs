@@ -441,11 +441,20 @@ async fn warehouse_uses_the_single_counterparty_of_all_boxes_including_older_box
         )))
         .await;
     assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page["items"][0]["counterpartyId"], c["id"]);
     assert_eq!(
         page["items"][0]["palletIssuer"],
-        json!({"counterpartyId":c["id"],"issuerPrefix":"4601234","extension":3})
+        json!({"issuerPrefix":"4601234","extension":3})
     );
+    // A separate device with no shift can reserve a pallet block for the free boxes.
+    let warehouse = support::app::pair_handheld(&admin).await;
+    let (status, block) = admin.app.send(support::app::json(
+        with_device(request("POST", "/v1/device/sscc/blocks"), &warehouse),
+        json!({"requestId":uuid::Uuid::new_v4().to_string(),"issuerPrefix":"4601234","extension":3}),
+    )).await;
+    assert_eq!(status, StatusCode::OK, "{block}");
+    assert_eq!(block["fromSerial"], 42);
     let (status, pallet) = create(&admin, &uuid::Uuid::new_v4().to_string(), &codes).await;
     assert_eq!(status, StatusCode::OK, "{pallet}");
-    assert_eq!(pallet["sscc"], checked("34601234000000042"));
+    assert_eq!(pallet["sscc"], checked("34601234000000242"));
 }

@@ -5,7 +5,6 @@ import { lotNumberSchema } from "./protocol.js";
 const ssccSchema = z.string().regex(/^\d{18}$/);
 
 export const palletIssuerSchema = z.object({
-  counterpartyId: z.uuid(),
   issuerPrefix: z.string().regex(/^\d{4,12}$/),
   extension: z.number().int().min(0).max(9),
 });
@@ -19,6 +18,7 @@ export const boxRegistryItemSchema = z.object({
   boxId: z.string().optional(),
   productId: z.string().optional(),
   bottleCount: z.number().int().nonnegative().optional(),
+  counterpartyId: z.uuid().optional(),
   palletIssuer: palletIssuerSchema.optional(),
   palletId: z.string().optional(),
   palletSscc: ssccSchema.optional(),

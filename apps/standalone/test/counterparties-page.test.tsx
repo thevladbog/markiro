@@ -376,3 +376,35 @@ it("locks only SSCC fields while a working shift is planned and preserves them o
   await waitFor(() => expect(session.api.updateCounterparty).toHaveBeenCalledOnce());
   expect(session.api.updateCounterparty.mock.calls[0]?.[2]).not.toHaveProperty("sscc");
 });
+
+it("can edit a pallet range when the existing box range is exhausted", async () => {
+  const session = adminSession();
+  const sscc = { issuerPrefix: "4601234", box: 2, pallet: 3 };
+  session.api.listCounterparties.mockResolvedValue([{ ...NORTH, sscc }, PLANT_2]);
+  session.api.getSscc.mockResolvedValue({
+    counters: [
+      {
+        issuerPrefix: "4601234",
+        extension: 2,
+        nextSerial: 1000000000,
+        maxSerial: 999999999,
+        rev: 8,
+      },
+    ],
+    boxBlockSize: 2000,
+    palletBlockSize: 200,
+    currentIssuerPrefix: "460068200",
+    blockSizesRev: 1,
+  });
+  session.api.updateCounterparty.mockResolvedValue({ ...NORTH, rev: 14 });
+  await openCounterparties(session);
+  fireEvent.click(within(rowOf(NORTH.name)).getByRole("button"));
+  expect(await screen.findByLabelText("Следующий номер короба")).toHaveProperty("disabled", true);
+  type("Цифра расширения палеты", "4");
+  const save = within(dialog()).getByRole("button", { name: "Сохранить" });
+  expect(save).toHaveProperty("disabled", false);
+  fireEvent.click(save);
+  await waitFor(() =>
+    expect(session.api.updateCounterparty.mock.calls[0]?.[2].sscc).toEqual({ ...sscc, pallet: 4 }),
+  );
+});

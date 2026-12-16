@@ -113,6 +113,41 @@ class WarehousePalletsTest {
     }
 
     @Test
+    fun warehouseCustomRangeWorksWithoutOrganizationStock() = runTest {
+        product()
+        pool.addRange(ServerRange("4601234", 3, 80, 199, null))
+        registry("034600682000000018", owner = "customer")
+        pallets.attach("034600682000000018", "op-1") as AttachResult.Attached
+        val closed = pallets.close("op-1") as ClosePalletResult.Closed
+        assertTrue(closed.sscc.startsWith("34601234"))
+    }
+
+    @Test
+    fun warehouseNeverFallsBackDuringRegistryRefresh() = runTest {
+        product()
+        pool.addRange(ServerRange(PREFIX, 1, 0, 199, null))
+        pool.addRange(ServerRange("4601234", 3, 80, 199, null))
+        meta.put(MetaStore.PALLET_BOOTSTRAP_ISSUER_PREFIX, PREFIX)
+        val second = "034600682000000025"
+        for (box in listOf("034600682000000018", second)) {
+            registry(box, owner = "customer")
+            pallets.attach(box, "op-1") as AttachResult.Attached
+        }
+        val row = requireNotNull(db.boxRegistryDao().bySscc(second))
+        db.boxRegistryDao().remove(second)
+        assertEquals(ClosePalletResult.Unavailable, pallets.close("op-1"))
+        db.boxRegistryDao().upsert(row.copy(palletExtension = 5))
+        assertEquals(ClosePalletResult.Unavailable, pallets.close("op-1"))
+        db.boxRegistryDao().upsert(row.copy(issuerPrefix = null, palletExtension = null))
+        assertEquals(ClosePalletResult.Unavailable, pallets.close("op-1"))
+        assertEquals(200L, pool.remaining(PREFIX, 1))
+        assertEquals(120L, pool.remaining("4601234", 3))
+        db.boxRegistryDao().upsert(row)
+        val closed = pallets.close("op-1") as ClosePalletResult.Closed
+        assertTrue(closed.sscc.startsWith("34601234"))
+    }
+
+    @Test
     fun warehouseUsesCustomRangeOnlyForOneOwner() = runTest {
         product()
         pool.addRange(ServerRange(PREFIX, 1, 0, 199, null))
