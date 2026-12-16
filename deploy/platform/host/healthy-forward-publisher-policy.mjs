@@ -27,6 +27,30 @@ function readEnvironment(input) {
   return value;
 }
 
+// Both protected v1 tags point at the same reviewed publisher code. This is
+// independent of the platform images and of the Windows product being signed.
+const publisherV1 = "b67e31fe3de45d727b502d8db6ebd6d8287f9afe";
+
+function verifyStandaloneAddition(previous, additions) {
+  ensure(additions.length === 1 && !previous.workflows.some((w) => w.product === "standalone"));
+  const ref = (product) =>
+    `${previous.repository}/.github/workflows/${product}-stable-release.yml@refs/tags/${product}-publisher-v1`;
+  const handheld = previous.workflows.find(
+    (w) => w.mode === "pinned-tag" && w.workflowRef === ref("handheld"),
+  );
+  const [pin] = additions;
+  // validateCatalogConfig already checks the environment, job ref/SHA and
+  // subject syntax. Keep the same repository identity format as the live pin.
+  ensure(
+    handheld?.workflowSha === publisherV1 &&
+      pin.product === "standalone" &&
+      pin.workflowRef === ref("standalone") &&
+      pin.workflowSha === publisherV1 &&
+      pin.subject ===
+        handheld.subject.replace(/:handheld-stable-publisher$/u, ":standalone-stable-publisher"),
+  );
+}
+
 /** Bind a prepared runtime to the released images and the reviewed catalog pins. */
 export function validateHealthyForwardPublisherDelta(
   before,
@@ -46,10 +70,10 @@ export function validateHealthyForwardPublisherDelta(
     const previousPolicy = JSON.parse(current[publisherKey]);
     keys(previousPolicy, [...repositoryFields, "workflows"]);
     for (const name of repositoryFields) ensure(previousPolicy[name] === approved[name]);
-    if (allowUnchanged) {
-      // A successor can replace images while retaining the exact admitted policy.
-      ensure(approved.workflows.length === 0 && candidate[publisherKey] === current[publisherKey]);
+    if (allowUnchanged && approved.workflows.length === 0) {
+      ensure(candidate[publisherKey] === current[publisherKey]);
     } else {
+      if (allowUnchanged) verifyStandaloneAddition(previousPolicy, approved.workflows);
       ensure(approved.workflows.length > 0 && approved.workflows.length <= products.length);
       const approvedProducts = new Set();
       for (const pin of approved.workflows) {
