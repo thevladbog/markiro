@@ -14,6 +14,7 @@ on:
           - post-migration-prepare
           - post-migration-activate
           - healthy-forward-rollout
+          - reconcile-healthy-edge
       executor_sha:
         description: Pinned reviewed upgrade executor, identical for all phases
         required: true

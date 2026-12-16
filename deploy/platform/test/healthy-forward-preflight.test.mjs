@@ -694,3 +694,35 @@ test("preflight validates healthy forward rollout evidence", async (t) => {
     },
   );
 });
+
+test("the retained edge must still have its exact source recipe alongside the new publisher API", async (t) => {
+  const { f, successor, prior, containers } = await successorFixture(t, { addStandalone: true });
+  const candidateEnv = { ...f.candidateEnvironment };
+  const policy = JSON.parse(candidateEnv.RELEASE_CATALOG_PUBLISHERS_JSON);
+  policy.workflows.push(...successor.pinnedPublisherConfig.workflows);
+  candidateEnv.RELEASE_CATALOG_PUBLISHERS_JSON = JSON.stringify(policy);
+  const path = successor.candidateRuntime.path;
+  await f.putEnv(path, candidateEnv);
+  successor.candidateRuntime.sha256 = digest(await readFile(join(f.host, path)));
+  successor.candidateIdentity.admission = prior.admission;
+  successor.candidateMigrationProof = successor.predecessorMigrationProof;
+  const api = f.inspected.api;
+  api.Id = "d".repeat(64);
+  api.Config.Env = Object.entries(candidateEnv).map(([k, v]) => k + "=" + v);
+  const next = { id: api.Id, imageId: api.Image, recipeSha256: containerRecipe(api) };
+  const verify = () =>
+    verifyHealthyForwardPreflight(successor, f.dependencies, {
+      phase: "edge-retained",
+      candidateContainers: { api: next },
+    });
+  const result = await verify();
+  assert.deepEqual(result.containers, { ...containers, api: next });
+  await assert.rejects(
+    verifyHealthyForwardPreflight(successor, f.dependencies, {
+      phase: "edge-started",
+      candidateContainers: { api: next, edge: containers.edge },
+    }),
+  );
+  f.inspected.edge.Config.Env.push("UNEXPECTED=1");
+  await assert.rejects(verify());
+});

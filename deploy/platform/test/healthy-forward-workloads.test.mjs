@@ -105,8 +105,8 @@ test("workload commands stop exact old IDs and replace API then edge without tou
   assert.deepEqual(commands, [
     [...docker, "container", "stop", "--time", "30", source.edge.id],
     [...docker, "container", "stop", "--time", "30", source.api.id],
-    [...compose, "up", "-d", "--wait", "--no-deps", "api"],
-    [...compose, "up", "-d", "--no-deps", "edge"],
+    [...compose, "up", "-d", "--wait", "--no-deps", "--force-recreate", "api"],
+    [...compose, "up", "-d", "--no-deps", "--force-recreate", "edge"],
   ]);
   assert.ok(order.indexOf("observe source-edge-stopped") < order.indexOf("stop api"));
   for (const [entered, command] of [

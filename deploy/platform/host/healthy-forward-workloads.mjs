@@ -124,6 +124,8 @@ export function createHealthyForwardWorkloads(input, dependencies) {
         "-d",
         ...(service === "api" ? ["--wait"] : []),
         "--no-deps",
+        // An unchanged image/config still needs a fresh ID for the handoff.
+        "--force-recreate",
         service,
       ],
       env: composeEnvironment,
