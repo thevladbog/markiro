@@ -28,6 +28,7 @@ for (const phase of [
   "post-migration-prepare",
   "post-migration-activate",
   "healthy-forward-rollout",
+  "reconcile-healthy-edge",
 ])
   test(`upgrade ${phase} uses only fixed receiver and exact outcome`, () => {
     const args = upgradeSshArguments(target, "execute", id, phase, sha, dispatch);
@@ -46,6 +47,7 @@ for (const phase of [
       "post-migration-prepare": "backup-verified",
       "post-migration-activate": "healthy",
       "healthy-forward-rollout": "healthy",
+      "reconcile-healthy-edge": "healthy",
     }[phase];
     const result = {
       exitCode: 0,
@@ -345,6 +347,7 @@ test("forward phases remain in the existing protected workflow with no rerun or 
     "post-migration-prepare",
     "post-migration-activate",
     "healthy-forward-rollout",
+    "reconcile-healthy-edge",
   ])
     assert.ok(workflow.includes(phase));
   assert.match(workflow, /environment: production-deploy/u);

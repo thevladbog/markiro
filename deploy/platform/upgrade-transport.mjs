@@ -15,6 +15,7 @@ import {
 } from "./recovery-transport.mjs";
 import {
   HEALTHY_FORWARD_ROLLOUT_PHASE,
+  RECONCILE_EDGE_PHASE,
   upgradePhase,
   validateUpgradeDispatch,
   verifyUpgradeDispatch,
@@ -406,6 +407,15 @@ async function preparedUpgrade(operationId, phase, executorSha, dispatch, option
   );
   return { root, directory, loaded, record, admission };
 }
+// The incident-specific runtime verifies the retained production lock during
+// every source check. Serialize only the new one-use transfer receipts inside
+// the private recovery directory. No other phase can use this secondary lock.
+function withDeliveryLock(record, directory, action) {
+  return withHostState(
+    record.phase === RECONCILE_EDGE_PHASE ? directory : record.operation.root,
+    action,
+  );
+}
 export async function receiveUpgradeBundle(
   operationId,
   phase,
@@ -435,7 +445,7 @@ export async function receiveUpgradeBundle(
       s.workflowRunAttempt === original.publisher.runAttempt &&
       s.artifactId === original.artifact.id,
   );
-  await withHostState(record.operation.root, async () => {
+  await withDeliveryLock(record, directory, async () => {
     await preparedUpgrade(operationId, phase, executorSha, dispatch, options);
     await loaded.verifySources();
     await writePrivateFile(
@@ -487,7 +497,7 @@ export async function executeUpgradeHost(
       matches(delivery.bundleSha256, HASH),
   );
   same(delivery.dispatch, dispatch);
-  await withHostState(record.operation.root, async () => {
+  await withDeliveryLock(record, directory, async () => {
     await preparedUpgrade(operationId, phase, executorSha, dispatch, options);
     await loaded.verifySources();
     await authorize();
@@ -574,7 +584,7 @@ async function cli() {
         ensure(ci.identity.ciRunAttempt === admission.executorCi.runAttempt);
         // The internal CLI also consumes its own deterministic capability, so
         // invoking that entrypoint again cannot bypass the receiver fence.
-        await withHostState(`${HOST_ROOT}/state`, async () => {
+        await withDeliveryLock(record, directory, async () => {
           await preparedUpgrade(operationId, phase, executorSha, dispatch);
           await writePrivateFile(
             directory,

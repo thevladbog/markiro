@@ -8,6 +8,7 @@ import { canonical, digest, ensure, keys } from "../backup/schemas.mjs";
 import { canonicalId } from "../release-admission.mjs";
 import {
   HEALTHY_FORWARD_ROLLOUT_PHASE,
+  RECONCILE_EDGE_PHASE,
   upgradePhase,
   validateUpgradeDispatch,
   validateUpgradeAuthorization,
@@ -78,6 +79,11 @@ const HEALTHY_FORWARD_BUNDLE_FILES = Object.freeze([
 export function upgradeBundleFiles(phase) {
   if (phase === undefined) return UPGRADE_BUNDLE_FILES;
   upgradePhase(phase);
+  if (phase === RECONCILE_EDGE_PHASE)
+    return Object.freeze([
+      ...HEALTHY_FORWARD_BUNDLE_FILES,
+      "deploy/platform/host/healthy-edge-reconciliation.mjs",
+    ]);
   return phase === HEALTHY_FORWARD_ROLLOUT_PHASE
     ? HEALTHY_FORWARD_BUNDLE_FILES
     : UPGRADE_BUNDLE_FILES;
@@ -86,6 +92,10 @@ export function upgradeBundleFiles(phase) {
 const runtimes = Object.freeze({
   "platform-upgrade-host-operation": ["upgrade-command-runtime", "Upgrade"],
   "platform-forward-recovery-host-operation": ["forward-command-runtime", "Forward"],
+  "platform-healthy-edge-reconciliation": [
+    "healthy-edge-reconciliation",
+    "HealthyEdgeReconciliation",
+  ],
   "platform-healthy-forward-rollout-host-operation": [
     "healthy-forward-rollout-runtime",
     "HealthyForwardRollout",
@@ -138,7 +148,8 @@ export async function loadUpgradeOperation(directory, options = {}) {
     const op = record.operation;
     const preparation = record.phase === "prepare" || record.phase === "post-migration-prepare";
     const activation = record.phase === "activate" || record.phase === "post-migration-activate";
-    const healthy = record.phase === HEALTHY_FORWARD_ROLLOUT_PHASE;
+    const healthy =
+      record.phase === HEALTHY_FORWARD_ROLLOUT_PHASE || record.phase === RECONCILE_EDGE_PHASE;
     // The selected healthy runtime validates the complete phase-specific input.
     // This loader binds only the identity shared with the protected transport.
     if (!healthy)

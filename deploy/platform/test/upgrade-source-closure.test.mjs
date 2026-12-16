@@ -15,6 +15,12 @@ import { buildSourceBundle, validateBundle } from "../upgrade-transport.mjs";
 const healthyFiles = upgradeBundleFiles(HEALTHY_FORWARD_ROLLOUT_PHASE);
 
 for (const [kind, files, ...entries] of [
+  [
+    "retained edge reconciliation",
+    upgradeBundleFiles("reconcile-healthy-edge"),
+    "deploy/platform/host/healthy-edge-reconciliation.mjs",
+    "deploy/platform/upgrade-transport.mjs",
+  ],
   ["ordinary", HOST_BUNDLE_FILES, "deploy/platform/host/command.mjs"],
   ["recovery", RECOVERY_BUNDLE_FILES, "deploy/platform/host/recovery-command-runtime.mjs"],
   ["upgrade", UPGRADE_BUNDLE_FILES, "deploy/platform/host/upgrade-command-runtime.mjs"],
@@ -86,6 +92,17 @@ test("healthy forward delivery uses its distinct closure within the full wire li
   assert.deepEqual(Object.keys(validateBundle(bundle, receipt, phase)), healthyFiles);
   assert.throws(() => validateBundle(bundle, receipt, "post-migration-activate"));
   assert.ok(Buffer.byteLength(JSON.stringify({ bundle, phase, dispatch })) <= 1048576);
+  const reconcile = "reconcile-healthy-edge";
+  const recovery = await buildSourceBundle(selection, source, root, dispatch, {
+    phase: reconcile,
+    runProcess: async ({ args }) => ({ stdout: await readFile(join(source, args[3].slice(41))) }),
+  });
+  assert.deepEqual(
+    Object.keys(validateBundle(recovery.bundle, recovery.receipt, reconcile)),
+    upgradeBundleFiles(reconcile),
+  );
+  assert.throws(() => validateBundle(recovery.bundle, recovery.receipt, phase));
+  assert.throws(() => validateBundle(bundle, receipt, reconcile));
   const historical = "post-migration-activate";
   const previous = await buildSourceBundle(selection, source, root, dispatch, {
     phase: historical,

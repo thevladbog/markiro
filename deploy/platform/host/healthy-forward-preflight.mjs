@@ -41,6 +41,8 @@ const workloadPhases = {
   "source-edge-stopped": { running: ["api", "postgres"], replacements: [] },
   "source-stopped": { running: ["postgres"], replacements: [] },
   "api-started": { running: ["api", "postgres"], replacements: ["api"] },
+  // Only a reconciliation can observe the previous edge with the new API.
+  "edge-retained": { running: services, replacements: ["api"] },
   "edge-started": { running: services, replacements: ["api", "edge"] },
 };
 const sha = (value) => typeof value === "string" && /^[a-f0-9]{40}$/u.test(value);
