@@ -63,6 +63,8 @@ describe("a day's figures from the shifts' own date", () => {
       units: 570,
       boxes: 40,
       pallets: 1,
+      validationUnits: 70,
+      validationShifts: 1,
       shifts: 2,
     });
     expect(dayFigures(shifts, "2026-10-09")).toEqual({
@@ -70,6 +72,8 @@ describe("a day's figures from the shifts' own date", () => {
       units: 0,
       boxes: 0,
       pallets: 0,
+      validationUnits: 0,
+      validationShifts: 0,
       shifts: 0,
     });
   });
@@ -132,7 +136,7 @@ describe("the line cards", () => {
   });
 
   it("shows a running shift with its product, progress, pace by the average since it opened, and the expected end", () => {
-    const { cards } = lineCards([running], [LINE_2], products, NOW, "2026-10-08");
+    const cards = lineCards([running], [LINE_2], products, NOW, "2026-10-08");
     const card = cards[0];
     expect(card).toMatchObject({
       status: "running",
@@ -154,7 +158,7 @@ describe("the line cards", () => {
       products,
       NOW,
       "2026-10-08",
-    ).cards[0];
+    )[0];
     expect(noPlan).toMatchObject({ planned: null, percent: null, etaAt: null });
     expect(noPlan?.paceHourly).toBe(2_460);
     const met = lineCards(
@@ -163,9 +167,15 @@ describe("the line cards", () => {
       products,
       NOW,
       "2026-10-08",
-    ).cards[0];
+    )[0];
     expect(met?.etaAt).toBeNull();
     expect(met?.percent).toBe(100);
+  });
+
+  it("does not estimate an end from a pace rounded down to zero", () => {
+    const slow = shift({ ...running, totals: { ...running.totals, unitsInClosedBoxes: 1 } });
+    const [card] = lineCards([slow], [LINE_2], products, NOW, "2026-10-08");
+    expect(card?.etaAt).toBeNull();
   });
 
   it("gives no pace in the first minutes of a shift, when an average says nothing", () => {
@@ -173,9 +183,7 @@ describe("the line cards", () => {
       openedAt: "2026-10-08T09:55:00Z",
       totals: { unitsInClosedBoxes: 50, lastFactAt: "2026-10-08T09:59:00Z" },
     });
-    expect(
-      lineCards([fresh], [LINE_2], products, NOW, "2026-10-08").cards[0]?.paceHourly,
-    ).toBeNull();
+    expect(lineCards([fresh], [LINE_2], products, NOW, "2026-10-08")[0]?.paceHourly).toBeNull();
   });
 
   it("calls a line idle when its last fact is older than ten minutes, and not at exactly ten", () => {
@@ -184,11 +192,10 @@ describe("the line cards", () => {
         openedAt: "2026-10-08T06:00:00Z",
         totals: { lastFactAt: new Date(NOW - ms).toISOString() },
       });
-    expect(
-      lineCards([at(IDLE_AFTER_MS)], [LINE_2], products, NOW, "2026-10-08").cards[0]?.status,
-    ).toBe("running");
-    const idle = lineCards([at(IDLE_AFTER_MS + 60_000)], [LINE_2], products, NOW, "2026-10-08")
-      .cards[0];
+    expect(lineCards([at(IDLE_AFTER_MS)], [LINE_2], products, NOW, "2026-10-08")[0]?.status).toBe(
+      "running",
+    );
+    const idle = lineCards([at(IDLE_AFTER_MS + 60_000)], [LINE_2], products, NOW, "2026-10-08")[0];
     expect(idle).toMatchObject({ status: "idle", idleMinutes: 11, etaAt: null });
   });
 
@@ -197,7 +204,7 @@ describe("the line cards", () => {
       openedAt: "2026-10-08T09:30:00Z",
       totals: { lastFactAt: null, unitsInClosedBoxes: 0 },
     });
-    expect(lineCards([quiet], [LINE_2], products, NOW, "2026-10-08").cards[0]).toMatchObject({
+    expect(lineCards([quiet], [LINE_2], products, NOW, "2026-10-08")[0]).toMatchObject({
       status: "idle",
       idleMinutes: 30,
     });
@@ -211,7 +218,7 @@ describe("the line cards", () => {
       plannedDate: "2026-10-08",
       plannedQty: 8_000,
     };
-    const card = lineCards([closed, planned], [LINE_10], products, NOW, "2026-10-08").cards[0];
+    const card = lineCards([closed, planned], [LINE_10], products, NOW, "2026-10-08")[0];
     expect(card?.status).toBe("none");
     expect(card?.lastClosed?.number).toBe(CLOSED.number);
     expect(card?.nextPlanned?.number).toBe(PLANNED.number);
@@ -226,11 +233,11 @@ describe("the line cards", () => {
       NOW,
       "2026-10-08",
     );
-    expect(withArchived.cards).toHaveLength(1);
-    expect(lineCards([], [OLD_LINE], products, NOW, "2026-10-08").cards).toHaveLength(0);
+    expect(withArchived).toHaveLength(1);
+    expect(lineCards([], [OLD_LINE], products, NOW, "2026-10-08")).toHaveLength(0);
   });
 
-  it("picks the most pressing three of many (idle, running, without a shift) and shows them in the order of their names", () => {
+  it("keeps every line in place when a shift starts or stops sending facts", () => {
     const idleShift = shift({
       id: "idle",
       lineId: "l4",
@@ -244,26 +251,19 @@ describe("the line cards", () => {
       name,
     }));
     const out = lineCards([runningShift, idleShift], lines, products, NOW, "2026-10-08");
-    // Picked: the idle «Линия 4», the running «Линия 3», then «Линия 1»; «Линия 2» is the +1.
-    expect(out.cards.map((card) => card.line.name)).toEqual(["Линия 1", "Линия 3", "Линия 4"]);
-    expect(out.hidden).toBe(1);
-    expect(out.all.map((card) => card.line.name)).toEqual([
-      "Линия 4",
-      "Линия 3",
-      "Линия 1",
-      "Линия 2",
-    ]);
+    expect(out.map((card) => card.status)).toEqual(["none", "none", "running", "idle"]);
+    const before = lineCards([], lines, products, NOW, "2026-10-08");
+    expect(out.map((card) => card.line.id)).toEqual(before.map((card) => card.line.id));
   });
 
-  it("shows the three most pressing lines and counts the rest", () => {
+  it("includes all five lines even without a current shift", () => {
     const lines = ["Линия 1", "Линия 2", "Линия 3", "Линия 4", "Линия 5"].map((name, index) => ({
       ...LINE_2,
       id: `l${index}`,
       name,
     }));
     const out = lineCards([], lines, products, NOW, "2026-10-08");
-    expect(out.cards.map((card) => card.line.name)).toEqual(["Линия 1", "Линия 2", "Линия 3"]);
-    expect(out.hidden).toBe(2);
+    expect(out.map((card) => card.line.name)).toEqual(lines.map((line) => line.name));
   });
 
   it("orders line names as numbers", () => {
@@ -272,9 +272,9 @@ describe("the line cards", () => {
       id: `l${index}`,
       name,
     }));
-    expect(
-      lineCards([], lines, products, NOW, "2026-10-08").cards.map((card) => card.line.name),
-    ).toEqual(["Линия 2", "Линия 10"]);
+    expect(lineCards([], lines, products, NOW, "2026-10-08").map((card) => card.line.name)).toEqual(
+      ["Линия 2", "Линия 10"],
+    );
   });
 });
 

@@ -5,6 +5,20 @@ the master database plus the station and office desktop app. Design:
 `docs/superpowers/specs/2026-09-26-standalone-station-design.md`; rules for
 changes: [AGENTS.md](AGENTS.md).
 
+## Office overview
+
+«Обзор» lists exceptions first, then all lines in name order. Select a row
+to open its current shift, the next planned shift, or the latest closed
+shift in the overview period. «Нет данных» means that the host has received
+no new facts for more than ten minutes. Check the shift and its stations
+before concluding that production has stopped. If the shift list cannot be
+refreshed, the overview marks the last successful read and hides forecasts.
+
+Daily output uses the shift's planned date. Units count accepted codes for
+validation shifts and units in closed boxes for other shifts. The weekly
+table compares completed days only. «Запланировать смену» opens the same
+editor as «Смены». Pairing remains in «Устройства» for administrators.
+
 ## Shift controls
 
 On the line station, «Пауза» returns the operator to «Смены линии». Choosing

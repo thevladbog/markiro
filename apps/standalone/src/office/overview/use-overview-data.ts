@@ -59,7 +59,6 @@ export interface OverviewData {
   zone: string | null;
   /** The organization's civil today, and the days the overview reads around it. */
   today: string;
-  yesterday: string;
   tomorrow: string;
   /**
    * The moment the figures are as of, in ms: the host's clock when it has answered (a device's
@@ -69,7 +68,7 @@ export interface OverviewData {
   nowMs: number;
   /** When the shifts were last read, in ms; `0` before the first answer. */
   updatedAt: number;
-  /** The link to the host is down: the shell says so, or a read failed with data on screen. */
+  /** Only the link monitor can tell if the entire host is unavailable. */
   hostDown: boolean;
   refetchAll: () => void;
 }
@@ -96,7 +95,6 @@ export function useOverviewData(): OverviewData {
   const org = useOfficeQuery(officeKeys.org, (api, token) => api.getOrg(token));
   const zone = org.isSuccess && isKnownTimeZone(org.data.timeZone) ? org.data.timeZone : null;
   const today = civilToday(zone);
-  const yesterday = addCivilDays(today, -1);
   const tomorrow = addCivilDays(today, 1);
   const period = overviewPeriod(today);
   const shifts = useOfficeQuery(
@@ -118,12 +116,9 @@ export function useOverviewData(): OverviewData {
   const backups = useHostClock();
   const license = useOfficeQuery(officeKeys.license, (api, token) => api.getLicense(token));
 
-  const staleRead = [shifts, conflicts, backups].some(
-    (query) => query.isError && query.data !== undefined,
-  );
-  const hostDown = link.status?.state === "offline" || staleRead;
+  const hostDown = link.status?.state === "offline";
   const updatedAt = shifts.dataUpdatedAt;
-  const hostNow = backups.isSuccess ? Date.parse(backups.data.now) : Date.now();
+  const hostNow = hostNowMs(backups) ?? Date.now();
   const nowMs = hostDown && updatedAt > 0 ? updatedAt : hostNow;
   return {
     admin,
@@ -137,7 +132,6 @@ export function useOverviewData(): OverviewData {
     license,
     zone,
     today,
-    yesterday,
     tomorrow,
     nowMs,
     updatedAt,

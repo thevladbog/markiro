@@ -36,14 +36,14 @@ import { recentCivilDays } from "./overview-time.js";
 export const IDLE_AFTER_MS = 10 * 60 * 1000;
 /** A pace says nothing before a shift has run this long. */
 export const MIN_PACE_MS = 10 * 60 * 1000;
-/** The lines the overview shows as cards; the rest is «+N». */
-export const MAX_LINE_CARDS = 3;
 const HOUR_MS = 3_600_000;
 const NUMBER = new Intl.NumberFormat("ru-RU");
 
 export interface DayFigures {
   date: string;
   units: number;
+  validationUnits: number;
+  validationShifts: number;
   boxes: number;
   pallets: number;
   /** Shifts of the day that have begun. */
@@ -52,10 +52,23 @@ export interface DayFigures {
 
 /** What the shifts of the civil day `date` that have begun (not planned) put out. */
 export function dayFigures(shifts: readonly OfficeShift[], date: string): DayFigures {
-  const figures: DayFigures = { date, units: 0, boxes: 0, pallets: 0, shifts: 0 };
+  const figures: DayFigures = {
+    date,
+    units: 0,
+    validationUnits: 0,
+    validationShifts: 0,
+    boxes: 0,
+    pallets: 0,
+    shifts: 0,
+  };
   for (const shift of shifts) {
     if (shift.status === "planned" || shift.plannedDate !== date) continue;
-    figures.units += shiftUnits(shift);
+    const units = shiftUnits(shift);
+    figures.units += units;
+    if (shift.mode === "validation") {
+      figures.validationUnits += units;
+      figures.validationShifts += 1;
+    }
     figures.boxes += shift.totals.closedBoxes;
     figures.pallets += shift.totals.closedPallets;
     figures.shifts += 1;
@@ -148,7 +161,6 @@ export interface LineCard {
 }
 
 const byName = (a: string, b: string) => a.localeCompare(b, "ru", { numeric: true });
-const STATUS_ORDER: Record<LineStatus, number> = { idle: 0, running: 1, none: 2 };
 
 function openedMs(shift: OfficeShift): number {
   return shift.openedAt === null ? 0 : Date.parse(shift.openedAt);
@@ -203,7 +215,11 @@ function cardFor(
       ? Math.round(progress.done / (elapsed / HOUR_MS))
       : null;
   const etaAt =
-    !idle && paceHourly !== null && progress.planned !== null && progress.done < progress.planned
+    !idle &&
+    paceHourly !== null &&
+    paceHourly > 0 &&
+    progress.planned !== null &&
+    progress.done < progress.planned
       ? nowMs + Math.round(((progress.planned - progress.done) / paceHourly) * HOUR_MS)
       : null;
   const product = products.find((each) => each.id === shift.productId);
@@ -229,13 +245,7 @@ function cardFor(
   };
 }
 
-/**
- * The cards of the lines. When there are more than `MAX_LINE_CARDS`, the most pressing ones are
- * picked (idle, then running, then without a shift, by name within a group) and the rest is
- * counted; the ones shown always stand in the order of their names, so a card does not jump when
- * a status changes. `all` is every card, the order of the picking (the attention list counts the
- * idle ones among them). An archived line is drawn only while a shift of it is at work.
- */
+/** Keep each line in place across polls. An archived line stays visible until its shift closes. */
 export function lineCards(
   shifts: readonly OfficeShift[],
   lines: readonly OfficeLine[],
@@ -243,18 +253,11 @@ export function lineCards(
   nowMs: number,
   today: string,
   revoked: ReadonlySet<string> = new Set(),
-): { cards: LineCard[]; hidden: number; all: LineCard[] } {
-  const all = lines
+): LineCard[] {
+  return lines
     .map((line) => cardFor(line, shifts, products, nowMs, today, revoked))
     .filter((card) => !card.line.archived || card.shift !== null)
-    .sort(
-      (a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || byName(a.line.name, b.line.name),
-    );
-  return {
-    cards: all.slice(0, MAX_LINE_CARDS).sort((a, b) => byName(a.line.name, b.line.name)),
-    hidden: Math.max(0, all.length - MAX_LINE_CARDS),
-    all,
-  };
+    .sort((a, b) => byName(a.line.name, b.line.name));
 }
 
 export interface ShiftDayRow {

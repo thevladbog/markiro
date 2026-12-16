@@ -61,7 +61,7 @@ function device(id: string, name: string, lastSeenAt: string | null): DeviceReco
 
 describe("the devices at work on a line's card (plan 2b)", () => {
   it("counts the active participants of the line's shift against the line's limit", () => {
-    const card = lineCards([WORKING], [THREE], [MILK], NOW, "2026-10-08").cards[0];
+    const card = lineCards([WORKING], [THREE], [MILK], NOW, "2026-10-08")[0];
     expect(card?.stations).toEqual({ active: 2, max: 3 });
   });
 
@@ -74,19 +74,17 @@ describe("the devices at work on a line's card (plan 2b)", () => {
         participant({ deviceId: "0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e" }),
       ],
     };
-    expect(lineCards([shift], [THREE], [MILK], NOW, "2026-10-08").cards[0]?.stations).toEqual({
+    expect(lineCards([shift], [THREE], [MILK], NOW, "2026-10-08")[0]?.stations).toEqual({
       active: 1,
       max: 3,
     });
   });
 
   it("claims nothing for a line of one, a shift of a host before protocol 7, or a line with no shift", () => {
-    expect(lineCards([WORKING], [LINE_2], [MILK], NOW, "2026-10-08").cards[0]?.stations).toBeNull();
-    expect(lineCards([ACTIVE], [THREE], [MILK], NOW, "2026-10-08").cards[0]?.stations).toBeNull();
-    expect(lineCards([], [THREE], [MILK], NOW, "2026-10-08").cards[0]?.stations).toBeNull();
-    expect(
-      lineCards([WORKING], [LINE_10], [MILK], NOW, "2026-10-08").cards[0]?.stations,
-    ).toBeNull();
+    expect(lineCards([WORKING], [LINE_2], [MILK], NOW, "2026-10-08")[0]?.stations).toBeNull();
+    expect(lineCards([ACTIVE], [THREE], [MILK], NOW, "2026-10-08")[0]?.stations).toBeNull();
+    expect(lineCards([], [THREE], [MILK], NOW, "2026-10-08")[0]?.stations).toBeNull();
+    expect(lineCards([WORKING], [LINE_10], [MILK], NOW, "2026-10-08")[0]?.stations).toBeNull();
   });
 });
 
@@ -209,10 +207,10 @@ describe("a revoked device in a shared shift (the host frees its slot)", () => {
   ]);
 
   it("is not counted in «станций в смене: N из M»", () => {
-    const card = lineCards([WORKING], [THREE], [MILK], NOW, "2026-10-08", REVOKED).cards[0];
+    const card = lineCards([WORKING], [THREE], [MILK], NOW, "2026-10-08", REVOKED)[0];
     expect(card?.stations).toEqual({ active: 1, max: 3 });
     // Nothing known of the devices (a technologist, or not yet read): as before.
-    expect(lineCards([WORKING], [THREE], [MILK], NOW, "2026-10-08").cards[0]?.stations).toEqual({
+    expect(lineCards([WORKING], [THREE], [MILK], NOW, "2026-10-08")[0]?.stations).toEqual({
       active: 2,
       max: 3,
     });

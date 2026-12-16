@@ -1,9 +1,15 @@
-import { useMemo } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useMemo, useState, useId, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 
 import { Alert, Button, PageHeader } from "@markiro/ui";
 
+import type { OfficeLine } from "../host/protocol.js";
+import { useStoreRecord } from "./records.js";
+import { LineDialog } from "./lines/LineDialog.js";
+import { ShiftCreateDrawer } from "./shifts/ShiftEditor.js";
+import { BlockError } from "./overview/blocks.js";
 import { useCan } from "./access.js";
 import { backupWarnings } from "./backups/backup-warnings.js";
 import { useBackupTime } from "./backups/backup-time.js";
@@ -17,7 +23,6 @@ import {
   attentionItems,
   dayFigures,
   firstSteps,
-  formatDuration,
   lineCards,
   recentDays,
   shiftDayRow,
@@ -26,7 +31,6 @@ import { FirstSteps } from "./overview/FirstSteps.js";
 import { KpiStrip } from "./overview/KpiStrip.js";
 import { LineCards } from "./overview/LineCards.js";
 import {
-  deviceSummary,
   reasonMissingShifts,
   silentParticipants,
   waitingOnAbsentDevices,
@@ -36,29 +40,39 @@ import { OfficeIcon } from "./OfficeIcon.js";
 import { civilHeading, zoneClock } from "./overview/overview-time.js";
 import { ShiftsPanel } from "./overview/ShiftsPanel.js";
 import { SystemPanel } from "./overview/SystemPanel.js";
-import { blockState, inOverviewPeriod, useOverviewData } from "./overview/use-overview-data.js";
+import {
+  blockState,
+  hostNowMs,
+  inOverviewPeriod,
+  useOverviewData,
+} from "./overview/use-overview-data.js";
 import { officeKeys, useOfficeQuery } from "./office-query.js";
 import { revokedDeviceIds } from "./shifts/participation.js";
-import { useViewportWidth } from "./use-viewport-width.js";
 import "./overview/overview.css";
 
-/** Below this the menu is collapsed and the offline notice moves into the page header's line. */
-const COMPACT_WIDTH = 1366;
 const NO_SHIFTS: never[] = [];
 
-/**
- * «Обзор»: how the day is going. The four figures of the day, the output of the last seven days,
- * a card per line, what needs a person, today's and tomorrow's shifts and the state of the system.
- * Every block reads its own query, so one that fails says so in its own place and leaves the rest.
- * It reads again every 30 seconds and says when (`Обновлено …`), without announcing it.
- */
+/** «Обзор» keeps the independent checks usable even if the shift list cannot be read. */
 export function OfficeOverview() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const canPlan = useCan("planShifts");
   const data = useOverviewData();
-  const width = useViewportWidth();
-  const compact = width < COMPACT_WIDTH;
+  const canEdit = useCan("editReference");
+  const [dialog, setDialog] = useState<"line" | "shift" | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const noticeId = useId();
+  // Creating a line can remove the button which opened its dialog.
+  useEffect(() => {
+    if (notice !== null) document.getElementById(noticeId)?.focus();
+  }, [notice, noticeId]);
+  const storeLine = useStoreRecord<OfficeLine>(officeKeys.lines);
+  const queryClient = useQueryClient();
+  const refreshShifts = () => void queryClient.invalidateQueries({ queryKey: officeKeys.shifts });
+  const plan = () => {
+    setNotice(null);
+    setDialog("shift");
+  };
   const settings = useOfficeQuery(officeKeys.exportSettings, (api, token) =>
     api.getExportSettings(token),
   );
@@ -72,20 +86,19 @@ export function OfficeOverview() {
     [answer, today],
   );
   // The demo shifts (spec 2026-10-21) are no production: the day's figures, the chart, the line
-  // cards and the first steps leave them out; the shifts panel lists them, marked.
+  // table and the first steps leave them out. The schedule still includes every shift.
   const shifts = useMemo(
-    () => withoutDemo(allShifts, data.products.data),
+    () => (data.products.data ? withoutDemo(allShifts, data.products.data) : NO_SHIFTS),
     [allShifts, data.products.data],
   );
   const owingReason = useMemo(
-    () => reasonMissingShifts(withoutDemo(answer, data.products.data)),
+    () => (data.products.data ? reasonMissingShifts(withoutDemo(answer, data.products.data)) : []),
     [answer, data.products.data],
   );
-  const shiftsState = blockState(data.shifts);
-  const linesState = blockState(data.shifts, data.lines);
+  const shiftsState = blockState(data.shifts, data.products);
+  const linesState = blockState(data.lines);
   const days = useMemo(() => recentDays(shifts, today, 7), [shifts, today]);
   const todayFigures = dayFigures(shifts, today);
-  const yesterdayFigures = dayFigures(shifts, data.yesterday);
   // The host frees a revoked device's slot: the devices list (an administrator's) says which.
   const revoked = useMemo(
     () => revokedDeviceIds(admin ? data.devices.data : undefined),
@@ -97,13 +110,11 @@ export function OfficeOverview() {
   );
 
   const sources = [data.conflicts, data.backups, data.license, ...(admin ? [data.devices] : [])];
-  const failed = sources.filter((query) => query.isError && query.data === undefined);
-  const attentionState = sources.some((query) => query.isPending)
-    ? "loading"
-    : failed.length === sources.length
-      ? "error"
-      : "ready";
-  const conflictsPage = data.conflicts.data;
+  const failed = sources.filter((query) => query.isError);
+  const stale = data.hostDown || data.shifts.isRefetchError;
+  const hasClock = !data.hostDown && hostNowMs(data.backups) !== null;
+  const live = !stale && hasClock;
+  const conflictsPage = data.conflicts.isSuccess ? data.conflicts.data : undefined;
   const items = attentionItems({
     conflicts:
       conflictsPage === undefined
@@ -111,24 +122,28 @@ export function OfficeOverview() {
         : {
             total: conflictsPage.total,
             oldestDetectedAt:
-              conflictsPage.pageCount === 1 && conflictsPage.items.length > 0
+              hasClock && conflictsPage.pageCount === 1 && conflictsPage.items.length > 0
                 ? (conflictsPage.items
                     .map((conflict) => conflict.detectedAt)
                     .sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null)
                 : null,
           },
-    devices: admin ? (data.devices.data ?? null) : null,
-    backups: data.backups.data ?? null,
+    devices: admin && hasClock && data.devices.isSuccess ? data.devices.data : null,
+    backups: hasClock ? (data.backups.data ?? null) : null,
     license: data.license.data ?? null,
     settings: settings.data ?? null,
-    idleLines: cards.all
-      .filter((card) => card.status === "idle" && card.shift !== null)
-      .map((card) => ({
-        lineName: card.line.name,
-        shiftId: card.shift?.id ?? "",
-        minutes: card.idleMinutes ?? 0,
-      })),
-    silentParticipants: silentParticipants(shifts, data.lines.data ?? [], nowMs, revoked),
+    idleLines: live
+      ? cards
+          .filter((card) => card.status === "idle" && card.shift !== null)
+          .map((card) => ({
+            lineName: card.line.name,
+            shiftId: card.shift?.id ?? "",
+            minutes: card.idleMinutes ?? 0,
+          }))
+      : [],
+    silentParticipants: live
+      ? silentParticipants(shifts, data.lines.data ?? [], nowMs, revoked)
+      : [],
     waitingShifts: waitingOnAbsentDevices(shifts, revoked),
     reasonMissing: owingReason,
     nowMs,
@@ -136,87 +151,9 @@ export function OfficeOverview() {
     format: (instant) => zoneClock(new Date(instant), zone).hm,
   });
 
-  const nonArchivedLines = (data.lines.data ?? []).filter((line) => !line.archived);
-  const empty =
-    shiftsState === "ready" &&
-    data.lines.isSuccess &&
-    nonArchivedLines.length === 0 &&
-    shifts.length === 0;
-  const quiet =
-    shiftsState === "ready" &&
-    !empty &&
-    todayFigures.shifts === 0 &&
-    !shifts.some((shift) => shift.status === "active");
-
-  const retry = () => data.refetchAll();
-  const clock = zoneClock(new Date(), zone);
-  const asOf =
-    data.hostDown && data.updatedAt > 0 ? zoneClock(new Date(data.updatedAt), zone) : clock;
-  const staleAt = data.hostDown && data.updatedAt > 0 ? asOf.hm : null;
-  const sinceUpdate = formatDuration(Math.max(0, Date.now() - data.updatedAt));
-  const sinceText = t(`office.overview.duration.${sinceUpdate.unit}`, { count: sinceUpdate.count });
-
-  const basis = data.hostDown
-    ? staleAt === null
-      ? null
-      : t("office.overview.description.offline", { time: staleAt })
-    : shiftsState === "error"
-      ? null
-      : empty
-        ? t("office.overview.description.empty")
-        : shiftsState === "loading"
-          ? t("office.overview.description.loading")
-          : quiet
-            ? t("office.overview.description.quiet")
-            : t("office.overview.description.normal");
-  const dateLine = [
-    civilHeading(today),
-    `${clock.hm} (${clock.offset})`,
-    ...(basis === null || (data.hostDown && compact) ? [] : [basis]),
-  ].join(" · ");
-  const updated = (
-    <span className="ov-updated" aria-live="off">
-      <OfficeIcon name="sync" size={14} />
-      {data.updatedAt > 0 &&
-        t("office.overview.updated", { time: zoneClock(new Date(data.updatedAt), zone).hms })}
-    </span>
-  );
-  const description =
-    data.hostDown && compact ? (
-      <>
-        <span className="ov-offline-line" role="status">
-          <OfficeIcon name="wifiSlash" size={16} />
-          {staleAt === null
-            ? t("office.overview.offline.lineNoTime")
-            : t("office.overview.offline.line", { time: staleAt })}
-        </span>
-        {updated}
-      </>
-    ) : (
-      <>
-        {dateLine}
-        {updated}
-      </>
-    );
-
-  const summary =
-    admin && !data.hostDown && data.devices.data !== undefined
-      ? deviceSummary(data.devices.data, nowMs)
-      : null;
-  const calm =
-    summary === null
-      ? t("office.overview.attention.calm")
-      : t("office.overview.attention.calmDevices", {
-          online:
-            summary.byKind.station.online +
-            summary.byKind.handheld.online +
-            summary.byKind.office.online,
-          total:
-            summary.byKind.station.total +
-            summary.byKind.handheld.total +
-            summary.byKind.office.total,
-        });
-
+  const retry = data.refetchAll;
+  const asOf = zoneClock(new Date(data.updatedAt || Date.now()), zone);
+  const loading = shiftsState === "loading";
   const steps = firstSteps({
     org: data.org.data ?? null,
     lines: data.lines.data ?? [],
@@ -225,35 +162,50 @@ export function OfficeOverview() {
     shifts,
   });
 
+  // A quiet week alone cannot distinguish a new installation from an established site.
+  const setup =
+    canEdit &&
+    shiftsState === "ready" &&
+    data.lines.isSuccess &&
+    !stale &&
+    shifts.length === 0 &&
+    steps.some((step) => (step.id === "line" || step.id === "products") && step.done === false);
   return (
     <>
       <PageHeader
         className="ov-header"
         title={t("office.overview.title")}
-        description={description}
+        description={
+          <span className="ov-updated" aria-live="off">
+            <span>{civilHeading(today)}</span>
+            {!stale && data.updatedAt > 0 && (
+              <span>{t("office.overview.updated", { time: asOf.hms })}</span>
+            )}
+            <span>{asOf.offset}</span>
+          </span>
+        }
         actions={
           <>
-            {data.hostDown && compact && (
-              <Button variant="secondary" icon={<OfficeIcon name="reset" />} onClick={retry}>
-                {t("office.overview.offline.retry")}
-              </Button>
-            )}
-            {canPlan && (
-              <Button onClick={() => void navigate("/shifts")}>
+            <Button
+              variant="secondary"
+              icon={<OfficeIcon name="search" />}
+              onClick={() => void navigate("/codes")}
+            >
+              {t("office.overview.actions.searchCodes")}
+            </Button>
+            {canPlan && !setup && (
+              <Button icon={<OfficeIcon name="plus" />} onClick={plan}>
                 {t("office.overview.actions.planShift")}
               </Button>
             )}
-            {admin && (
-              <Button variant="secondary" onClick={() => void navigate("/devices")}>
-                {t("office.overview.actions.connectDevice")}
-              </Button>
-            )}
-            <Button variant="secondary" onClick={() => void navigate("/codes")}>
-              {t("office.overview.actions.searchCodes")}
-            </Button>
           </>
         }
       />
+      {notice && (
+        <Alert tone="ok" id={noticeId} tabIndex={-1}>
+          {notice}
+        </Alert>
+      )}
       {/*
         One polite region for the page's warnings (extension point T4 of the license spec): the
         license's and the host address's in the open, the copies' for the ear only (their list
@@ -266,83 +218,121 @@ export function OfficeOverview() {
         <OverviewBackups />
         {admin && <HostAddressNotice />}
       </div>
-      {data.hostDown && !compact && (
+      {stale && (
         <Alert
           tone="warn"
           role="status"
-          title={t("office.overview.offline.title")}
+          title={t(
+            data.hostDown ? "office.overview.offline.title" : "office.overview.offline.refresh",
+          )}
           action={
-            <Button variant="secondary" size="compact" onClick={retry}>
+            <Button variant="secondary" onClick={retry}>
               {t("office.overview.offline.retry")}
             </Button>
           }
         >
-          {staleAt === null
-            ? t("office.overview.offline.textNoTime")
-            : t("office.overview.offline.text", { time: staleAt, duration: sinceText })}
+          {data.updatedAt > 0
+            ? t("office.overview.offline.text", { time: asOf.hm })
+            : t("office.overview.offline.textNoTime")}
         </Alert>
       )}
       <div className="ov-page">
-        <div className="ov-main">
-          <KpiStrip
-            state={shiftsState}
-            error={data.shifts.error}
-            onRetry={retry}
-            today={todayFigures}
-            yesterday={yesterdayFigures}
-            conflicts={{
-              state: blockState(data.conflicts),
-              total: conflictsPage?.total ?? 0,
-            }}
-            staleAt={staleAt}
-            empty={empty}
-          />
-          <OutputChart
-            state={shiftsState}
-            error={data.shifts.error}
-            onRetry={retry}
-            days={days}
-            asOf={asOf.hm}
-            empty={empty}
-          />
-          <LineCards
-            state={linesState}
-            error={data.lines.error ?? data.shifts.error}
-            onRetry={retry}
-            cards={cards.cards}
-            hidden={cards.hidden}
-            products={data.products.data ?? []}
-            zone={zone}
-            today={today}
-            empty={
-              empty ||
-              (linesState === "ready" && nonArchivedLines.length === 0 && cards.all.length === 0)
-            }
-          />
-        </div>
-        <div className="ov-side">
-          {empty ? (
-            <FirstSteps steps={steps} />
-          ) : (
-            <AttentionPanel
-              state={attentionState}
-              error={failed[0]?.error}
+        <AttentionPanel
+          loading={sources.some((query) => query.isPending)}
+          failure={
+            failed[0] && !data.hostDown
+              ? {
+                  title: t(
+                    data.conflicts.isError && failed.length === 1
+                      ? "office.overview.attention.conflicts.error"
+                      : "office.overview.attention.errorTitle",
+                  ),
+                  error: failed[0].error,
+                }
+              : null
+          }
+          items={items}
+          onRetry={retry}
+        />
+        {shiftsState === "error" ? (
+          !data.hostDown && (
+            <BlockError
+              title={t(
+                data.shifts.isError
+                  ? "office.overview.shifts.errorTitle"
+                  : "office.overview.shifts.productError",
+              )}
+              error={data.shifts.error ?? data.products.error}
               onRetry={retry}
-              items={items}
-              calm={calm}
-              partial={failed.length > 0 && failed.length < sources.length}
             />
-          )}
-          <ShiftsPanel
-            state={shiftsState}
-            error={data.shifts.error}
-            onRetry={retry}
-            today={shiftDayRow(allShifts, today, true)}
-            tomorrow={shiftDayRow(allShifts, data.tomorrow, false)}
+          )
+        ) : setup ? (
+          <FirstSteps
+            steps={steps}
+            addLine={() => {
+              setNotice(null);
+              setDialog("line");
+            }}
           />
-          {!empty && <SystemPanel data={data} />}
-        </div>
+        ) : (
+          <>
+            <LineCards
+              state={loading ? "loading" : linesState}
+              error={data.lines.error}
+              onRetry={retry}
+              cards={cards}
+              products={data.products.data ?? []}
+              zone={zone}
+              today={today}
+              stale={stale}
+              hasClock={hasClock}
+            />
+            <div className="ov-summary">
+              <div className="ov-panel ov-output">
+                <KpiStrip loading={loading} today={todayFigures} asOf={asOf.hm} />
+                <OutputChart loading={loading} days={days} asOf={asOf.hm} />
+              </div>
+              <ShiftsPanel
+                loading={loading}
+                stale={stale}
+                today={shiftDayRow(allShifts, today, true)}
+                tomorrow={shiftDayRow(allShifts, data.tomorrow, false)}
+              />
+            </div>
+          </>
+        )}
+        <SystemPanel data={data} />
       </div>
+      {canPlan && dialog === "shift" && (
+        <ShiftCreateDrawer
+          onClose={() => setDialog(null)}
+          onSaved={(shift) => {
+            setDialog(null);
+            setNotice(t("office.shifts.created", { number: shift.number }));
+            refreshShifts();
+          }}
+          onReload={() => {
+            setDialog(null);
+            refreshShifts();
+          }}
+          onOutdated={refreshShifts}
+        />
+      )}
+      {canEdit && dialog === "line" && (
+        <LineDialog
+          mode={{ kind: "create" }}
+          onClose={() => setDialog(null)}
+          onSaved={(line) => {
+            storeLine(line);
+            setDialog(null);
+            setNotice(t("office.lines.created", { name: line.name }));
+          }}
+          onReload={() => {
+            setDialog(null);
+            void data.lines.refetch();
+          }}
+        />
+      )}
     </>
   );
 }

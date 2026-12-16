@@ -245,7 +245,7 @@ function panel(name: string): HTMLElement {
   return found;
 }
 
-describe("«Обзор» of the office (design 2026-10, phase 1)", () => {
+describe("«Обзор» of the office", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(NOW);
@@ -256,48 +256,69 @@ describe("«Обзор» of the office (design 2026-10, phase 1)", () => {
     window.innerWidth = 1024;
   });
 
-  it("shows the day's four figures with yesterday as text, the conflicts waiting as the fourth", async () => {
+  it("puts attention and lines first, keeps output separate from the conflict backlog", async () => {
     renderOffice(overviewSession());
     const strip = await screen.findByRole("group", { name: "Показатели за сутки" });
-    await waitFor(() => expect(within(strip).getByText("18 420")).toBeTruthy());
-    expect(within(strip).getByText("Вчера: 30 020")).toBeTruthy();
+    await within(strip).findByText("18 420");
     expect(within(strip).getByText("1 535")).toBeTruthy();
-    expect(within(strip).getByText("Вчера: 2 502")).toBeTruthy();
     expect(within(strip).getByText("21")).toBeTruthy();
-    expect(within(strip).getByText("Вчера: 35")).toBeTruthy();
-    expect(within(strip).getByText("ждут разбора")).toBeTruthy();
-    expect(within(strip).getByText("Расхождений")).toBeTruthy();
-    // No delta is drawn in phase 1: a percent sign or an arrow would claim «at the same time».
-    expect(within(strip).queryByText(/%/)).toBeNull();
+    expect(within(strip).getByText("Единицы в закрытых коробах")).toBeTruthy();
+    expect(within(strip).queryByText(/Расхождений|Единиц принято|%/)).toBeNull();
+    const lines = panel("Линии");
+    expect(
+      panel("Требует внимания").compareDocumentPosition(lines) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(lines.compareDocumentPosition(strip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("draws a card per line: status in a word, the shift, the product's print name, progress against the plan, pace and end", async () => {
+  it("explains mixed output while counting only accepted validations and units in closed boxes", async () => {
+    const session = overviewSession();
+    session.api.listShifts.mockResolvedValue([
+      RUNNING,
+      shiftOf({
+        ...IDLE,
+        mode: "validation",
+        totals: { acceptedUnits: 120, unitsInClosedBoxes: 0, closedBoxes: 0, closedPallets: 0 },
+      }),
+    ]);
+    renderOffice(session);
+    const strip = await screen.findByRole("group", { name: "Показатели за сутки" });
+    await within(strip).findByText("8 700");
+    expect(within(strip).getByText(/8 580 в коробах/)).toBeTruthy();
+    expect(strip.textContent).toContain("120 при валидации");
+  });
+
+  it("makes the whole line a shift link with product, progress, pace and end", async () => {
     renderOffice(overviewSession());
     const lines = await screen.findByRole("region", { name: "Линии" });
-    const running = await within(lines).findByRole("article", { name: "Линия 2" });
-    expect(within(running).getByText("Идёт")).toBeTruthy();
-    expect(within(running).getByRole("link", { name: "OCT26-004" }).getAttribute("href")).toBe(
-      `/shifts?shift=${RUNNING.id}`,
-    );
+    const running = await within(lines).findByRole("row", { name: /Линия 2/ });
+    expect(within(running).getByText("В работе")).toBeTruthy();
+    expect(
+      within(running)
+        .getByRole("link", { name: /OCT26-004/ })
+        .getAttribute("href"),
+    ).toBe(`/shifts?shift=${RUNNING.id}`);
     expect(within(running).getByText("Молоко 3,2%")).toBeTruthy();
-    expect(within(running).getByText("8 580 / 12 000 · 72 %")).toBeTruthy();
+    expect(within(running).getByText("8 580 / 12 000")).toBeTruthy();
+    expect(within(running).getByText("72 %")).toBeTruthy();
     expect(within(running).getByRole("progressbar").getAttribute("aria-valuenow")).toBe("72");
     expect(within(running).getByText(/шт\/ч/)).toBeTruthy();
     expect(within(running).getByText(/^≈ \d\d:\d\d$/)).toBeTruthy();
   });
 
-  it("calls a line silent for more than ten minutes idle, in a word and a timer, and lists it under attention in the warn tone", async () => {
+  it("reports the age of missing facts without diagnosing a production stop", async () => {
     renderOffice(overviewSession());
     const lines = await screen.findByRole("region", { name: "Линии" });
-    const idle = await within(lines).findByRole("article", { name: "Линия 10" });
-    expect(within(idle).getByText("Простой")).toBeTruthy();
-    expect(within(idle).getByText("нет сканов 18 мин")).toBeTruthy();
+    const idle = await within(lines).findByRole("row", { name: /Линия 10/ });
+    expect(within(idle).getByText("Нет данных 18 мин")).toBeTruthy();
+    expect(within(idle).queryByText(/шт\/ч|≈/)).toBeNull();
+    expect(screen.queryByText(/Простой|нет сканов/i)).toBeNull();
     const attention = panel("Требует внимания");
-    const row = within(attention)
-      .getByText(/Простой: Линия 10/)
-      .closest("li");
-    expect(row?.className).toContain("ov-attn__row--warn");
-    expect(within(row as HTMLElement).getByText(/Внимание:/)).toBeTruthy();
+    const row = within(attention).getByText("Нет новых данных 18 мин").closest("li");
+    if (!row) throw new Error("missing line warning");
+    expect(row.className).toContain("ov-attn__row--warn");
+    expect(within(row).getByText(/Внимание:/)).toBeTruthy();
+    expect(within(row).getByRole("button", { name: /Проверить смену.*Линия 10/ })).toBeTruthy();
   });
 
   it("lists what needs a person with a button to each: conflicts, a silent device, and the way to them", async () => {
@@ -315,10 +336,9 @@ describe("«Обзор» of the office (design 2026-10, phase 1)", () => {
     session.api.listDevices.mockResolvedValue([device({ id: "a" })]);
     session.api.listShifts.mockResolvedValue([YESTERDAY]);
     renderOffice(session);
-    const attention = await screen.findByRole("region", { name: "Требует внимания" });
-    expect(
-      await within(attention).findByText("Остальное в порядке: на связи 1 из 1."),
-    ).toBeTruthy();
+    await screen.findByRole("img", { name: /Выпуск по дням/ });
+    expect(screen.queryByRole("region", { name: "Требует внимания" })).toBeNull();
+    expect(screen.getByText("Расхождений нет")).toBeTruthy();
     const system = await screen.findByRole("region", { name: "Состояние системы" });
     expect(within(system).getByText("На связи 1 из 1")).toBeTruthy();
     expect(within(system).getByText("Все на связи")).toBeTruthy();
@@ -353,12 +373,12 @@ describe("«Обзор» of the office (design 2026-10, phase 1)", () => {
     renderOffice(overviewSession());
     const shifts = await screen.findByRole("region", { name: "Смены" });
     const today = (await within(shifts).findByText("Сегодня")).closest("li") as HTMLElement;
-    expect(within(today).getByText("2 идут")).toBeTruthy();
+    expect(within(today).getByText("2 открыты")).toBeTruthy();
     const tomorrow = within(shifts).getByText("Завтра").closest("li") as HTMLElement;
-    expect(within(tomorrow).getByText("1 план")).toBeTruthy();
-    expect(within(tomorrow).getByText("план 22 000")).toBeTruthy();
+    expect(within(tomorrow).getByText("1 в плане")).toBeTruthy();
+    expect(within(tomorrow).getByText("22 000 шт.")).toBeTruthy();
     expect(
-      within(shifts)
+      within(panel("Линии"))
         .getByRole("link", { name: /Все смены/ })
         .getAttribute("href"),
     ).toBe("/shifts");
@@ -367,7 +387,7 @@ describe("«Обзор» of the office (design 2026-10, phase 1)", () => {
   it("gives the chart a name and a summary, with a table in the page that a screen reader reads", async () => {
     renderOffice(overviewSession());
     const chart = await screen.findByRole("img", {
-      name: /Выпуск по дням за 7 дней: сегодня 18\s420, вчера 30\s020, пик 30\s020 — пт 9/,
+      name: /Выпуск по дням за 7 дней: сегодня 18\s420, вчера 30\s020, пик 30\s020 за пт 9/,
     });
     const tableId = chart.getAttribute("aria-describedby");
     expect(tableId).not.toBeNull();
@@ -387,8 +407,9 @@ describe("«Обзор» of the office (design 2026-10, phase 1)", () => {
     const table = document.querySelector(".ov-chart__table") as HTMLElement;
     expect(table.closest(".ov-visually-hidden")).toBeNull();
     expect(screen.queryByRole("img", { name: /Выпуск по дням/ })).toBeNull();
-    // 18 420 today against 30 020 yesterday: written with its minus, not only coloured.
-    expect(within(table).getByText("−11 600")).toBeTruthy();
+    expect(within(table).queryByText("−11 600")).toBeNull();
+    expect(within(table).getByText("+30 020")).toBeTruthy();
+    expect(within(table).getByRole("columnheader", { name: "Сегодня к 12:00" })).toBeTruthy();
     fireEvent.click(screen.getByRole("radio", { name: "График" }));
     expect(await screen.findByRole("img", { name: /Выпуск по дням/ })).toBeTruthy();
   });
@@ -426,37 +447,68 @@ describe("«Обзор» of the office (design 2026-10, phase 1)", () => {
     expect(screen.getByRole("button", { name: "Запланировать смену" })).toBeTruthy();
   });
 
-  it("offers the quick actions its role may use", async () => {
-    renderOffice(overviewSession());
-    expect(await screen.findByRole("button", { name: "Запланировать смену" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Подключить устройство" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Поиск кодов" })).toBeTruthy();
-  });
-
-  it("says a block that did not load in its own place and keeps the others", async () => {
+  it("opens the planning form directly without issuing a pairing code", async () => {
     const session = overviewSession();
-    session.api.listShifts.mockRejectedValue(new Error("down"));
+    session.api.listCounterparties.mockResolvedValue([]);
+    session.api.listTemplates.mockResolvedValue([]);
     renderOffice(session);
-    expect(await screen.findByText("Не удалось загрузить показатели")).toBeTruthy();
-    expect(screen.getByText("Не удалось загрузить выпуск")).toBeTruthy();
-    expect(screen.getByText("Не удалось загрузить линии")).toBeTruthy();
-    expect(screen.getByText("Не удалось загрузить смены")).toBeTruthy();
-    // The attention list and the system panel read other queries and stand.
-    const attention = screen.getByRole("region", { name: "Требует внимания" });
-    expect(await within(attention).findByText(/Расхождения ждут разбора: 3/)).toBeTruthy();
-    expect(screen.getAllByRole("button", { name: "Повторить" }).length).toBeGreaterThanOrEqual(4);
+    await screen.findByRole("img", { name: /Выпуск по дням/ });
+    expect(screen.queryByRole("button", { name: "Подключить устройство" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Поиск кодов" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Запланировать смену" }));
+    expect(await screen.findByRole("dialog", { name: "Новая смена" })).toBeTruthy();
+    expect(session.api.createPairingCode).not.toHaveBeenCalled();
   });
 
-  it("keeps the conflict figure when only the conflicts failed", async () => {
+  it("groups a failed shift read into one retry while independent warnings remain usable", async () => {
+    const session = overviewSession();
+    session.api.listShifts.mockRejectedValueOnce(new Error("down"));
+    renderOffice(session);
+    await screen.findByText("Не удалось загрузить смены");
+    expect(screen.queryByText(/Остальное в порядке/)).toBeNull();
+    expect(screen.queryByRole("group", { name: "Показатели за сутки" })).toBeNull();
+    expect(
+      await within(panel("Требует внимания")).findByText(/Расхождения ждут разбора: 3/),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Повторить" }));
+    await screen.findByRole("img", { name: /Выпуск по дням/ });
+    expect(screen.queryByText("Не удалось загрузить смены")).toBeNull();
+  });
+
+  it("never claims a clear backlog when only the conflicts failed", async () => {
     const session = overviewSession();
     session.api.listConflicts.mockRejectedValue(new Error("down"));
     renderOffice(session);
     const strip = await screen.findByRole("group", { name: "Показатели за сутки" });
-    await waitFor(() => expect(within(strip).getByText("18 420")).toBeTruthy());
-    expect(within(strip).getByText("не загрузилось")).toBeTruthy();
-    const attention = screen.getByRole("region", { name: "Требует внимания" });
-    expect(await within(attention).findByText(/Станция склада: нет связи/)).toBeTruthy();
-    expect(within(attention).getByRole("button", { name: "Повторить" })).toBeTruthy();
+    await within(strip).findByText("18 420");
+    expect(screen.queryByText("Расхождений нет")).toBeNull();
+    await screen.findByText("Не удалось загрузить расхождения");
+    expect(within(panel("Требует внимания")).getByText(/Станция склада: нет связи/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Повторить" })).toBeTruthy();
+  });
+
+  it("uses an open shift without claiming a pace or an interruption when the host clock is unavailable", async () => {
+    const session = overviewSession();
+    session.api.getBackups.mockRejectedValue(new Error("clock unavailable"));
+    renderOffice(session);
+    const lines = await screen.findByRole("region", { name: "Линии" });
+    await within(lines).findByText("8 580 / 12 000");
+    expect(within(lines).getAllByText("Открыта")).toHaveLength(2);
+    expect(within(lines).queryByText(/≈|шт\/ч|Была открыта|Нет данных/)).toBeNull();
+    expect(screen.queryByText("Нет связи с хостом")).toBeNull();
+    expect(screen.queryByText("Все на связи")).toBeNull();
+  });
+
+  it("does not turn a failed product list into unverified production totals", async () => {
+    const session = overviewSession();
+    session.api.listProducts.mockRejectedValue(new Error("unavailable"));
+    renderOffice(session);
+    await screen.findByText("Не удалось загрузить товары для расчёта выпуска");
+    expect(screen.queryByRole("group", { name: "Показатели за сутки" })).toBeNull();
+    expect(screen.queryByText("18 420")).toBeNull();
+    expect(
+      within(panel("Требует внимания")).getByRole("button", { name: /Разобрать/ }),
+    ).toBeTruthy();
   });
 
   it("shows skeletons with the headings real and the panels busy while the lists load", async () => {
@@ -472,7 +524,7 @@ describe("«Обзор» of the office (design 2026-10, phase 1)", () => {
     expect(document.querySelectorAll(".ov-skel").length).toBeGreaterThan(3);
   });
 
-  it("shows «Первые шаги» and a placeholder chart for a site with nothing in it, and no system panel", async () => {
+  it("walks through line creation without creating a device pairing code", async () => {
     const session = overviewSession();
     session.api.listShifts.mockResolvedValue([]);
     session.api.listLines.mockResolvedValue([]);
@@ -482,47 +534,54 @@ describe("«Обзор» of the office (design 2026-10, phase 1)", () => {
     renderOffice(session);
     const steps = await screen.findByRole("region", { name: "Первые шаги" });
     expect(within(steps).getByText("1 из 5")).toBeTruthy();
-    expect(within(steps).getByRole("button", { name: "Линии" })).toBeTruthy();
-    expect(await screen.findByText("График появится после первой смены")).toBeTruthy();
-    expect(screen.getByText("Линий пока нет")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Добавить линию" })).toBeTruthy();
-    expect(screen.queryByRole("region", { name: "Состояние системы" })).toBeNull();
-    expect(screen.getAllByText("нет данных").length).toBe(4);
+    expect(within(steps).getAllByRole("listitem")).toHaveLength(5);
+    expect(screen.queryByRole("img", { name: /Выпуск/ })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Показатели за сутки" })).toBeNull();
+    fireEvent.click(within(steps).getByRole("button", { name: "Добавить линию" }));
+    const modal = await screen.findByRole("dialog", { name: "Новая линия" });
+    session.api.createLine.mockResolvedValue(LINE_2);
+    fireEvent.change(within(modal).getByLabelText("Название линии"), {
+      target: { value: LINE_2.name },
+    });
+    fireEvent.click(within(modal).getByRole("button", { name: "Добавить" }));
+    expect(await within(steps).findByText("2 из 5")).toBeTruthy();
+    expect(within(steps).getByRole("button", { name: "Устройства" })).toBeTruthy();
+    expect(session.api.createLine).toHaveBeenCalledTimes(1);
+    expect(session.api.createPairingCode).not.toHaveBeenCalled();
   });
 
-  it("says «смен нет» on a quiet night, compares with yesterday in words and keeps the chart", async () => {
+  it("shows a real plan even when nothing has started today", async () => {
     const session = overviewSession();
-    session.api.listShifts.mockResolvedValue([YESTERDAY, { ...TOMORROW }]);
-    session.api.listConflicts.mockResolvedValue({ items: [], page: 1, pageCount: 1, total: 0 });
-    session.api.listDevices.mockResolvedValue([device({ id: "a" })]);
+    session.api.listShifts.mockResolvedValue([
+      YESTERDAY,
+      { ...TOMORROW, plannedDate: "2026-10-10", lineId: LINE_2.id },
+    ]);
     renderOffice(session);
     const strip = await screen.findByRole("group", { name: "Показатели за сутки" });
-    await waitFor(() => expect(within(strip).getByText("Вчера: 30 020")).toBeTruthy());
-    // Three figures of the day are zero, and no conflict waits.
-    expect(within(strip).getAllByText("0").length).toBe(4);
-    expect(document.querySelector(".mk-page-header__description")?.textContent).toMatch(/смен нет/);
+    await waitFor(() => expect(within(strip).getAllByText("0")).toHaveLength(3));
+    const row = within(panel("Линии")).getByRole("row", { name: /Линия 2/ });
+    expect(within(row).getByText("Запланирована")).toBeTruthy();
+    expect(within(row).getByRole("link").getAttribute("href")).toBe(`/shifts?shift=${TOMORROW.id}`);
+    expect(document.querySelector(".mk-page-header__description")?.textContent).not.toMatch(
+      /смен нет/,
+    );
     expect(screen.getByRole("img", { name: /сегодня 0, вчера 30\s020/ })).toBeTruthy();
   });
 
-  it("says the link is down in a banner in a roomy window, with the time the data is from", async () => {
-    renderOffice(overviewSession(), { link: OFFLINE });
-    const title = await screen.findByText("Нет связи с хостом", { selector: "strong, div, span" });
-    const banner = title.closest("[role=status]") as HTMLElement;
-    expect(banner).not.toBeNull();
-    expect(await within(banner).findByText(/Показаны данные на \d\d:\d\d/)).toBeTruthy();
-    expect(within(banner).getByRole("button", { name: "Повторить" })).toBeTruthy();
-    const strip = await screen.findByRole("group", { name: "Показатели за сутки" });
-    await waitFor(() => expect(within(strip).getAllByText(/^на \d\d:\d\d$/).length).toBe(4));
-  });
-
-  it("puts the same news in the page header's line in a narrow window, with «Повторить» among the buttons", async () => {
-    window.innerWidth = 1280;
-    renderOffice(overviewSession(), { link: OFFLINE });
-    const line = await screen.findByText(/^Нет связи с хостом · данные на \d\d:\d\d$/);
-    expect(line.closest("[role=status]")).not.toBeNull();
-    expect(screen.queryByText(/Станции продолжают работать офлайн/)).toBeNull();
-    expect(screen.getByRole("button", { name: "Повторить" })).toBeTruthy();
-  });
+  it.each([960, 1440])(
+    "marks snapshots and hides live health and forecasts offline at %i px",
+    async (width) => {
+      window.innerWidth = width;
+      renderOffice(overviewSession(), { link: OFFLINE });
+      const banner = (await screen.findByText(/Показаны данные на 12:00/)).closest("[role=status]");
+      expect(banner).not.toBeNull();
+      const lines = panel("Линии");
+      expect(within(lines).getAllByText("Была открыта")).toHaveLength(2);
+      expect(within(lines).queryByText(/≈|шт\/ч|В работе/)).toBeNull();
+      expect(screen.queryByText(/Остальное в порядке|Все на связи|Нет новых данных/)).toBeNull();
+      expect(screen.getByRole("button", { name: "Повторить" })).toBeTruthy();
+    },
+  );
 
   it("keeps what it showed when a later read fails, and says the figures are as of the last good read", async () => {
     vi.useRealTimers();
@@ -534,13 +593,16 @@ describe("«Обзор» of the office (design 2026-10, phase 1)", () => {
     await waitFor(() => expect(within(strip).getByText("18 420")).toBeTruthy());
     session.api.listShifts.mockRejectedValue(new Error("down"));
     await vi.advanceTimersByTimeAsync(31_000);
-    await waitFor(() => expect(within(strip).getAllByText(/^на \d\d:\d\d$/).length).toBe(4));
+    await screen.findByText(/Показаны данные на 12:00/);
     expect(within(strip).getByText("18 420")).toBeTruthy();
     expect(screen.queryByText("Не удалось загрузить показатели")).toBeNull();
-    expect(await screen.findByText("Нет связи с хостом")).toBeTruthy();
+    expect(within(panel("Линии")).queryByText(/≈/)).toBeNull();
+    session.api.listShifts.mockResolvedValue([RUNNING]);
+    await vi.advanceTimersByTimeAsync(31_000);
+    await within(panel("Линии")).findByText("В работе");
   });
 
-  it("shows only the three most pressing lines and a «+N» tile to the rest", async () => {
+  it("shows every line and filters delayed lines in place", async () => {
     const session = overviewSession();
     const more = ["Линия 3", "Линия 4", "Линия 5"].map((name, index) => ({
       ...LINE_2,
@@ -550,13 +612,14 @@ describe("«Обзор» of the office (design 2026-10, phase 1)", () => {
     session.api.listLines.mockResolvedValue([LINE_2, LINE_10, ...more]);
     renderOffice(session);
     const lines = await screen.findByRole("region", { name: "Линии" });
-    await within(lines).findByRole("article", { name: "Линия 2" });
-    expect(within(lines).getAllByRole("article")).toHaveLength(3);
-    expect(
-      within(lines)
-        .getByRole("link", { name: /\+2 линии/ })
-        .getAttribute("href"),
-    ).toBe("/lines");
+    await within(lines).findByRole("row", { name: /Линия 2/ });
+    expect(within(lines).getAllByRole("row")).toHaveLength(6);
+    const filter = within(lines).getByRole("button", { name: /Без данных/ });
+    fireEvent.click(filter);
+    expect(within(lines).getAllByRole("row")).toHaveLength(2);
+    expect(within(lines).getByText("Линия 10")).toBeTruthy();
+    fireEvent.click(filter);
+    expect(within(lines).getAllByRole("row")).toHaveLength(6);
   });
 
   it("warns of a host clock far from this PC's and of devices on another version, as rows of the list", async () => {

@@ -6,7 +6,12 @@ import { buildStockLotNumberLabelVariants } from "@markiro/domain";
 import { HostError } from "../src/host/client.js";
 import type { OfficeShift, TemplateDefaults } from "../src/host/protocol.js";
 import * as lotFit from "../src/labels/lot-number-fit.js";
-import { ORG_PROFILE, TECHNOLOGIST, type FakeOfficeSession } from "./support/office.js";
+import {
+  ORG_PROFILE,
+  renderOffice,
+  TECHNOLOGIST,
+  type FakeOfficeSession,
+} from "./support/office.js";
 import {
   ACTIVE,
   BOX_58,
@@ -331,6 +336,25 @@ describe("office shifts: planning a shift", () => {
     set("Товар", WATER.id);
     expect(valueOf("Шаблон этикетки короба")).toBe("");
     expect(options("Шаблон этикетки короба")).toEqual(["Коробка 58×40"]);
+  });
+
+  it("saves from the overview, refreshes the same day and keeps keyboard focus on the confirmation", async () => {
+    const session = shiftsSession([]);
+    const planned = { ...CREATED, plannedDate: "2026-10-09", lineId: LINE_2.id };
+    session.api.createShift.mockResolvedValue(planned);
+    renderOffice(session);
+    await screen.findByRole("img", { name: /Выпуск/ });
+    fireEvent.click(screen.getByRole("button", { name: "Запланировать смену" }));
+    await screen.findByRole("dialog", { name: "Новая смена" });
+    await waitFor(() => expect((field("Товар") as HTMLSelectElement).disabled).toBe(false));
+    fillMilk();
+    pickDate("Дата производства", "12 октября 2026");
+    session.api.listShifts.mockResolvedValue([planned]);
+    submit();
+    await expectFocusedNotice("Смена OCT26-006 запланирована.");
+    expect(session.api.createShift).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole("row", { name: /OCT26-006/ })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1, name: "Обзор" })).toBeTruthy();
   });
 
   it("plans the shift with the body built field by field, then closes, says so and reads the list again", async () => {

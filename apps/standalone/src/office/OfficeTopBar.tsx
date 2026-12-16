@@ -35,7 +35,7 @@ export interface OfficeTopBarProps {
 
 /**
  * The office header keeps breadcrumbs and account/device controls visible.
- * Healthy connection and synchronization states use compact dots.
+ * On the overview the host button names the link and also holds successful sync details.
  */
 export function OfficeTopBar({
   user,
@@ -55,6 +55,7 @@ export function OfficeTopBar({
   const link = useOfficeLink();
   const doneAt = useLastSyncTime(link.sync);
   const sync = syncChipModel(link.sync, doneAt);
+  const overview = pathname === "/";
   const hostTone = hostDotTone(link.status, link.sync);
   const syncWarning = hostDotTone(link.status, null) === "ok" && sync?.tone === "warn";
   const crumbs = crumbsFor(pathname);
@@ -109,8 +110,16 @@ export function OfficeTopBar({
               onClick={scanner.openSettings}
             />
           )}
-          <HostStatusDot status={link.status} sync={link.sync} compactWhenHealthy />
+          <HostStatusDot
+            status={link.status}
+            sync={link.sync}
+            compactWhenHealthy={!overview}
+            syncSummary={
+              overview && sync?.tone === "ok" ? t(sync.labelKey, { time: sync.time }) : null
+            }
+          />
           {sync !== null &&
+            !(overview && sync.tone === "ok") &&
             (sync.tone === "ok" ? (
               <span
                 className="office-sync-dot"

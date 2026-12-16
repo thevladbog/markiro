@@ -103,7 +103,7 @@ describe("«Обзор» with several devices on a line (plan 2b)", () => {
   it("says on a line's card how many of its devices are at work, and says nothing on a line of one", async () => {
     renderOffice(overviewSession());
     const lines = await screen.findByRole("region", { name: "Линии" });
-    const card = await within(lines).findByRole("article", { name: "Линия 2" });
+    const card = await within(lines).findByRole("row", { name: /Линия 2/ });
     expect(within(card).getByText("станций в смене: 2 из 3")).toBeTruthy();
     expect(within(lines).getAllByText(/станций в смене/)).toHaveLength(1);
   });
@@ -170,7 +170,7 @@ describe("a shift closed without its reason long ago (spec §12.9: the request s
     session.api.listShifts.mockResolvedValue([OLD]);
     renderOffice(session);
     const lines = await screen.findByRole("region", { name: "Линии" });
-    await within(lines).findByRole("article", { name: "Линия 2" });
+    await within(lines).findByRole("row", { name: /Линия 2/ });
     await screen.findByText("Смена OCT26-003 закрыта без причины");
     expect(within(lines).queryByText(/Последняя: OCT26-003/)).toBeNull();
   });

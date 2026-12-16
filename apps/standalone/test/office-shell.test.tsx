@@ -98,8 +98,22 @@ describe("HostStatusDot", () => {
 });
 
 describe("the office top bar and menu (design 2026-10)", () => {
-  it("shows a healthy host link as an accessible green dot beside the user's controls", async () => {
-    renderOffice(fakeOfficeSession(), { link: ONLINE });
+  it("names the host on the overview and keeps successful sync details inside the same control", async () => {
+    renderOffice(fakeOfficeSession(), { link: ONLINE, sync: sync() });
+    const header = await screen.findByRole("banner");
+    const button = within(header).getByRole("button", {
+      name: "Связь с хостом: На связи с хостом",
+    });
+    expect(within(button).getByText("Хост на связи")).toBeTruthy();
+    expect(header.querySelector(".office-sync-dot")).toBeNull();
+    fireEvent.click(button);
+    expect(within(header).getByRole("region", { name: /Связь с хостом/ }).textContent).toContain(
+      "Синхр. выполнена",
+    );
+  });
+
+  it("keeps a healthy host link compact outside the overview", async () => {
+    renderOffice(fakeOfficeSession(), { link: ONLINE, initialPath: "/shifts" });
     const header = (await screen.findByRole("banner")) as HTMLElement;
     const chip = within(header).getByRole("button", { name: "Связь с хостом: На связи с хостом" });
     expect(chip.querySelector(".status-dot--ok")).not.toBeNull();

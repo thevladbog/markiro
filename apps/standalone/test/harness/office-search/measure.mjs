@@ -31,8 +31,17 @@ try {
         });
       });
       if (headerOverflow) problems.push({ width, theme, headerOverflow: true });
+      // In compact mode the status controls mount when the tools panel opens.
+      const tools = page.getByRole("button", { name: /Настройки и состояние/ });
+      const toolsPanel = page.getByRole("dialog", { name: "Настройки и состояние" });
+      if (width <= 640) {
+        if ((await tools.getAttribute("aria-expanded")) !== "false")
+          problems.push({ width, theme, toolsInitiallyExpanded: true });
+        await tools.click();
+        await toolsPanel.waitFor();
+      }
       for (const selector of [".host-dot__button--compact", ".office-sync-dot"]) {
-        const dot = page.locator(selector);
+        const dot = (width <= 640 ? toolsPanel : page).locator(selector);
         if ((await dot.count()) !== 1) problems.push({ width, theme, missingHealthyDot: selector });
         else {
           const bounds = await dot.boundingBox();
@@ -47,6 +56,12 @@ try {
           )
             problems.push({ width, theme, expandedHealthyDot: selector, bounds });
         }
+      }
+      if (width <= 640) {
+        await page.keyboard.press("Escape");
+        await toolsPanel.waitFor({ state: "hidden" });
+        if (!(await tools.evaluate((button) => document.activeElement === button)))
+          problems.push({ width, theme, toolsFocusNotReturned: true });
       }
       const nav = page.getByRole("navigation", { name: "Разделы офиса" });
       const trigger = nav.getByRole("button", { name: "Поиск по системе", exact: true });

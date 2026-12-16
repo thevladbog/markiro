@@ -1,13 +1,14 @@
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useNavigate } from "react-router";
+import { Link } from "react-router";
 
-import { Button, StatusChip, type TagPhase } from "@markiro/ui";
+import { Button, StatusChip } from "@markiro/ui";
 
 import type { OfficeProduct } from "../../host/protocol.js";
 import { formatWhen } from "../backups/backup-format.js";
 import { BlockError, Skel } from "./blocks.js";
 import type { LineCard } from "./dashboard-model.js";
-import { relateToToday, zoneClock } from "./overview-time.js";
+import { civilDateOf, civilDayLabel, relateToToday, zoneClock } from "./overview-time.js";
 import { Glyph } from "./OverviewIcon.js";
 import { shiftProductTitle } from "../../lib/shift-product.js";
 import type { BlockState } from "./use-overview-data.js";
@@ -15,242 +16,199 @@ import { OfficeIcon } from "../OfficeIcon.js";
 
 const NUMBER = new Intl.NumberFormat("ru-RU");
 
-const PHASE: Record<LineCard["status"], TagPhase> = {
-  running: "active",
-  idle: "attention",
-  none: "none",
-};
-
-export interface LineCardsProps {
+interface LineCardsProps {
   state: BlockState;
   error: unknown;
   onRetry: () => void;
   cards: readonly LineCard[];
-  hidden: number;
   products: readonly OfficeProduct[];
   zone: string | null;
-  /** The organization's civil today, for «закрыта сегодня в 11:37». */
   today: string;
-  /** A site with no line yet: «Линий пока нет» and the way to add one. */
-  empty: boolean;
-  /** Seats for the skeleton while the lines load. */
-  skeletons?: number;
+  stale: boolean;
+  hasClock: boolean;
 }
 
-function CardView({
+function LineRow({
   card,
   products,
   zone,
   today,
-}: {
+  stale,
+  hasClock,
+}: Pick<LineCardsProps, "products" | "zone" | "today" | "stale" | "hasClock"> & {
   card: LineCard;
-  products: readonly OfficeProduct[];
-  zone: string | null;
-  today: string;
 }) {
   const { t } = useTranslation();
+  const { shift, nextPlanned, lastClosed, percent } = card;
+  const planned = shift === null ? nextPlanned : null;
+  const target = shift ?? planned ?? lastClosed;
+  const product =
+    card.productTitle ??
+    (target && shiftProductTitle(products.find((item) => item.id === target.productId)));
+  const idle = !stale && hasClock && card.status === "idle";
+  const running = !stale && hasClock && card.status === "running";
+  const phase = idle ? "attention" : running ? "active" : planned ? "planned" : "none";
+  const activeLabel = stale ? "stale" : hasClock ? card.status : "open";
+  const label = shift ? activeLabel : planned ? "planned" : "none";
   const closedWhen = (instant: string): string => {
     const relation = relateToToday(new Date(instant), zone, today);
     return relation.day === "other"
       ? formatWhen(instant, zone)
       : t(`office.overview.lines.${relation.day}At`, { time: relation.hm });
   };
-  const { shift } = card;
-  const status = (
-    <StatusChip
-      phase={PHASE[card.status]}
-      label={t(`office.overview.lines.status.${card.status}`)}
-    />
-  );
-  if (shift === null) {
-    const planned = card.nextPlanned;
-    const plannedProduct =
-      planned === null
-        ? null
-        : shiftProductTitle(products.find((product) => product.id === planned.productId)) || null;
-    const details =
-      planned === null
-        ? null
-        : [
-            planned.number,
-            plannedProduct,
-            planned.plannedQty === null ? null : NUMBER.format(planned.plannedQty),
-          ]
-            .filter((part): part is string => part !== null)
-            .join(" · ");
-    return (
-      <article className="ov-line" aria-label={card.line.name}>
-        <header className="ov-line__head">
-          <h3 className="ov-line__name">{card.line.name}</h3>
-          {status}
-        </header>
-        <p className="ov-line__strong">{t("office.overview.lines.noShift")}</p>
-        {card.lastClosed !== null && card.lastClosed.closedAt !== null && (
-          <p className="ov-line__note">
-            {t("office.overview.lines.lastClosed", {
-              number: card.lastClosed.number,
-              when: closedWhen(card.lastClosed.closedAt),
-            })}
-          </p>
-        )}
-        {details !== null && (
-          <p className="ov-line__note">{t("office.overview.lines.planned", { details })}</p>
-        )}
-        <Link className="ov-line__link" to="/shifts">
-          {t("office.overview.lines.link")}
-          <OfficeIcon name="arrowRight" size={16} />
-        </Link>
-      </article>
-    );
-  }
-  const idle = card.status === "idle";
+  const eta = running && card.etaAt !== null ? new Date(card.etaAt) : null;
+  const etaDate = eta && civilDateOf(eta, zone);
+  const day = etaDate && etaDate !== today ? civilDayLabel(etaDate) : null;
   return (
-    <article className="ov-line" aria-label={card.line.name}>
-      <header className="ov-line__head">
-        <h3 className="ov-line__name">{card.line.name}</h3>
-        {status}
-      </header>
-      <Link className="ov-line__number" to={`/shifts?shift=${encodeURIComponent(shift.id)}`}>
-        {shift.number}
-      </Link>
-      {card.productTitle !== null && <p className="ov-line__product">{card.productTitle}</p>}
-      {card.percent === null ? (
-        <p className="ov-line__figures">
-          {t("office.overview.lines.progressNoPlan", { done: NUMBER.format(card.done) })}
-        </p>
-      ) : (
-        <>
-          <p className="ov-line__figures">
-            {t("office.overview.lines.progress", {
-              done: NUMBER.format(card.done),
-              planned: NUMBER.format(card.planned ?? 0),
-              percent: card.percent,
-            })}
-          </p>
-          <span
-            className={idle ? "ov-bar ov-bar--idle" : "ov-bar"}
-            role="progressbar"
-            aria-label={t("office.overview.lines.progressLabel", { number: shift.number })}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={card.percent}
-          >
-            <span className="ov-bar__fill" style={{ width: `${card.percent}%` }} />
+    <tr className={idle ? "ov-line ov-line--idle" : "ov-line"}>
+      <th scope="row">
+        {target ? (
+          <Link className="ov-line__link" to={`/shifts?shift=${encodeURIComponent(target.id)}`}>
+            <strong>{card.line.name}</strong>
+            <span>{target.number}</span>
+          </Link>
+        ) : (
+          <strong>{card.line.name}</strong>
+        )}
+        {card.stations && (
+          <span className="ov-line__stations">
+            <Glyph name="users" size={16} />
+            {t("office.overview.lines.stations", card.stations)}
           </span>
-        </>
-      )}
-      {idle ? (
-        <p className="ov-line__idle">
-          <Glyph name="timer" size={16} />
-          <span>
-            {t("office.overview.lines.noScans", {
-              duration: t(`office.overview.duration.minutes`, { count: card.idleMinutes ?? 0 }),
-            })}
-          </span>
-        </p>
-      ) : (
-        (card.paceHourly !== null || card.etaAt !== null) && (
-          <p className="ov-line__pace">
-            {card.paceHourly !== null && (
-              <span>
-                <Glyph name="gauge" size={16} />
-                {t("office.overview.lines.pace", { pace: NUMBER.format(card.paceHourly) })}
+        )}
+      </th>
+      <td>{product || "—"}</td>
+      <td>
+        <StatusChip
+          wrap
+          phase={phase}
+          label={t(`office.overview.lines.status.${label}`, {
+            duration: t("office.overview.duration.minutes", { count: card.idleMinutes ?? 0 }),
+          })}
+        />
+      </td>
+      <td>
+        {shift ? (
+          percent === null ? (
+            t("office.overview.lines.progressNoPlan", { done: NUMBER.format(card.done) })
+          ) : (
+            <>
+              <div className="ov-line__figures">
+                <span>
+                  {t("office.overview.lines.progress", {
+                    done: NUMBER.format(card.done),
+                    planned: NUMBER.format(card.planned ?? 0),
+                  })}
+                </span>
+                <strong>{t("office.overview.lines.percent", { percent })}</strong>
+              </div>
+              <span
+                className={running ? "ov-bar ov-bar--running" : "ov-bar"}
+                role="progressbar"
+                aria-label={t("office.overview.lines.progressLabel", { number: shift.number })}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={percent}
+              >
+                <span className="ov-bar__fill" style={{ width: `${percent}%` }} />
               </span>
+            </>
+          )
+        ) : planned ? (
+          <>
+            {t(
+              planned.plannedDate === today
+                ? "office.overview.shifts.today"
+                : "office.overview.shifts.tomorrow",
             )}
-            {card.etaAt !== null && (
-              <span>
-                <Glyph name="flag" size={16} />
-                {t("office.overview.lines.eta", { time: zoneClock(new Date(card.etaAt), zone).hm })}
-              </span>
-            )}
-          </p>
-        )
-      )}
-      {card.stations !== null && (
-        <p className="ov-line__stations">
-          <Glyph name="users" size={16} />
-          <span>
-            {t("office.overview.lines.stations", {
-              active: card.stations.active,
-              max: card.stations.max,
-            })}
-          </span>
-        </p>
-      )}
-    </article>
+            {planned.plannedQty !== null &&
+              " · " +
+                t("office.overview.shifts.plan", { planned: NUMBER.format(planned.plannedQty) })}
+          </>
+        ) : lastClosed?.closedAt ? (
+          t("office.overview.lines.lastClosed", { when: closedWhen(lastClosed.closedAt) })
+        ) : (
+          "—"
+        )}
+      </td>
+      <td className="ov-line__pace">
+        {running && card.paceHourly !== null && card.paceHourly > 0
+          ? t("office.overview.lines.pace", { pace: NUMBER.format(card.paceHourly) })
+          : "—"}
+      </td>
+      <td className="ov-line__eta">
+        {eta
+          ? t("office.overview.lines.eta", {
+              time: (day ? day.weekday + " " + day.day + " · " : "") + zoneClock(eta, zone).hm,
+            })
+          : "—"}
+      </td>
+      <td className="ov-line__arrow">{target && <OfficeIcon name="caretRight" size={16} />}</td>
+    </tr>
   );
 }
 
-/** The lines as cards: status, shift, product, progress against the plan, pace and the expected end. */
-export function LineCards({
-  state,
-  error,
-  onRetry,
-  cards,
-  hidden,
-  products,
-  zone,
-  today,
-  empty,
-  skeletons = 3,
-}: LineCardsProps) {
+/** Keep all lines in name order. The link in the row heading stretches over the entire row. */
+export function LineCards({ state, error, onRetry, cards, stale, ...context }: LineCardsProps) {
   const { t } = useTranslation();
-  const navigate = useNavigate();
+  const [delayedOnly, setDelayedOnly] = useState(false);
   const title = t("office.overview.lines.title");
-  if (state === "error") {
-    return (
-      <section className="ov-lines ov-lines--state" aria-label={title}>
-        <BlockError title={t("office.overview.lines.errorTitle")} error={error} onRetry={onRetry} />
-      </section>
-    );
-  }
-  if (state === "loading") {
-    return (
-      <section className="ov-lines" aria-label={title} aria-busy="true">
-        {Array.from({ length: skeletons }, (_, index) => (
-          <div className="ov-line" key={index} aria-hidden="true">
-            <Skel className="ov-skel--title" />
-            <Skel className="ov-skel--line" />
-            <Skel className="ov-skel--line" />
-            <Skel className="ov-skel--line" />
-          </div>
-        ))}
-      </section>
-    );
-  }
-  if (empty) {
-    return (
-      <section className="ov-lines ov-lines--state" aria-label={title}>
-        <div className="ov-empty">
-          <Glyph name="chart" size={28} />
-          <div className="ov-empty__text">
-            <strong>{t("office.overview.lines.emptyTitle")}</strong>
-            <span>{t("office.overview.lines.emptyHint")}</span>
-          </div>
-          <Button icon={<OfficeIcon name="plus" />} onClick={() => void navigate("/lines")}>
-            {t("office.overview.lines.addLine")}
-          </Button>
-        </div>
-      </section>
-    );
-  }
+  const delayed = stale || !context.hasClock ? [] : cards.filter((card) => card.status === "idle");
+  const canFilter = cards.length > 4 && delayed.length > 0;
+  const filtered = canFilter && delayedOnly;
+  const open = cards.filter((card) => card.shift).length;
   return (
-    <section className="ov-lines" aria-label={title}>
-      {cards.map((card) => (
-        <CardView key={card.line.id} card={card} products={products} zone={zone} today={today} />
-      ))}
-      {hidden > 0 && (
-        <Link
-          className="ov-line ov-line--more"
-          to="/lines"
-          title={t("office.overview.lines.moreHint")}
-        >
-          <strong>{t("office.overview.lines.moreLink", { count: hidden })}</strong>
-          <span className="ov-line__link">
-            {t("office.overview.lines.title")}
-            <OfficeIcon name="arrowRight" size={16} />
+    <section className="ov-panel ov-lines" aria-label={title} aria-busy={state === "loading"}>
+      <header className="ov-panel__head">
+        <h2 className="ov-panel__title">{title}</h2>
+        {state === "ready" && !stale && (
+          <span className="ov-lines__count">
+            {t("office.overview.lines.open", { count: open })}
           </span>
+        )}
+        {canFilter && (
+          <Button
+            variant={filtered ? "primary" : "secondary"}
+            aria-pressed={filtered}
+            onClick={() => setDelayedOnly(!filtered)}
+          >
+            {t("office.overview.lines.filter", { count: delayed.length })}
+          </Button>
+        )}
+        <Link className="ov-panel__link" to="/shifts">
+          {t("office.overview.shifts.all")}
+          <OfficeIcon name="arrowRight" size={16} />
         </Link>
+      </header>
+      {state === "error" ? (
+        <BlockError title={t("office.overview.lines.errorTitle")} error={error} onRetry={onRetry} />
+      ) : state === "loading" ? (
+        [0, 1, 2].map((n) => <Skel className="ov-skel--row" key={n} />)
+      ) : cards.length === 0 ? (
+        <p className="ov-empty">{t("office.overview.lines.emptyTitle")}</p>
+      ) : (
+        <table className="ov-lines__table" aria-label={title}>
+          <thead>
+            <tr>
+              <th scope="col">{t("office.overview.lines.name")}</th>
+              <th scope="col">{t("office.overview.lines.product")}</th>
+              <th scope="col">{t("office.overview.lines.state")}</th>
+              <th scope="col">{t("office.overview.lines.output")}</th>
+              <th scope="col" className="ov-line__pace">
+                {t("office.overview.lines.speed")}
+              </th>
+              <th scope="col" className="ov-line__eta">
+                {t("office.overview.lines.forecast")}
+              </th>
+              <th scope="col" className="ov-line__arrow" aria-hidden="true" />
+            </tr>
+          </thead>
+          <tbody>
+            {(filtered ? delayed : cards).map((card) => (
+              <LineRow key={card.line.id} card={card} stale={stale} {...context} />
+            ))}
+          </tbody>
+        </table>
       )}
     </section>
   );

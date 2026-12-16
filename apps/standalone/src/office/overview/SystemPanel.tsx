@@ -9,6 +9,7 @@ import { formatWhen } from "../backups/backup-format.js";
 import { lastMomentBefore, licenseDay } from "../../lib/license-dates.js";
 import { licenseTerms, stateText, stateTone } from "../info/license/license-view.js";
 import { OfficeIcon, type OfficeIconName } from "../OfficeIcon.js";
+import { Glyph } from "./OverviewIcon.js";
 import { Skel } from "./blocks.js";
 import { deviceSummary } from "./overview-model.js";
 import { relateToToday } from "./overview-time.js";
@@ -27,17 +28,20 @@ function Row({ icon, label, fact, to, chip, loading = false }: RowProps) {
   return (
     <li className="ov-sys__row">
       <Link className="ov-sys__link" to={to}>
-        <span className="ov-sys__icon">
-          <OfficeIcon name={icon} size={20} />
-        </span>
+        {chip?.phase === "done" ? (
+          <span className="ov-sys__ok">
+            <Glyph name="checkCircle" size={16} />
+            <span className="ov-visually-hidden">{chip.label}</span>
+          </span>
+        ) : (
+          <OfficeIcon name={icon} size={16} />
+        )}
         <span className="ov-sys__text">
           <strong>{label}</strong>
           {loading ? <Skel className="ov-skel--line" /> : <span>{fact}</span>}
         </span>
-        {loading ? (
-          <Skel className="ov-skel--chip" />
-        ) : (
-          chip !== null && <StatusChip phase={chip.phase} label={chip.label} />
+        {!loading && chip && chip.phase !== "done" && chip.phase !== "none" && (
+          <StatusChip phase={chip.phase} label={chip.label} />
         )}
       </Link>
     </li>
@@ -64,7 +68,7 @@ export function SystemPanel({ data }: { data: OverviewData }): ReactNode {
     let fact = t("office.overview.system.noDataFact");
     let chip: RowProps["chip"] = { phase: "none", label: noData };
     const loading = data.devices.isPending;
-    if (data.devices.data !== undefined && !data.hostDown) {
+    if (data.devices.isSuccess && data.backups.isSuccess && !data.hostDown) {
       const summary = deviceSummary(data.devices.data, data.nowMs);
       const total = Object.values(summary.byKind).reduce((sum, kind) => sum + kind.total, 0);
       const online = Object.values(summary.byKind).reduce((sum, kind) => sum + kind.online, 0);
@@ -81,7 +85,7 @@ export function SystemPanel({ data }: { data: OverviewData }): ReactNode {
                 label: t("office.overview.system.devicesSilent", { count: summary.silent.length }),
               };
       }
-    } else if (data.devices.isError && data.devices.data === undefined) {
+    } else if (data.devices.isError) {
       fact = t("office.overview.system.errorFact");
     }
     rows.push(
@@ -101,7 +105,7 @@ export function SystemPanel({ data }: { data: OverviewData }): ReactNode {
     let fact = t("office.overview.system.noDataFact");
     let chip: RowProps["chip"] = { phase: "none", label: t("office.overview.system.noData") };
     const state = data.backups.data;
-    if (state !== undefined) {
+    if (data.backups.isSuccess && state !== undefined) {
       const newest = [state.local.copies[0], state.second?.copies[0]]
         .filter((copy) => copy !== undefined)
         .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
@@ -139,7 +143,7 @@ export function SystemPanel({ data }: { data: OverviewData }): ReactNode {
     let fact = t("office.overview.system.noDataFact");
     let chip: RowProps["chip"] = { phase: "none", label: t("office.overview.system.noData") };
     const license = data.license.data;
-    if (license !== undefined) {
+    if (data.license.isSuccess && !data.hostDown && license !== undefined) {
       const tone = stateTone(license.state);
       const text = stateText(license);
       const term = licenseTerms(license, data.zone)[0];
@@ -194,9 +198,21 @@ export function SystemPanel({ data }: { data: OverviewData }): ReactNode {
   }
 
   return (
-    <section className="ov-panel ov-sys" aria-label={title}>
+    <section className="ov-sys" aria-label={title}>
       <h2 className="ov-visually-hidden">{title}</h2>
-      <ul className="ov-sys__list">{rows}</ul>
+      <ul className="ov-sys__list">
+        {rows}
+        {!data.hostDown && data.conflicts.isSuccess && data.conflicts.data.total === 0 && (
+          <li className="ov-sys__row">
+            <Link className="ov-sys__link" to="/conflicts">
+              <span className="ov-sys__ok">
+                <Glyph name="checkCircle" size={16} />
+              </span>
+              {t("office.overview.system.clear")}
+            </Link>
+          </li>
+        )}
+      </ul>
     </section>
   );
 }
