@@ -129,6 +129,7 @@ it.each([false, true])(
     api.createProduct.mockResolvedValueOnce({ ...milk, gtin14: next });
     click(set ? "Добавить набор" : "Добавить товар");
     enter(label, gtin);
+    expect(screen.getByText("Тестовый контур").classList).toContain("mk-badge--warn");
     click("Загрузить из ЧЗ");
     await screen.findByRole("checkbox", { name: "Добавить фото" });
     click("Заполнить карточку");
@@ -191,8 +192,10 @@ it("applies only the checked difference and preserves the local revision, printi
   fireEvent.click(
     await screen.findByRole("button", { name: "Изменить товар «" + milk.name + "»" }),
   );
+  expect(screen.getByText("Тестовый контур").classList).toContain("mk-badge--warn");
   click("Обновить из ЧЗ");
   fireEvent.click(await screen.findByRole("checkbox", { name: "Перенести название" }));
+  expect(screen.getByText("Тестовый контур").classList).toContain("mk-badge--warn");
   click("Применить выбранное");
   expect(api.updateProduct).not.toHaveBeenCalled();
   click("Сохранить");
@@ -214,6 +217,19 @@ it("applies only the checked difference and preserves the local revision, printi
   );
 });
 
+it("explains an unresolved GTIN without proposing an arbitrary product group", async () => {
+  const api = await open();
+  invoke.mockResolvedValue([{ gtin, card: { ...card, group: null } }]);
+  click("Импорт из ЧЗ");
+  enter("Список GTIN", gtin);
+  click("Найти товары");
+  const dialog = within(screen.getByRole("dialog"));
+  await dialog.findByText("Кефир");
+  expect(dialog.getByText(/Не удалось определить товарную группу по GTIN/u)).toBeTruthy();
+  expect(dialog.queryByText("Молочная продукция")).toBeNull();
+  expect(api.createProduct).not.toHaveBeenCalled();
+});
+
 it("filters existing, archived, invalid and repeated GTINs before lookup, then creates only selected rows", async () => {
   const other = "04006381333931";
   const api = await open([
@@ -229,7 +245,9 @@ it("filters existing, archived, invalid and repeated GTINs before lookup, then c
   enter("Список GTIN", [milk.gtin14, "12345670", gtin, gtin.slice(1), "123", other].join("\n"));
   click("Найти товары");
   const dialog = within(screen.getByRole("dialog"));
+  expect(screen.getByText("Тестовый контур").classList).toContain("mk-badge--warn");
   await dialog.findByText("Кефир");
+  expect(screen.getByText("Тестовый контур").classList).toContain("mk-badge--warn");
   expect(invoke).toHaveBeenCalledWith(
     "chz_catalog_import",
     expect.objectContaining({ gtins: [gtin, other] }),
@@ -244,7 +262,7 @@ it("filters existing, archived, invalid and repeated GTINs before lookup, then c
   await waitFor(() => expect(api.createProduct).toHaveBeenCalledTimes(1));
   expect(api.createProduct).toHaveBeenCalledWith(
     expect.any(String),
-    expect.objectContaining({ gtin14: gtin, name: card.name }),
+    expect.objectContaining({ gtin14: gtin, name: card.name, chzProductGroupCode: 8 }),
   );
 });
 

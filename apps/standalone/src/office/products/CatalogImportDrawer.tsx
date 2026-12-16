@@ -13,6 +13,7 @@ import { catalogState } from "../chz/CatalogStatus.js";
 import { HostError } from "../../host/client.js";
 import type { OfficeProduct, ProductGroup } from "../../host/protocol.js";
 import { catalogErrorText, readChzConnection, useChzConnectionKey } from "../chz/connection.js";
+import { Contour } from "../chz/Contour.js";
 import { useOfficeSession } from "../office-session.js";
 import { useReportDirty } from "../dirty-guard.js";
 import { officeKeys } from "../office-query.js";
@@ -249,7 +250,7 @@ export function CatalogImportDrawer({ products, groups, onClose, onRefresh }: Pr
         <div className="nk-import">
           <div className="nk-heading">
             <strong>{t("office.chzCatalog.title")}</strong>
-            <span>{t(`office.chzDocuments.contour.${connection.environment}`)}</span>
+            <Contour environment={connection.environment} />
           </div>
           {!rows && (
             <Textarea

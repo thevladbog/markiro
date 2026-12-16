@@ -14,6 +14,7 @@ import {
 import type { OfficeProduct, ProductGroup } from "../../host/protocol.js";
 import { CatalogStatus, catalogState, useCatalogPreview } from "../chz/CatalogStatus.js";
 import { catalogErrorText } from "../chz/connection.js";
+import { Contour } from "../chz/Contour.js";
 import { useOfficeSession } from "../office-session.js";
 import { proposal, recipeLabel, type Proposal, type CatalogChange } from "./catalog-import.js";
 import { encodePhoto } from "./photo-encode.js";
@@ -281,7 +282,7 @@ export function CatalogLookup(fields: LookupProps) {
       ) : (
         <div className="nk-heading">
           {button}
-          <small>{t(`office.chzDocuments.contour.${connection.environment}`)}</small>
+          <Contour environment={connection.environment} />
         </div>
       )}
       {failure && <Alert tone="error">{failure}</Alert>}

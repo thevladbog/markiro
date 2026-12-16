@@ -196,7 +196,7 @@ function OrderExportDialog({
 function ReceiptDeadlines({ order, now }: { order: ChzOrder; now: Date }) {
   const { t } = useTranslation();
   if (
-    order.paymentType !== 2 ||
+    order.paymentType === 1 ||
     new Set(order.receiptDeadlines.map((block) => block.reportDueAt)).size < 2
   ) {
     return null;
@@ -416,7 +416,10 @@ function OrderDetails({ order, navigation }: { order: ChzOrder; navigation: Orde
     {
       id: "payment",
       term: t("office.chzDocuments.form.payment"),
-      description: t(`office.chzDocuments.payment.${order.paymentType}`),
+      description:
+        order.paymentType === null
+          ? t("office.chzDocuments.form.noPaymentChoice")
+          : t(`office.chzDocuments.payment.${order.paymentType}`),
     },
     {
       id: "deadline",

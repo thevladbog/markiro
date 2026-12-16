@@ -8,6 +8,7 @@ import {
   type ChzCodeCheckProblems,
   type ChzEnvironment,
 } from "../../host/chz-aggregation.js";
+import { Contour } from "../chz/Contour.js";
 import { codeCheckQueryKey } from "../chz/code-checks.js";
 import { formTimeZone } from "../forms/render-form.js";
 import { ListCard } from "../list/ListCard.js";
@@ -79,9 +80,7 @@ export function ChzCodeProblems({
         <header className="chz-registry-header">
           <div className="chz-registry-header__context">
             <h2>{t("office.chz.codeCheck.shiftTitle", { number })}</h2>
-            <p>
-              {t("office.chz.codeCheck.contour", { environment: t(`office.chz.${environment}`) })}
-            </p>
+            <Contour environment={environment} />
           </div>
           <div className="chz-registry-header__filters">
             <Badge tone="neutral">{t("office.chz.codeCheck.filter")}</Badge>

@@ -8,6 +8,7 @@ import { z } from "zod";
 import type { ImportCard } from "../../host/catalog-import.js";
 import { chzCommand, type ChzEnvironment } from "../../host/chz-aggregation.js";
 import { officeKeys, useOfficeQuery } from "../office-query.js";
+import { Contour } from "./Contour.js";
 import { useOfficeSession } from "../office-session.js";
 import { catalogErrorText, readChzConnection, useChzConnectionKey } from "./connection.js";
 
@@ -162,6 +163,7 @@ export function CatalogStatus({
     <section className="chz-catalog-status" aria-label={t("office.chzCatalog.title")}>
       <div className="chz-catalog-status__header">
         <strong>{t("office.chzCatalog.title")}</strong>
+        {!inOrder && saved && <Contour environment={saved.environment} />}
         <Badge tone={current === "published" ? "ok" : current === "errors" ? "error" : "neutral"}>
           {t(`office.chzCatalog.status.${current}`)}
         </Badge>

@@ -1,9 +1,15 @@
 pub mod printing;
+pub mod rules;
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub use super::chz_aggregation::Environment;
+
+/// V2 offices support both nullable paymentType and per-format serialLength.
+/// Absence of the header selects the original office order contract.
+pub const ORDER_SCHEMA_HEADER: &str = "x-markiro-chz-order-schema";
+pub const ORDER_SCHEMA_V2: &str = "2";
 
 pub const MAX_ORDER_CODES: u32 = 150_000;
 pub const MAX_BLOCK_CODES: u32 = 1_000;
@@ -42,6 +48,7 @@ pub enum BufferStatus {
 pub struct Format {
     pub template_id: u32,
     pub name: String,
+    pub serial_length: usize,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -52,6 +59,8 @@ pub struct Options {
     pub product_group: String,
     pub participant_inn: String,
     pub formats: Vec<Format>,
+    pub payment_selectable: bool,
+    /// Retained for offices using the original single-length schema.
     pub serial_length: usize,
 }
 
@@ -65,7 +74,7 @@ pub struct Reserve {
     pub quantity: u32,
     pub template_id: u32,
     pub release_method: ReleaseMethod,
-    pub payment_type: u32,
+    pub payment_type: Option<u32>,
     pub serial_numbers: Vec<String>,
 }
 
@@ -79,7 +88,7 @@ pub struct Order {
     pub quantity: u32,
     pub template_id: u32,
     pub release_method: ReleaseMethod,
-    pub payment_type: u32,
+    pub payment_type: Option<u32>,
     pub serial_numbers: Vec<String>,
     pub product_name: String,
     pub gtin: String,

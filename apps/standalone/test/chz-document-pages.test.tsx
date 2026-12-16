@@ -1,9 +1,10 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 
 import productFixture from "../proto/fixtures/office-product.json";
+import { HostError } from "../src/host/client.js";
 import { ChzError } from "../src/host/chz-aggregation.js";
 import { officeProductSchema } from "../src/host/protocol.js";
 import type { ChzDocumentRow, ChzOrder } from "../src/host/chz-documents.js";
@@ -89,6 +90,21 @@ function mount(api: ReturnType<typeof fakeHostApi>, url: string) {
 
 afterEach(() => {
   localStorage.clear();
+});
+
+it("tags both environments in the document registry", async () => {
+  const api = fakeHostApi({
+    listChzDocuments: vi.fn(async () => ({
+      rows: [row, { ...row, id: receivedOrderId, environment: "production" as const }],
+      total: 2,
+      page: 1,
+      pageCount: 1,
+    })),
+  });
+  mount(api, "/chz-documents");
+  const table = within(await screen.findByRole("table"));
+  expect((await table.findByText("Рабочий")).classList).toContain("mk-badge--steel");
+  expect(table.getByText("Тестовый").classList).toContain("mk-badge--warn");
 });
 
 it("restores server registry filters and table position when returning from an order", async () => {
@@ -282,14 +298,145 @@ it("removes receipt eligibility when the order reaches its expiry while open", a
   }
 });
 
-it("uses the only permitted code format and submits after confirming the product and contour", async () => {
+it.each([
+  [11, "шаблон"],
+  [3, "сведения о производстве"],
+  [7, "отдельное подключение"],
+  [15, "версию хоста"],
+] as const)(
+  "explains the unsupported group %i without suggesting a duplicate or retrying",
+  async (code, reason) => {
+    saveTestConnection();
+    const product = officeProductSchema.parse({
+      ...productFixture,
+      id: productId,
+      name: "Товар для проверки",
+      chzProductGroupCode: code,
+    });
+    const api = fakeHostApi({
+      listProducts: vi.fn(async () => [product]),
+      listProductGroups: vi.fn(async () => []),
+      getChzOrderOptions: vi.fn(async () => {
+        throw new HostError({
+          kind: "api",
+          status: 409,
+          code: "conflict",
+          message: "unsupported",
+          details: { constraint: "unsupported_chz_group" },
+        });
+      }),
+    });
+    mount(api, "/chz-documents/new");
+    fireEvent.click(screen.getByRole("combobox", { name: "Товар из каталога" }));
+    fireEvent.click(await screen.findByRole("option", { name: /Товар для проверки/u }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Количество кодов" }), {
+      target: { value: "10" },
+    });
+    const message = await screen.findByText(
+      /Автоном пока не поддерживает заказ кодов для этой товарной группы/u,
+    );
+    expect(message.parentElement?.textContent).toContain(reason);
+    expect(screen.queryByRole("combobox", { name: "Оплата" })).toBeNull();
+    expect(screen.queryByText("Такая запись уже есть.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Повторить" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Проверить заказ" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    expect(api.createChzOrder).not.toHaveBeenCalled();
+  },
+);
+
+it.each([
+  { payment: 2, reservedPayment: 2, label: "При нанесении" },
+  { payment: 1, reservedPayment: 1, label: "При эмиссии" },
+  { payment: 2, reservedPayment: 1, label: "При нанесении" },
+] as const)(
+  "sends only when the reviewed payment ($label) matches reservation $reservedPayment",
+  async ({ payment, reservedPayment, label }) => {
+    saveTestConnection();
+    const product = officeProductSchema.parse({
+      ...productFixture,
+      id: productId,
+      name: receivedOrder.productName,
+      gtin14: receivedOrder.gtin,
+      chzProductGroupCode: 8,
+    });
+    const api = fakeHostApi({
+      listProducts: vi.fn(async () => [product]),
+      listProductGroups: vi.fn(async () => []),
+      getChzOrderOptions: vi.fn(async () => ({
+        productId,
+        gtin: product.gtin14,
+        productGroup: "milk",
+        participantInn: receivedOrder.participantInn,
+        formats: [{ templateId: 20, name: "Молочная продукция" }],
+        serialLength: 5,
+      })),
+      createChzOrder: vi.fn(async (): Promise<ChzOrder> => ({
+        ...receivedOrder,
+        paymentType: reservedPayment,
+        status: "reserved",
+      })),
+      submitChzOrder: vi.fn(async (): Promise<ChzOrder> => ({ ...receivedOrder })),
+      getChzOrder: vi.fn(async (): Promise<ChzOrder> => ({ ...receivedOrder })),
+      getChzOrderHistory: vi.fn(async () => []),
+    });
+    mount(api, "/chz-documents/new");
+    fireEvent.click(screen.getByRole("combobox", { name: "Товар из каталога" }));
+    await screen.findByRole("option", { name: /Молоко 3,2%/u });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Название или GTIN" }), {
+      target: { value: product.gtin14 },
+    });
+    fireEvent.click(screen.getByRole("option", { name: /Молоко 3,2%/u }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Количество кодов" }), {
+      target: { value: "18" },
+    });
+    const paymentSelect = screen.getByRole("combobox", { name: "Оплата" });
+    expect(paymentSelect.textContent).toContain("При нанесении");
+    if (payment === 1) {
+      fireEvent.click(paymentSelect);
+      fireEvent.click(await screen.findByRole("option", { name: "При эмиссии" }));
+    }
+    const review = screen.getByRole("button", { name: "Проверить заказ" });
+    await waitFor(() => expect(review).toHaveProperty("disabled", false));
+    expect(screen.queryByRole("combobox", { name: "Формат кода" })).toBeNull();
+    fireEvent.click(review);
+    expect(api.createChzOrder).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole("dialog", { name: "Подтвердите параметры заказа" });
+    expect(within(dialog).getByText(label)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Подписать и отправить" }));
+    await screen.findByRole("heading", { name: "Заказ кодов ЗК-77777777" });
+    expect(api.createChzOrder).toHaveBeenCalledWith(expect.any(String), {
+      id: expect.any(String),
+      productId,
+      environment: "sandbox",
+      omsId: oms.omsId,
+      quantity: 18,
+      templateId: 20,
+      releaseMethod: "PRODUCTION",
+      paymentType: payment,
+      serialNumbers: [],
+    });
+    if (payment !== reservedPayment) {
+      expect(api.submitChzOrder).not.toHaveBeenCalled();
+      expect(screen.getByText(/Параметры заказа изменились/u)).toBeTruthy();
+      return;
+    }
+    expect(api.submitChzOrder).toHaveBeenCalledWith(expect.any(String), id, {
+      ...connection,
+      ...oms,
+    });
+  },
+);
+
+it("uses the chosen format's serial length and omits the payment choice for a fixed group", async () => {
   saveTestConnection();
   const product = officeProductSchema.parse({
     ...productFixture,
     id: productId,
-    name: receivedOrder.productName,
-    gtin14: receivedOrder.gtin,
-    chzProductGroupCode: 2,
+    name: "Полуфабрикат",
+    chzProductGroupCode: 52,
   });
   const api = fakeHostApi({
     listProducts: vi.fn(async () => [product]),
@@ -297,52 +444,63 @@ it("uses the only permitted code format and submits after confirming the product
     getChzOrderOptions: vi.fn(async () => ({
       productId,
       gtin: product.gtin14,
-      productGroup: "milk",
+      productGroup: "frozen",
       participantInn: receivedOrder.participantInn,
-      formats: [{ templateId: 20, name: "Молочная продукция" }],
+      paymentSelectable: false,
       serialLength: 5,
+      formats: [
+        { templateId: 83, name: "Короткий код", serialLength: 5 },
+        { templateId: 84, name: "Полный код", serialLength: 12 },
+      ],
     })),
-    createChzOrder: vi.fn(async (): Promise<ChzOrder> => ({
-      ...receivedOrder,
-      status: "reserved",
-    })),
-    submitChzOrder: vi.fn(async (): Promise<ChzOrder> => ({ ...receivedOrder })),
-    getChzOrder: vi.fn(async (): Promise<ChzOrder> => ({ ...receivedOrder })),
-    getChzOrderHistory: vi.fn(async () => []),
+    createChzOrder: vi.fn(async () => {
+      throw new HostError({
+        kind: "api",
+        status: 409,
+        code: "conflict",
+        message: "conflict",
+        details: { constraint: "chz_order_pending" },
+      });
+    }),
   });
   mount(api, "/chz-documents/new");
   fireEvent.click(screen.getByRole("combobox", { name: "Товар из каталога" }));
-  await screen.findByRole("option", { name: /Молоко 3,2%/u });
-  fireEvent.change(screen.getByRole("searchbox", { name: "Название или GTIN" }), {
-    target: { value: product.gtin14 },
-  });
-  fireEvent.click(screen.getByRole("option", { name: /Молоко 3,2%/u }));
+  fireEvent.click(await screen.findByRole("option", { name: /Полуфабрикат/u }));
+  const format = await screen.findByRole("combobox", { name: "Формат кода" });
+  expect(screen.queryByRole("combobox", { name: "Оплата" })).toBeNull();
   fireEvent.change(screen.getByRole("textbox", { name: "Количество кодов" }), {
-    target: { value: "18" },
+    target: { value: "1" },
   });
+  const serialMode = screen.getByRole("combobox", { name: "Серийные номера" });
+  fireEvent.click(serialMode);
+  fireEvent.click(await screen.findByRole("option", { name: /Собственные/u }));
+  await waitFor(() => expect(document.activeElement).toBe(serialMode));
   const review = screen.getByRole("button", { name: "Проверить заказ" });
-  await waitFor(() => expect(review).toHaveProperty("disabled", false));
-  expect(screen.queryByRole("combobox", { name: "Формат кода" })).toBeNull();
+  expect(screen.getByText(/Выберите формат кода, чтобы узнать длину номера/u)).toBeTruthy();
+  fireEvent.click(format);
+  fireEvent.click(await screen.findByRole("option", { name: /Короткий код/u }));
+  const input = screen.getByRole("textbox", { name: "Собственные серийные номера" });
+  fireEvent.change(input, { target: { value: "ABC12" } });
+  expect(format.textContent).toContain("Короткий код");
+  expect(review).toHaveProperty("disabled", false);
+  fireEvent.click(format);
+  fireEvent.click(await screen.findByRole("option", { name: /Полный код/u }));
+  expect(review).toHaveProperty("disabled", true);
+  fireEvent.change(input, { target: { value: "ABC123456789" } });
   fireEvent.click(review);
-  expect(api.createChzOrder).not.toHaveBeenCalled();
-  await screen.findByRole("dialog", { name: "Подтвердите параметры заказа" });
-  fireEvent.click(screen.getByRole("button", { name: "Подписать и отправить" }));
-  await screen.findByRole("heading", { name: "Заказ кодов ЗК-77777777" });
-  expect(api.createChzOrder).toHaveBeenCalledWith(expect.any(String), {
-    id: expect.any(String),
-    productId,
-    environment: "sandbox",
-    omsId: oms.omsId,
-    quantity: 18,
-    templateId: 20,
-    releaseMethod: "PRODUCTION",
-    paymentType: 1,
-    serialNumbers: [],
-  });
-  expect(api.submitChzOrder).toHaveBeenCalledWith(expect.any(String), id, {
-    ...connection,
-    ...oms,
-  });
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).not.toContain("При нанесении");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Подписать и отправить" }));
+  await screen.findByText(/По этому GTIN уже есть заказ/u);
+  expect(api.createChzOrder).toHaveBeenCalledWith(
+    expect.any(String),
+    expect.objectContaining({
+      templateId: 84,
+      paymentType: null,
+      serialNumbers: ["ABC123456789"],
+    }),
+  );
+  expect(api.submitChzOrder).not.toHaveBeenCalled();
 });
 
 it("cancels a prepared order after confirmation without a SUZ connection", async () => {

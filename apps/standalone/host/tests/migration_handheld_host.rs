@@ -206,6 +206,49 @@ async fn a_pairing_code_may_name_a_device() {
 }
 
 #[tokio::test]
+async fn migration_0077_keeps_previously_issued_orders_and_print_receipts() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = pool(&dir.path().join("host.db")).await;
+    through(76).run(&pool).await.unwrap();
+    for sql in [
+        "INSERT INTO chz_orders(rowid,id,product_id,product_name,gtin,product_group,participant_inn,environment,oms_id,quantity,template_id,release_method,payment_type,serial_numbers,status,order_id,received_count,attempt_id,created_at,updated_at)
+         VALUES (42,'o','p','Молоко','04600682000013','milk','7707083893','sandbox','suz',1,20,'PRODUCTION',1,'[]','complete','issued',1,'sent','t','t')",
+        "INSERT INTO chz_order_receive_attempts VALUES ('o','a','confirmed','t')",
+        "INSERT INTO chz_order_blocks VALUES ('o','block','a',1,1,NULL)",
+        "INSERT INTO chz_order_codes VALUES ('o',1,'block','sandbox','original','cis')",
+        "INSERT INTO chz_order_print_jobs VALUES ('j','o','epoch','d',1,1,'code_v1','q','confirmed',1,'t','t','u')",
+        "INSERT INTO chz_order_printed_codes VALUES ('j','o',1,'t','u',1)",
+        "INSERT INTO chz_order_aborted_sends VALUES ('o','aborted')",
+    ] {
+        sqlx::query(sql).execute(&pool).await.unwrap();
+    }
+    MIGRATOR.run(&pool).await.unwrap();
+    let saved: (i64, i64, String, String, i64) = sqlx::query_as(
+        "SELECT o.rowid,o.payment_type,c.raw,p.confirmed_at,p.is_first FROM chz_orders o
+         JOIN chz_order_codes c ON c.order_local_id=o.id
+         JOIN chz_order_printed_codes p ON p.order_local_id=o.id AND p.n=c.n
+         JOIN chz_order_aborted_sends a ON a.order_local_id=o.id WHERE o.order_id='issued'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(saved, (42, 1, "original".into(), "t".into(), 1));
+    assert!(sqlx::query("PRAGMA foreign_key_check")
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+        .is_empty());
+    sqlx::query("UPDATE chz_orders SET product_group='beer', template_id=18")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(sqlx::query("UPDATE chz_orders SET template_id=20")
+        .execute(&pool)
+        .await
+        .is_err());
+}
+
+#[tokio::test]
 async fn migration_0075_keeps_previous_labels_and_their_issued_ranges() {
     let dir = tempfile::tempdir().unwrap();
     let pool = pool(&dir.path().join("host.db")).await;

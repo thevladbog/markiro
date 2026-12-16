@@ -1,10 +1,9 @@
-import { Badge, StatusChip, type TagPhase } from "@markiro/ui";
+import { StatusChip, type TagPhase } from "@markiro/ui";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation, type To } from "react-router";
 
 import type { ChzDocumentRow } from "../../../host/chz-documents.js";
-import type { ChzEnvironment } from "../../../host/chz-aggregation.js";
 import i18n from "../../../i18n/index.js";
 import { OfficeIcon } from "../../OfficeIcon.js";
 import { processingStatus } from "../connection.js";
@@ -53,23 +52,7 @@ export function ChzState({
   );
 }
 
-export function Contour({
-  environment,
-  compact = false,
-}: {
-  environment: ChzEnvironment;
-  compact?: boolean;
-}) {
-  const { t } = useTranslation();
-  const label = compact
-    ? t(`office.chz.${environment}`)
-    : t(`office.chzDocuments.contour.${environment}`);
-  return compact && environment === "production" ? (
-    <span>{label}</span>
-  ) : (
-    <Badge tone={environment === "sandbox" ? "warn" : "steel"}>{label}</Badge>
-  );
-}
+export { Contour } from "../Contour.js";
 
 export function formatDate(value: string): string {
   return new Intl.DateTimeFormat("ru", {
