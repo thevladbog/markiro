@@ -5,6 +5,9 @@ import androidx.lifecycle.viewModelScope
 import app.markiro.handheld.core.box.ClosePalletResult
 import app.markiro.handheld.core.box.PrintOutcome
 import app.markiro.handheld.core.exceptions.ReprintReason
+import app.markiro.handheld.core.host.WarehouseOrder
+import app.markiro.handheld.core.host.WarehousePacking
+import app.markiro.handheld.core.host.WarehouseProgress
 import app.markiro.handheld.core.inventory.ScanClassifier
 import app.markiro.handheld.core.inventory.ScanInput
 import app.markiro.handheld.core.pallets.AttachResult
@@ -35,6 +38,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 
@@ -100,6 +105,7 @@ data class PalletsUi(
     val closeStep: PalletCloseStep = PalletCloseStep.Idle,
     /** Gates the app-bar disassemble action: nothing on this device is closed yet to take apart. */
     val closedPalletCount: Int = 0,
+    val pool: WarehouseProgress? = null,
 )
 
 /**
@@ -167,6 +173,7 @@ class PalletsViewModel(
     /** One close at a time: the automatic close at capacity and «Закрыть» can arrive together. */
     private val closing = AtomicBoolean(false)
     private val retrying = AtomicBoolean(false)
+    private val action = Mutex()
 
     init {
         _state.update { it.copy(operatorName = session.state.value.operator?.name.orEmpty()) }
@@ -185,11 +192,16 @@ class PalletsViewModel(
                     },
                 )
             }
+            if (ready && permitted != false && id != null) {
+                val pool = recovery.work { gateway.packing?.state() }
+                _state.update { it.copy(pool = pool) }
+                launch { refreshStock() }
+            }
             // A closed pallet's label owns the screen; a scan landing behind it
             // would attach a box to a pallet the operator has already finished.
             scans.events.collect { event ->
-                if (scanning.value && !closing.get() && _state.value.blocked == null && _state.value.closeStep is PalletCloseStep.Idle) {
-                    onScan(event.raw)
+                if (scanning.value && !closing.get() && !_state.value.confirmEarlyClose && _state.value.blocked == null && _state.value.closeStep is PalletCloseStep.Idle) {
+                    action.withLock { onScan(event.raw) }
                 }
             }
         }
@@ -240,7 +252,9 @@ class PalletsViewModel(
 
     private suspend fun onScan(raw: String) {
         when (val input = ScanClassifier.classify(raw)) {
-            is ScanInput.Sscc -> attach(input.sscc)
+            is ScanInput.Sscc -> if (_state.value.pool?.readyLabels == true) {
+                applyPool(input.sscc.takeLast(TAIL)) { scan(input.sscc, operatorId) }
+            } else attach(input.sscc)
             is ScanInput.Km -> verdict(PalletVerdict.UnitCode, SignalKind.ERROR)
             is ScanInput.Gtin, is ScanInput.Unknown -> verdict(PalletVerdict.NotACode, SignalKind.ERROR)
         }
@@ -260,9 +274,14 @@ class PalletsViewModel(
         } catch (_: Throwable) {
             return verdict(PalletVerdict.Unavailable, SignalKind.ERROR)
         }
+        showAttachment(result, tail, true)
+    }
+
+    private suspend fun showAttachment(result: AttachResult, tail: String, printing: Boolean) {
         when (result) {
             is AttachResult.Attached -> {
                 verdict(PalletVerdict.Attached(tail), SignalKind.OK)
+                if (!printing) return
                 if (result.atCapacity) closeNow()
                 else if (result.boxCount == 1) viewModelScope.launch { runCatching { gateway.prepareIssuer(result.pallet.palletId) } }
             }
@@ -277,6 +296,47 @@ class PalletsViewModel(
         }
     }
 
+    private suspend fun refreshStock() {
+        val packing = gateway.packing ?: return
+        try {
+            recovery.work {
+                packing.refresh()
+                action.withLock {
+                    val current = packing.state()
+                    _state.update { it.copy(pool = current) }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // The saved allocation remains available on the next scan.
+        }
+    }
+
+    private suspend fun applyPool(lastBoxTail: String = "", operation: suspend WarehousePacking.() -> WarehouseProgress) {
+        val packing = gateway.packing ?: return
+        if (operatorId == null || session.state.value.locked) return
+        val progress = try {
+            recovery.work { packing.operation() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return verdict(PalletVerdict.Unavailable, SignalKind.ERROR)
+        }
+        _state.update { it.copy(pool = progress, lastVerdict = null) }
+        when {
+            progress.error != null -> signals.play(SignalKind.ERROR)
+            progress.closed -> signals.play(SignalKind.BOX_DONE)
+            progress.result != null -> showAttachment(progress.result, lastBoxTail, false)
+            else -> signals.play(SignalKind.OK)
+        }
+        if (progress.closed || progress.result is AttachResult.Attached) gateway.nudgeSync()
+    }
+
+    fun selectOrder(order: WarehouseOrder) {
+        viewModelScope.launch { action.withLock { applyPool { choose(order) } } }
+    }
+
     private fun verdict(v: PalletVerdict, signal: SignalKind) {
         _state.update { it.copy(lastVerdict = v) }
         signals.play(signal)
@@ -285,7 +345,19 @@ class PalletsViewModel(
     fun remove(sscc: String) {
         if (closing.get()) return
         val pallet = _state.value.pallet ?: return
-        viewModelScope.launch { runCatching { recovery.work { gateway.remove(pallet.palletId, sscc, operatorId) } } }
+        viewModelScope.launch {
+            action.withLock {
+                runCatching {
+                    recovery.work {
+                        gateway.remove(pallet.palletId, sscc, operatorId)
+                        if (_state.value.pool != null) {
+                            val current = gateway.packing?.state()
+                            _state.update { it.copy(pool = current) }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fun requestEarlyClose() {
@@ -296,7 +368,12 @@ class PalletsViewModel(
 
     fun confirmEarlyClose() {
         _state.update { it.copy(confirmEarlyClose = false) }
-        viewModelScope.launch { closeNow() }
+        viewModelScope.launch {
+            action.withLock {
+                if (_state.value.pool?.readyLabels == true) applyPool { finish(operatorId) }
+                else closeNow()
+            }
+        }
     }
 
     /**
@@ -455,6 +532,7 @@ class PalletsViewModel(
 
     fun refresh() {
         viewModelScope.launch { runCatching { gateway.refresh() } }
+        if (_state.value.blocked == null) viewModelScope.launch { refreshStock() }
     }
 
     private companion object {

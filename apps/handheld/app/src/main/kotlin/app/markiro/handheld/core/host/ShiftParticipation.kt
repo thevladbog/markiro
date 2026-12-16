@@ -46,6 +46,7 @@ data class ShiftParticipation(
      * (its own count, less the `lost` ones and the scans still waiting for a receipt) beyond [myAccepted]; never negative, 0 without a share.
      */
     val displaced: Int = 0,
+    val deviceNames: Map<String, String> = emptyMap(),
 )
 
 /** One leave still owed to the host: [marker] is what the pause wrote, [joinedRev] this device's token at the same read, [stillOut] whether the row says it is out. */
@@ -60,6 +61,7 @@ fun DeviceShiftDto.toParticipation(myDeviceId: String?, now: Long): ShiftPartici
         maxStations = maxStations,
         myState = myState,
         participantsEver = all.size,
+        deviceNames = if (ssccPool != null || snapshot?.ssccPool != null) all.associate { it.deviceId to it.deviceName } else emptyMap(),
         active = all.count { it.state == "active" },
         othersOpen = all.count { it.deviceId != myDeviceId && (it.state == "active" || it.state == "left") },
         accepted = totals?.accepted,

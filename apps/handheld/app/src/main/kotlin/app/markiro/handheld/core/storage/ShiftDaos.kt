@@ -227,6 +227,15 @@ interface MetaDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun put(row: MetaEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putAll(rows: List<MetaEntity>)
+
+    @Query("SELECT `key` FROM meta WHERE `key` IN (:keys)")
+    suspend fun present(keys: List<String>): List<String>
+
+    @Query("DELETE FROM meta WHERE substr(`key`, 1, length(:prefix)) = :prefix")
+    suspend fun removePrefix(prefix: String)
+
     @Query("DELETE FROM meta WHERE `key` = :key")
     suspend fun remove(key: String)
 

@@ -46,6 +46,7 @@ fun DeviceShiftDto.toShiftDto(lineName: String?) = ShiftDto(
     openedAt = openedAt,
     closedAt = closedAt,
     setItems = assemblyItems(),
+    ssccPool = snapshot?.ssccPool ?: ssccPool,
 )
 
 fun DeviceShiftDto.assemblyItems(): List<SetItemDto> {

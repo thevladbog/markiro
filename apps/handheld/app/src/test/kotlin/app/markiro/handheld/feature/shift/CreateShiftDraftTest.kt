@@ -23,6 +23,21 @@ class CreateShiftDraftTest {
     private val draft = CreateShiftDraft(productId = "milk", plannedDate = "2026-11-12", productionDate = "2026-11-11",
         boxCapacity = "12", palletCapacity = "30")
 
+    @Test fun readyLabelsRequireANewHostAndKeepTheSelectedOrderOnlyForAggregation() {
+        val ready = draft.copy(poolOrder = "MB")
+        assertNull(ready.request(options, "id"))
+        val supported = options.copy(ssccPoolsAllowed = true)
+        val chosen = ready.request(supported, "id")!!.ssccPool!!
+        assertEquals("general", chosen.source)
+        assertEquals("MB", chosen.order)
+        assertEquals("shift", ready.copy(poolSource = "shift").request(supported, "id")!!.ssccPool!!.source)
+        assertNull(ready.copy(poolSource = "unsupported").request(supported, "id"))
+        assertNull(ready.copy(mode = CreateShiftMode.VALIDATION).request(supported, "id")!!.ssccPool)
+        assertNull(ready.copy(mode = CreateShiftMode.PALLETS).request(supported, "id"))
+        assertEquals("BMP", ready.copy(mode = CreateShiftMode.PALLETS, poolOrder = "BMP").request(supported, "id")!!.ssccPool!!.order)
+        assertNull(draft.request(supported, "id")!!.ssccPool)
+    }
+
     @Test fun validationHasSeparateDatesAndDoesNotSendPackingFields() {
         val request = draft.copy(mode = CreateShiftMode.VALIDATION, palletTemplateId = "pallet")
             .request(options, "request")!!

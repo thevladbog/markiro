@@ -21,6 +21,14 @@ import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import app.markiro.handheld.core.host.WarehouseOrder
+import app.markiro.handheld.feature.work.messageId
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -62,6 +70,7 @@ data class PalletsCallbacks(
     val onAcknowledge: (String) -> Unit = {},
     val onReprint: (String) -> Unit = {},
     val onRefresh: () -> Unit = {},
+    val onOrder: (WarehouseOrder) -> Unit = {},
     val onDisassemble: () -> Unit = {},
     val close: PalletCloseCallbacks = PalletCloseCallbacks(),
 )
@@ -90,7 +99,11 @@ fun PalletsRoute(state: PalletsUi, cb: PalletsCallbacks, destinationLabel: Strin
                 )
             },
             confirmButton = {
-                TextButton(onClick = cb.onConfirmEarlyClose) { Text(stringResource(R.string.pallet_close_confirm_confirm)) }
+                TextButton(onClick = cb.onConfirmEarlyClose) { Text(stringResource(when {
+                    state.pool?.readyLabels != true -> R.string.pallet_close_confirm_confirm
+                    state.pool.draft.label == null -> R.string.pool_finish_pallet
+                    else -> R.string.pool_no_print
+                })) }
             },
             dismissButton = { TextButton(onClick = cb.onCancelEarlyClose) { Text(stringResource(R.string.common_cancel)) } },
             containerColor = MarkiroTheme.colors.surfacePanel,
@@ -142,13 +155,49 @@ private fun PalletsListScreen(state: PalletsUi, cb: PalletsCallbacks) {
                 modifier = Modifier.padding(horizontal = MarkiroSizes.sp4, vertical = MarkiroSizes.sp1),
             )
         }
+        val pool = state.pool
+        if (pool != null) {
+            var choosing by remember { mutableStateOf(false) }
+            Column(Modifier.fillMaxWidth().padding(horizontal = MarkiroSizes.sp4)) {
+                if (state.pallet == null && pool.draft.label == null) {
+                    SecondaryButton(stringResource(pool.draft.order.title()), { choosing = true })
+                    DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
+                        WarehouseOrder.entries.forEach { order ->
+                            DropdownMenuItem(text = { Text(stringResource(order.title())) }, onClick = {
+                                choosing = false
+                                cb.onOrder(order)
+                            })
+                        }
+                    }
+                }
+                if (pool.readyLabels) {
+                    pool.draft.label?.let {
+                        Text(stringResource(R.string.pool_warehouse_held, it.takeLast(6)), style = t.strong, color = c.fg1)
+                    }
+                    pool.palletsLeft?.let {
+                        Text(stringResource(R.string.pool_stock_pallets, it), style = t.caption, color = c.fg2)
+                    }
+                    if (pool.error != null) Banner(stringResource(pool.error.messageId()), Tone.Err, Icons.Outlined.Warning)
+                    if (pool.closed) Banner(stringResource(R.string.pool_closed_pallet), Tone.Ok, Icons.Outlined.CheckCircle)
+                    if (state.pallet != null) Text(
+                        stringResource(if (pool.needsPallet) R.string.pool_next_pallet else R.string.pool_warehouse_next),
+                        style = t.strong, color = c.fg1,
+                    )
+                }
+            }
+        }
         if (state.rejections.isNotEmpty()) RejectionsBlock(state.rejections, state.rejectionPallets, cb)
         state.lastVerdict?.let { VerdictRow(it) }
         if (state.pallet == null) {
             FullScreenState(
                 icon = Icons.Outlined.QrCodeScanner,
-                title = stringResource(R.string.pallets_empty_title),
-                text = stringResource(R.string.pallets_empty_text),
+                title = stringResource(when {
+                    pool?.readyLabels != true -> R.string.pallets_empty_title
+                    pool.needsPallet -> R.string.pool_next_pallet
+                    else -> R.string.pool_warehouse_next
+                }),
+                text = if (pool?.readyLabels != true) stringResource(R.string.pallets_empty_text)
+                else stringResource(pool.draft.order.title()),
             )
             return@Column
         }
@@ -171,7 +220,9 @@ private fun PalletsListScreen(state: PalletsUi, cb: PalletsCallbacks) {
             // Newest first: the box just scanned is the one the operator checks.
             state.members.asReversed().forEach { member -> MemberRow(member) { cb.onRemove(member.sscc) } }
             Spacer(Modifier.height(MarkiroSizes.sp2))
-            SecondaryButton(stringResource(R.string.work_close_pallet_early), cb.onEarlyClose)
+            if (pool?.needsPallet != true) {
+                SecondaryButton(stringResource(if (pool?.readyLabels == true) R.string.pool_warehouse_finish else R.string.work_close_pallet_early), cb.onEarlyClose)
+            }
         }
     }
 }
@@ -326,3 +377,9 @@ private fun statusTone(status: String): Tone = when (status) {
 }
 
 private const val TAIL = 6
+
+private fun WarehouseOrder.title(): Int = when (this) {
+    WarehouseOrder.PRINT -> R.string.pool_print
+    WarehouseOrder.PALLET_FIRST -> R.string.pool_warehouse_before
+    WarehouseOrder.BOXES_FIRST -> R.string.pool_warehouse_after
+}

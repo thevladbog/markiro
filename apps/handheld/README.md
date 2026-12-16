@@ -36,6 +36,25 @@ in the scan journal as a duplicate outside the box. The terminal checks local cl
 first and uses a short host lookup when connected. If the host cannot answer, the
 scan follows the normal offline path and the host can report a conflict on sync.
 
+### Preprinted SSCC labels in host mode
+
+Choose «Этикетки SSCC» in an aggregation shift. A compatible host offers general
+stock and shift-only stock, which the office issues and replenishes. The order
+can put the box before or after its marks. With pallets enabled the pallet can
+also precede, separate or follow the first two steps. A last-position pallet is
+scanned after its last box. Early closure keeps the actual count and asks for any
+missing label. Finish open packs before closing the shift.
+
+Tap the next-scan hint to inspect stock and refresh offline assignments. Only
+labels reserved for this device and this shift can be used without the host.
+For warehouse work select the pallet-first or boxes-first sequence before
+starting a pallet. The ordinary print-on-close option remains available.
+
+Room 30 adds the frozen source and order to the shift mirror. Used grants,
+unfinished label scans and retry identities live in business metadata separate
+from automatic serial ranges. A preprinted closure resolves the label locally
+without a print job and uses its one-serial block for host sync.
+
 ## Build and test
 
     ./gradlew testDebugUnitTest lintDebug assembleDebug

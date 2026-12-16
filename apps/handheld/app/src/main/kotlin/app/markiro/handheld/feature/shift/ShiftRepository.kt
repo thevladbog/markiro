@@ -54,6 +54,7 @@ sealed interface EnterResult {
 
 fun ShiftDto.toEntity(existing: ShiftEntity?, now: Long) = ShiftEntity(
     id = id,
+    ssccPool = if (existing?.bundleFetchedAt != null) existing.ssccPool else ssccPool,
     number = number,
     // A shift closed on this device stays closed even while the close is still queued and the server lists it as active.
     status = if (existing?.status == "closed") "closed" else status,
@@ -265,6 +266,7 @@ class ShiftRepository(
             db.shiftDao().upsert(
                 bundle.shift.toEntity(cached, now).copy(
                     status = entered.status,
+                    ssccPool = bundle.shift.ssccPool,
                     productGtin14 = bundle.product.gtin14,
                     productName = bundle.product.name,
                     lotNumber = bundle.shift.lotNumber,

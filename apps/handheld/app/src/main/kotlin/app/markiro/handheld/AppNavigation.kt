@@ -412,6 +412,7 @@ fun MarkiroApp(shell: AppShellViewModel, session: SessionHolder, refresher: Rost
                         onReprint = vm::reprint,
                         onRefresh = vm::refresh,
                         onDisassemble = { nav.navigate(Routes.PALLETS_DISASSEMBLE) },
+                        onOrder = vm::selectOrder,
                         close = PalletCloseCallbacks(
                             onRetry = { vm.retryPrint() },
                             onOtherPrinter = { choosingPalletPrinter = true },
@@ -550,6 +551,7 @@ fun MarkiroApp(shell: AppShellViewModel, session: SessionHolder, refresher: Rost
                             onClose = closeShift,
                             onConflicts = { nav.navigate(Routes.conflicts(shiftId)) },
                             onCloseBoxEarly = vm::closeEarly,
+                            onRefreshPool = vm::refreshPool,
                             onLabelQueue = { nav.navigate(Routes.LABEL_QUEUE) },
                             onExceptions = { nav.navigate(Routes.exceptions(shiftId)) },
                             onRequestEarlyPalletClose = vm::requestEarlyPalletClose,

@@ -6,6 +6,7 @@ import app.markiro.handheld.core.network.host.HostShiftCreateRequest
 import app.markiro.handheld.core.network.host.ShiftCreateOptionsDto
 import app.markiro.handheld.core.network.host.ShiftCreateProductDto
 import app.markiro.handheld.core.network.host.ShiftCreateTemplateDto
+import app.markiro.handheld.core.network.host.SsccPoolDto
 import kotlinx.serialization.Serializable
 import java.time.LocalDate
 
@@ -28,6 +29,8 @@ data class CreateShiftDraft(
     val palletTemplateId: String? = null,
     val sheetId: String? = null,
     val lotNumber: String = "",
+    val poolOrder: String? = null,
+    val poolSource: String = "general",
 ) {
     fun withProduct(product: ShiftCreateProductDto): CreateShiftDraft = copy(
         productId = product.id, boxCapacity = product.boxCapacity.toString(), palletCapacity = product.palletBoxCapacity.toString(),
@@ -73,7 +76,13 @@ data class CreateShiftDraft(
         if (!civilDate(plannedDate) || !civilDate(productionDate)) return null
         val lot = normalizedLotNumber().takeIf { !assembly && options.useLotNumbers && it.isNotEmpty() }
         if (lot != null && !isLotNumberValid()) return null
+        val pool = poolOrder?.takeIf { boxes }?.let {
+            if (!options.ssccPoolsAllowed || it !in SsccPoolDto.orders(pallets)) return null
+            if (poolSource !in setOf("general", "shift")) return null
+            SsccPoolDto(poolSource, it)
+        }
         return HostShiftCreateRequest(
+            ssccPool = pool,
             requestId = requestId, expectedLineId = options.lineId, productId = product.id,
             mode = if (boxes) "aggregation" else "validation", productionDate = productionDate,
             plannedDate = plannedDate, boxTemplateId = boxTemplate?.id, plannedQty = plan,

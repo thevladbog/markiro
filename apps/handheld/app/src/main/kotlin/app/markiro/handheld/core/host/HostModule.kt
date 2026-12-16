@@ -83,6 +83,11 @@ object HostModule {
 
     @Provides
     @Singleton
+    fun preprintedLabels(db: HandheldDatabase, api: HostApi, revocation: HostRevocation): PreprintedLabels =
+        PreprintedLabels(db, api, HostCalls(revocation::current) { revocation.reject(it) })
+
+    @Provides
+    @Singleton
     fun hostReferenceSync(db: HandheldDatabase, config: DeviceConfigDao, meta: MetaStore, api: HostApi): HostReferenceSync =
         HostReferenceSync(db, config, meta, api)
 
@@ -124,9 +129,17 @@ object HostModule {
         meta: MetaStore,
         reference: HostReferenceSync,
         participation: HostParticipation,
+        labels: PreprintedLabels,
+        warehouse: WarehousePacking,
     ): HostHeartbeat = HostHeartbeat(
         db, monitor, { api }, config, blocks, meta,
         participation = participation::beat, participationStale = participation::markStale,
+        restoreStock = {
+            config.get()?.activeShiftId?.let { id ->
+                if (db.shiftDao().get(id)?.ssccPool != null) labels.refresh(id)
+            }
+            if (warehouse.state()?.readyLabels == true) labels.refresh(null)
+        },
     ) {
         reference.refreshDevice()
         reference.sync().getOrThrow()
@@ -149,7 +162,8 @@ object HostModule {
         orgPrint: HostOrgPrint,
         registry: HostBoxRegistry,
         store: ShiftParticipationStore,
-    ): HostBackend = HostBackend({ api }, config, db, supplier, HostCalls(revocation::current) { revocation.reject(it) }, reference, operators, orgPrint, registry, store)
+        labels: PreprintedLabels,
+    ): HostBackend = HostBackend({ api }, config, db, supplier, HostCalls(revocation::current) { revocation.reject(it) }, reference, operators, orgPrint, registry, store, labels)
 
     @Provides
     @Singleton

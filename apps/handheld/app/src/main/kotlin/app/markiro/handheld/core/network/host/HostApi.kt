@@ -47,8 +47,8 @@ class HostApi(private val transport: HostTransport, private val json: Json = Jso
         }
     }
 
-    private fun errorCodeOf(result: HostResult.Ok): String? =
-        runCatching { json.decodeFromString(ErrorEnvelopeDto.serializer(), result.body).error.code }.getOrNull()
+    private fun errorOf(result: HostResult.Ok): ErrorDto? =
+        runCatching { json.decodeFromString(ErrorEnvelopeDto.serializer(), result.body).error }.getOrNull()
 
     private fun <T> parse(result: HostResult, serializer: KSerializer<T>): Result<T> = when (result) {
         is HostResult.Failed -> Result.failure(
@@ -65,7 +65,8 @@ class HostApi(private val transport: HostTransport, private val json: Json = Jso
                 runCatching { json.decodeFromString(serializer, result.body) }
                     .fold({ Result.success(it) }, { Result.failure(HostApiError(HostFailure.BadResponse, result.code)) })
             } else {
-                Result.failure(HostApiError(failureOf(result), result.code, errorCodeOf(result)))
+                val error = errorOf(result)
+                Result.failure(HostApiError(failureOf(result), result.code, error?.code, error?.details.text("deviceId")))
             }
     }
 
@@ -124,6 +125,26 @@ class HostApi(private val transport: HostTransport, private val json: Json = Jso
             transport.post("/v1/device/shifts/$shiftId/leave", joinedRev?.let { """{"joinedRev":$it}""" } ?: ""),
             DeviceShiftDto.serializer(),
         )
+
+    suspend fun ssccStock(shiftId: String?): Result<SsccStockDto> =
+        parse(transport.get("/v1/device/sscc/stock/${shiftId ?: "warehouse"}"), SsccStockDto.serializer())
+
+    suspend fun claimSscc(
+        shiftId: String?,
+        kind: String,
+        sscc: String,
+        requestId: String,
+        expectedOwner: WarehouseOwner? = null,
+    ): Result<SsccClaimDto> {
+        val body = buildJsonObject {
+            put("shiftId", shiftId)
+            put("kind", kind)
+            put("sscc", sscc)
+            put("requestId", requestId)
+            if (expectedOwner != null) put("expectedCounterpartyId", expectedOwner.counterpartyId)
+        }
+        return parse(transport.post("/v1/device/sscc/claim", body.toString()), SsccClaimDto.serializer())
+    }
 
     suspend fun block(requestId: String, issuerPrefix: String, extension: Int): Result<SsccBlockDto> {
         val body = buildJsonObject {
@@ -210,7 +231,7 @@ class HostApi(private val transport: HostTransport, private val json: Json = Jso
         const val CAPABILITY_SET_ASSEMBLY = "set-assembly-v1"
         const val CAPABILITY_LOT_NUMBER = "lot-number"
         internal val ENTER_SUPPORTS = listOf(
-            CAPABILITY, CAPABILITY_VALIDATION, CAPABILITY_MULTI_STATION, CAPABILITY_SET_ASSEMBLY, CAPABILITY_LOT_NUMBER, "sscc-extensions-v1",
+            CAPABILITY, CAPABILITY_VALIDATION, CAPABILITY_MULTI_STATION, CAPABILITY_SET_ASSEMBLY, CAPABILITY_LOT_NUMBER, "sscc-extensions-v1", "sscc_pool",
         )
         const val KNOWN_BLOCKS_BATCH = 64
 

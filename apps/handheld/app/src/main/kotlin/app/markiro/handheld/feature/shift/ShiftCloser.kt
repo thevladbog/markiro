@@ -2,6 +2,7 @@ package app.markiro.handheld.feature.shift
 
 import app.markiro.handheld.core.grants.*
 import android.database.sqlite.SQLiteConstraintException
+import app.markiro.handheld.core.host.PoolPacking
 import app.markiro.handheld.core.host.ShiftParticipationStore
 import app.markiro.handheld.core.km.Verdict
 import app.markiro.handheld.core.sets.SetAssemblyStore
@@ -14,6 +15,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 
+class PendingPoolDraft : IllegalStateException()
 class PendingSetDraft : IllegalStateException()
 
 /** Port of the station's closeShiftOffline: the close is a durable local fact before any network. */
@@ -58,6 +60,7 @@ class ShiftCloser(
         val reasonBasis: Int? = null,
         val assembly: Boolean = false,
         val pendingSetDraft: Boolean = false,
+        val pendingPoolDraft: Boolean = false,
     )
 
     suspend fun preview(shiftId: String): Preview? {
@@ -94,6 +97,7 @@ class ShiftCloser(
             closedPallets = if (aggregation && shift.palletsEnabled) db.palletDao().closedCount(shiftId) else null,
             shared = shared,
             assembly = shift.setItemsJson != null,
+            pendingPoolDraft = PoolPacking.pending(db, shift),
             pendingSetDraft = shift.setItemsJson != null && db.metaDao().get(SetAssemblyStore.draftKey(shiftId)) != null,
             othersOpen = if (shared && SharedShiftRules.isFresh(figures, now)) figures?.othersOpen else null,
             reasonBasis = if (figures != null && figures.participantsEver >= 2 && SharedShiftRules.isFresh(figures, now)) {
@@ -113,6 +117,7 @@ class ShiftCloser(
             return@commit existing
         }
         val shift = db.shiftDao().get(shiftId) ?: error("shift $shiftId is not on this device")
+        if (PoolPacking.pending(db, shift)) throw PendingPoolDraft()
         if (shift.setItemsJson != null && db.metaDao().get(SetAssemblyStore.draftKey(shiftId)) != null) throw PendingSetDraft()
         val accepted = if (shift.setItemsJson == null) db.codeDao().countForShift(shiftId)
         else db.setAssemblyDao().countFinished(shiftId)

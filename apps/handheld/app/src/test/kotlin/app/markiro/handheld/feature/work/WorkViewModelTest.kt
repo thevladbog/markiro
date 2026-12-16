@@ -32,6 +32,13 @@ import app.markiro.handheld.core.print.PrinterEntity
 import app.markiro.handheld.core.print.PrinterStatus
 import app.markiro.handheld.core.print.PrinterTransport
 import app.markiro.handheld.core.print.SendOutcome
+import app.markiro.handheld.core.host.HostCalls
+import app.markiro.handheld.core.host.PoolPacking
+import app.markiro.handheld.core.host.PreprintedLabels
+import app.markiro.handheld.core.network.host.HostApi
+import app.markiro.handheld.core.network.host.HostResult
+import app.markiro.handheld.core.network.host.HostTransport
+import app.markiro.handheld.core.network.host.SsccPoolDto
 import app.markiro.handheld.core.host.ShiftParticipationStore
 import app.markiro.handheld.core.network.NetworkModule
 import app.markiro.handheld.core.network.host.DeviceShiftsDto
@@ -147,6 +154,7 @@ class WorkViewModelTest {
         repository: ShiftRepository? = null,
         hostReachability: kotlinx.coroutines.flow.Flow<Boolean?> = flowOf(null),
         hostSetLookup: suspend (String) -> Boolean = { false },
+        readyLabels: PreprintedLabels? = null,
     ): WorkViewModel {
         val engine = SyncEngine(
             db, MetaStore(db), db.deviceConfigDao(), SyncTransport(OkHttpClient()) { "http://127.0.0.1:1/" },
@@ -173,8 +181,35 @@ class WorkViewModelTest {
                 DuplicateJobs(db, LabelRenderer(rasterize), transport),
                 pallets, closePallet, palletPrinter, ExceptionEngine(db), flowOf(Unit),
                 hostReachability = hostReachability, hostSetLookup = hostSetLookup,
+                packing = readyLabels?.let { PoolPacking(db, palletLock, pallets, boxes, ScanRecorder(db), it) },
             ),
         )
+    }
+
+    @Test fun preprintedBoxClosesWithoutAPrinterCallOrPlanPromptWhileWaitingForItsLabel() = runTest {
+        aggregating(capacity = 1)
+        db.deviceConfigDao().get()!!.let { db.deviceConfigDao().upsert(it.copy(backend = "host")) }
+        db.shiftDao().get("s1")!!.let { db.shiftDao().upsert(it.copy(
+            ssccPool = SsccPoolDto("general", "MB"), plannedQty = 1, palletsEnabled = false, palletBoxCapacity = null,
+        )) }
+        val host = object : HostTransport {
+            override suspend fun get(path: String): HostResult = error("No stock requested")
+            override suspend fun post(path: String, body: String) = HostResult.Ok(200,
+                """{"sscc":"046006820000015000","kind":"box","counterpartyId":null,"block":{"id":"b","issuerPrefix":"4600682","extension":0,"fromSerial":1500,"toSerial":1500}}""", null)
+        }
+        val model = vm(readyLabels = PreprintedLabels(db, HostApi(host), HostCalls {}))
+        model.state.first { it.pool?.next == 'M' && it.plan == 1 }
+        scan("aaa")
+        model.state.first { it.pool?.next == 'B' && it.box?.filled == 1 }
+        assertFalse(model.planPrompt.value)
+        scans.emit(ScanEvent("00" + "046006820000015000", null, "wedge", 0))
+        model.state.first { it.pool?.boxClosed == true && it.box?.ordinal == 2 }
+        assertEquals(1, db.boxDao().closedCount("s1"))
+        assertEquals(0, transport.sent)
+        assertEquals(100L, SsccPool(db).remaining("468008990", 0))
+        assertEquals(BoxCloseStep.Idle, model.closeStep.value)
+        assertEquals(PalletCloseStep.Idle, model.palletCloseStep.value)
+        assertEquals(0, model.state.value.unprintedLabels)
     }
 
     @Test fun hostHeartbeatControlsReachabilityWithoutCloudRequests() = runTest {

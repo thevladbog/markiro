@@ -70,6 +70,23 @@ class HostApiTest {
     }
 
     @Test
+    fun preprintedStockAndClaimsKeepWarehouseAndOwnerSemantics() = runTest {
+        val label = """{"sscc":"046006820000015000","kind":"box","counterpartyId":null,"block":{"id":"b","issuerPrefix":"4600682","extension":0,"fromSerial":1500,"toSerial":1500}}"""
+        val (transport, host) = api(ok("""{"boxes":1,"pallets":0,"assigned":[$label]}"""), ok(label), ok(label), ok(label))
+        val stock = host.ssccStock(null).getOrThrow()
+        val claim = stock.assigned.single()
+        assertEquals(Triple("GET", "/v1/device/sscc/stock/warehouse", null), transport.sent.single())
+        assertEquals(claim, host.claimSscc("s", "box", claim.sscc, "retry").getOrThrow())
+        assertEquals("/v1/device/sscc/claim", transport.sent[1].second)
+        assertEquals("""{"shiftId":"s","kind":"box","sscc":"046006820000015000","requestId":"retry"}""", transport.sent[1].third)
+        host.claimSscc(null, "pallet", claim.sscc, "r", WarehouseOwner(null))
+        host.claimSscc(null, "pallet", claim.sscc, "r", WarehouseOwner("customer"))
+        assertTrue(transport.sent[2].third.orEmpty().contains("\"shiftId\":null"))
+        assertTrue(transport.sent[2].third.orEmpty().contains("\"expectedCounterpartyId\":null"))
+        assertTrue(transport.sent[3].third.orEmpty().contains("\"expectedCounterpartyId\":\"customer\""))
+    }
+
+    @Test
     fun aClaimSendsTheCapabilityAndReadsTheKey() = runTest {
         val (transport, host) = api(ok("""{"deviceId":"d1","deviceKey":"k1","hostId":"h1"}"""))
         val paired = host.claim(code = "7K3MQ9XV2D", name = "ТСД 1", appVersion = "1.3.0", recoverDeviceId = null).getOrThrow()
@@ -154,7 +171,7 @@ class HostApiTest {
         val (transport, host) = api(error(409, "conflict", """{"constraint":"station_update"}"""))
         host.enter("1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d")
         val body = transport.sent.single().third.orEmpty()
-        assertTrue(body, body.contains("\"supports\":[\"handheld-host-v1\",\"validation-v1\",\"multi-station-v1\",\"set-assembly-v1\",\"lot-number\",\"sscc-extensions-v1\"]"))
+        assertTrue(body, body.contains("\"supports\":[\"handheld-host-v1\",\"validation-v1\",\"multi-station-v1\",\"set-assembly-v1\",\"lot-number\",\"sscc-extensions-v1\",\"sscc_pool\"]"))
         assertTrue(!body.contains("duplicate"))
     }
 

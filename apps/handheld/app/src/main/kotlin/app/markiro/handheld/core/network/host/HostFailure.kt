@@ -28,6 +28,6 @@ sealed interface HostFailure {
 }
 
 /** [code] is the `error.code` of the host's envelope when the refusal carried a readable one (`not_found`, `validation_failed`, ...), whatever [failure] it was reduced to. */
-class HostApiError(val failure: HostFailure, val status: Int? = null, val code: String? = null) : Exception("host call failed: $failure")
+class HostApiError(val failure: HostFailure, val status: Int? = null, val code: String? = null, val deviceId: String? = null) : Exception("host call failed: $failure")
 
 enum class TransportFailure { UNREACHABLE, TIMEOUT, CERT_MISMATCH }

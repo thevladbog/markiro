@@ -79,6 +79,7 @@ data class ShiftCard(
     val enabled: Boolean,
     val disabledReason: Int?,
     val assembly: Boolean = false,
+    val pool: app.markiro.handheld.core.network.host.SsccPoolDto? = null,
 )
 
 private fun ShiftEntity.card(reachable: Boolean) = ShiftCard(
@@ -90,6 +91,7 @@ private fun ShiftEntity.card(reachable: Boolean) = ShiftCard(
     pallets = palletsEnabled,
     lineName = lineName,
     tolling = counterpartyName,
+    pool = ssccPool,
     active = status == "active",
     enabled = bundleFetchedAt != null || reachable,
     assembly = setItemsJson != null,
@@ -105,6 +107,7 @@ private fun ShiftDto.card(reachable: Boolean, lineName: String) = ShiftCard(
     pallets = palletsEnabled,
     lineName = lineName,
     tolling = counterpartyName,
+    pool = ssccPool,
     active = status == "active",
     enabled = reachable,
     assembly = setItems.isNotEmpty(),
@@ -240,6 +243,20 @@ fun ShiftCardView(card: ShiftCard, onClick: () -> Unit) {
             style = t.caption,
             color = c.fg3,
         )
+        card.pool?.let {
+            MarkiroChip(stringResource(if (it.source == "general") R.string.pool_general else R.string.pool_shift), Tone.Info)
+            Text(poolOrderText(it.order), style = t.strong, color = c.fg1)
+        }
         card.disabledReason?.let { Text(stringResource(it), style = t.caption, color = c.warnFg) }
     }
+}
+
+@Composable
+internal fun poolOrderText(order: String): String {
+    val names = mapOf(
+        'M' to stringResource(R.string.pool_marks),
+        'B' to stringResource(R.string.pool_box),
+        'P' to stringResource(R.string.pool_pallet),
+    )
+    return order.map { names.getValue(it) }.joinToString(" → ")
 }

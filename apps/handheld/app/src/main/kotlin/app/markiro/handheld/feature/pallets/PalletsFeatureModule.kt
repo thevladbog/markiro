@@ -1,5 +1,6 @@
 package app.markiro.handheld.feature.pallets
 
+import app.markiro.handheld.core.host.WarehousePacking
 import app.markiro.handheld.core.box.ClosePalletResult
 import app.markiro.handheld.core.box.PalletPrinter
 import app.markiro.handheld.core.box.PrintOutcome
@@ -31,6 +32,8 @@ import javax.inject.Singleton
  * testable without Room, the printer or the network.
  */
 interface PalletsGateway {
+    val packing: WarehousePacking? get() = null
+
     /** Null when the bootstrap has never covered this operator: unknown, not refused. */
     suspend fun canBuildPallets(operatorId: String): Boolean?
 
@@ -117,6 +120,7 @@ class PalletsRepository(
     private val printer: PalletPrinter,
     private val exceptions: ExceptionEngine,
     private val sync: SyncDriver,
+    override val packing: WarehousePacking? = null,
 ) : PalletsGateway {
     override suspend fun canBuildPallets(operatorId: String): Boolean? =
         db.palletPermissionDao().get(operatorId)?.canBuildPallets
@@ -203,5 +207,6 @@ object PalletsFeatureModule {
         printer: PalletPrinter,
         exceptions: ExceptionEngine,
         sync: SyncDriver,
-    ): PalletsGateway = PalletsRepository(db, meta, pallets, mirror, printer, exceptions, sync)
+        packing: WarehousePacking,
+    ): PalletsGateway = PalletsRepository(db, meta, pallets, mirror, printer, exceptions, sync, packing)
 }
