@@ -3,7 +3,7 @@ import { basename, dirname, join } from "node:path";
 import { canonical, digest, ensure, hash, keys, plain } from "../backup/schemas.mjs";
 import { readProtectedEnv } from "../preflight.mjs";
 import { validateConfigurationContainer } from "./configuration-plan.mjs";
-import { containerRecipe } from "./container-recipe.mjs";
+import { containerRecipe, matchesRetainedPostgresRecipe } from "./container-recipe.mjs";
 import { carryHostFailure } from "./failure-diagnostic.mjs";
 import { assertPrivateRootSync, readPrivateFile } from "./files.mjs";
 import { validateForwardDecision } from "./forward-admission.mjs";
@@ -235,7 +235,9 @@ async function observeRuntime(
         container.Config.Labels["com.docker.compose.service"] === service &&
         imageMatches &&
         container.Image === expected.imageId &&
-        containerRecipe(container) === expected.recipeSha256,
+        (service === "postgres"
+          ? matchesRetainedPostgresRecipe(container, expected.recipeSha256)
+          : containerRecipe(container) === expected.recipeSha256),
     );
     const state = container.State;
     const active = plan.running.includes(service);

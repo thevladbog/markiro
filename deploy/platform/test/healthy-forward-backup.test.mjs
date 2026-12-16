@@ -174,8 +174,13 @@ test("catalog custody exempts only exact journaled stopped workers from the comp
   const database = {
     Id: "5".repeat(64),
     Image: `sha256:${"4".repeat(64)}`,
-    Config: { Labels: { "com.docker.compose.service": "postgres" } },
-    HostConfig: {},
+    Config: {
+      Labels: {
+        "com.docker.compose.service": "postgres",
+        "com.docker.compose.project": "markiro-platform",
+      },
+    },
+    HostConfig: { Dns: null, DnsOptions: null, DnsSearch: null },
     State: { Running: true, Health: { Status: "healthy" } },
     Mounts: [
       {
@@ -213,6 +218,18 @@ test("catalog custody exempts only exact journaled stopped workers from the comp
     );
   const rows = [...inventory, database];
   assert.deepEqual(await observe(rows), worker.guards);
+  const restored = { ...database, HostConfig: { Dns: [], DnsOptions: [], DnsSearch: [] } };
+  assert.deepEqual(await observe([...inventory, restored]), worker.guards);
+  for (const delta of [
+    { Dns: ["192.0.2.1"] },
+    { DnsSearch: ["example.org"] },
+    { DnsOptions: ["rotate"] },
+    { ReadonlyRootfs: true },
+  ]) {
+    await assert.rejects(
+      observe([...inventory, { ...restored, HostConfig: { ...restored.HostConfig, ...delta } }]),
+    );
+  }
   await assert.rejects(
     observe([...rows, { Id: "c".repeat(64), Mounts: [{ Source: "/var/lib/docker" }] }]),
   );

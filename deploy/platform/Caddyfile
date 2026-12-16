@@ -120,6 +120,23 @@
 	route {
 		import deny_internal
 
+		# A complete release on the persistent volume takes precedence over the image.
+		@publishedLanding file {
+			root /config/markiro-landing/current
+			try_files /landing-version.txt
+		}
+		root @publishedLanding /config/markiro-landing/current
+
+		@landingVersion {
+			method GET HEAD
+			path /landing-version.txt
+		}
+		handle @landingVersion {
+			header Cache-Control "no-store"
+			header X-Robots-Tag "noindex"
+			file_server
+		}
+
 		@landingDemo {
 			method POST
 			path /api/demo-requests /api/landing-leads

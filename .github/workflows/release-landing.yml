@@ -1,0 +1,120 @@
+name: Release landing
+run-name: Landing ${{ inputs.mode }} from ${{ github.ref_name }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Publish current main or restore the previous site
+        type: choice
+        required: true
+        default: publish
+        options: [publish, rollback]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: timeweb-platform-production
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.run_attempt == 1 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      id: ${{ steps.upload.outputs.artifact-id }}
+      digest: ${{ steps.package.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: Test release and rollback
+        run: node --test deploy/platform/test/landing-transport.test.mjs
+      - name: Build only the verified static site
+        if: inputs.mode == 'publish'
+        id: package
+        env:
+          PUBLIC_DEMO_SUBMISSION_ENABLED: ${{ vars.PUBLIC_DEMO_SUBMISSION_ENABLED }}
+          PUBLIC_SMARTCAPTCHA_CLIENT_KEY: ${{ vars.PUBLIC_SMARTCAPTCHA_CLIENT_KEY }}
+          PUBLIC_PHONE: ${{ vars.PUBLIC_PHONE }}
+          PUBLIC_INDEXNOW_KEY: ${{ vars.PUBLIC_INDEXNOW_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker buildx build --platform linux/amd64 --target landing-export \
+            --output "type=local,dest=$RUNNER_TEMP/site" \
+            --build-arg PUBLIC_DEMO_SUBMISSION_ENABLED --build-arg PUBLIC_SMARTCAPTCHA_CLIENT_KEY \
+            --build-arg PUBLIC_PHONE --build-arg PUBLIC_INDEXNOW_KEY \
+            --file deploy/platform/edge.Dockerfile .
+          node deploy/platform/verify-landing-build.mjs "$RUNNER_TEMP/site"
+          python3 -I - "$RUNNER_TEMP/site" "$RUNNER_TEMP/site.tar" <<'PY'
+          from pathlib import Path
+          import sys, tarfile
+          root = Path(sys.argv[1])
+          with tarfile.open(sys.argv[2], "x:", format=tarfile.USTAR_FORMAT) as tar:
+              for entry in sorted(root.rglob("*")):
+                  if entry.is_symlink() or not (entry.is_file() or entry.is_dir()):
+                      raise ValueError("Unexpected landing entry")
+                  if entry.is_file():
+                      tar.add(entry, arcname=str(entry.relative_to(root)), recursive=False)
+          PY
+          echo "digest=$(sha256sum "$RUNNER_TEMP/site.tar" | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: inputs.mode == 'publish'
+        id: upload
+        with:
+          name: landing-${{ github.run_id }}
+          path: ${{ runner.temp }}/site.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  deploy:
+    needs: build
+    if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == 1 }}
+    environment: production-deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        if: inputs.mode == 'publish'
+        with:
+          artifact-ids: ${{ needs.build.outputs.id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/release
+      - name: Reject stale dispatch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)" = "$GITHUB_SHA"
+      - name: Switch static site and verify public instructions
+        env:
+          TIMEWEB_PLATFORM_HOST: ${{ vars.TIMEWEB_PLATFORM_HOST }}
+          TIMEWEB_PLATFORM_SSH_PORT: ${{ vars.TIMEWEB_PLATFORM_SSH_PORT }}
+          TIMEWEB_PLATFORM_SSH_USER: ${{ vars.TIMEWEB_PLATFORM_SSH_USER }}
+          TIMEWEB_PLATFORM_KNOWN_HOSTS: ${{ vars.TIMEWEB_PLATFORM_KNOWN_HOSTS }}
+          TIMEWEB_PLATFORM_SSH_PRIVATE_KEY: ${{ secrets.TIMEWEB_PLATFORM_SSH_PRIVATE_KEY }}
+          MODE: ${{ inputs.mode }}
+          DIGEST: ${{ needs.build.outputs.digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          node_bin="$(command -v node)"
+          printf '%s\0' "$TIMEWEB_PLATFORM_HOST" "$TIMEWEB_PLATFORM_SSH_PORT" "$TIMEWEB_PLATFORM_SSH_USER" \
+            "$TIMEWEB_PLATFORM_SSH_PRIVATE_KEY" "$TIMEWEB_PLATFORM_KNOWN_HOSTS" \
+            "$MODE" "$GITHUB_SHA-$GITHUB_RUN_ID" "$DIGEST" "$RUNNER_TEMP/release/site.tar" | \
+            /usr/bin/env -i PATH="$(dirname "$node_bin"):/usr/bin:/bin" HOME=/nonexistent LANG=C \
+            "$node_bin" deploy/platform/landing-transport.mjs

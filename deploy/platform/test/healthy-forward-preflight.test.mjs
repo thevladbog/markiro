@@ -186,7 +186,7 @@ async function fixture(t) {
             "com.docker.compose.service": service,
           },
         },
-        HostConfig: {},
+        HostConfig: service === "postgres" ? { Dns: null, DnsOptions: null, DnsSearch: null } : {},
         Mounts: service === "postgres" ? [databaseMount] : [],
         State: {
           Running: true,
@@ -400,6 +400,31 @@ test("preflight accepts the completed rollout as the source of the next admitted
   assert.equal(result.predecessorOperationId, prior.operationId);
   assert.equal(result.sourceSha, manifest.sourceSha);
   assert.deepEqual(result.containers, containers);
+  // The daemon can restore all three absent DNS lists as empty arrays on reboot.
+  const postgres = f.inspected.postgres;
+  const empty = { Dns: [], DnsOptions: [], DnsSearch: [] };
+  postgres.HostConfig = structuredClone(empty);
+  assert.notEqual(containerRecipe(postgres), containers.postgres.recipeSha256);
+  const restarted = await verifyHealthyForwardPreflight(successor, f.dependencies);
+  assert.deepEqual(restarted.containers, containers);
+  assert.deepEqual(postgres.HostConfig, empty);
+  for (const change of [
+    { Dns: ["192.0.2.1"] },
+    { DnsOptions: ["rotate"] },
+    { DnsSearch: ["invalid.example"] },
+    { Dns: null },
+    { Dns: "" },
+    { DnsOptions: {} },
+    { DnsSearch: undefined },
+    { NetworkMode: "host" },
+    { Privileged: true },
+  ]) {
+    postgres.HostConfig = { ...empty, ...change };
+    await assert.rejects(verifyHealthyForwardPreflight(successor, f.dependencies), {
+      code: "ERR_HEALTHY_FORWARD_PREFLIGHT",
+    });
+  }
+  postgres.HostConfig = empty;
   assert.notEqual(input.predecessorMigrationProof.proofSha256, candidateMigrationProof.proofSha256);
   const [journal, firstMigration, ...otherMigrations] = productFiles();
   const divergentProof = buildProductMigrationProof({
