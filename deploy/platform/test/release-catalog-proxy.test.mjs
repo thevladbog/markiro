@@ -137,6 +137,29 @@ test(
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
     }
+    const landingGet = (route) => rawGet(url + route, { headers: { Host: "landing.test" } });
+    docker([
+      "exec",
+      name,
+      "sh",
+      "-ec",
+      "mkdir -p /config/markiro-landing/rev/site && echo live >/config/markiro-landing/rev/site/index.html && ln -s rev/site /config/markiro-landing/current",
+    ]);
+    assert.equal((await landingGet("/")).status, 404);
+    docker([
+      "exec",
+      name,
+      "sh",
+      "-ec",
+      "echo revision >/config/markiro-landing/rev/site/landing-version.txt",
+    ]);
+    assert.equal(await (await landingGet("/")).text(), "live\n");
+    const marker = await landingGet("/landing-version.txt");
+    assert.equal(marker.headers.get("cache-control"), "no-store");
+    assert.equal(await marker.text(), "revision\n");
+    assert.equal((await landingGet("/api/")).status, 404);
+    docker(["exec", name, "unlink", "/config/markiro-landing/current"]);
+    assert.equal((await landingGet("/")).status, 404);
     const r = await rawGet(url + "/station/stable/latest.json?versionId=attacker%2Fencoded", {
       headers: {
         Host: "releases.test",

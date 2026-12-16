@@ -69,9 +69,7 @@ export function validateTransportSelection(value) {
   );
   return value;
 }
-export function recoverySshArguments(target, mode, operationId, phase, executorSha, dispatch) {
-  ensure(["prepare", "activate"].includes(phase) && SHA.test(executorSha));
-  validateDispatch(dispatch);
+export function pinnedSshArguments(target) {
   ensure(exactKeys(target, ["host", "port", "user", "identityFile", "knownHostsFile"]));
   ensure(
     matches(target.host, /^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$/u) &&
@@ -80,7 +78,6 @@ export function recoverySshArguments(target, mode, operationId, phase, executorS
   ensure(matches(target.user, /^[a-z_][a-z0-9_-]{0,31}$/u));
   ensure(canonicalId(target.port) && Number(target.port) <= 65535);
   ensure(pathSafe(target.identityFile) && pathSafe(target.knownHostsFile));
-  ensure(["receive", "execute"].includes(mode) && matches(operationId, UUID));
   return [
     "-F",
     "/dev/null",
@@ -137,6 +134,38 @@ export function recoverySshArguments(target, mode, operationId, phase, executorS
     target.user,
     "--",
     target.host,
+  ];
+}
+
+export async function verifyHostPin(target) {
+  assertPrivateFileSync(target.identityFile);
+  assertPrivateFileSync(target.knownHostsFile);
+  const pin = (
+    await readPrivateFile(dirname(target.knownHostsFile), target.knownHostsFile.split("/").at(-1))
+  ).toString("utf8");
+  const entry = pin.replace(/\n$/u, "").split(" ");
+  const hostName = target.port === "22" ? target.host : `[${target.host}]:${target.port}`;
+  ensure(
+    entry.length === 3 &&
+      entry[0] === hostName &&
+      ["ssh-ed25519", "ecdsa-sha2-nistp256", "ssh-rsa"].includes(entry[1]),
+  );
+  const publicKey = Buffer.from(entry[2], "base64");
+  ensure(publicKey.toString("base64") === entry[2] && publicKey.length > 4);
+  const algorithmLength = publicKey.readUInt32BE(0);
+  ensure(
+    algorithmLength === entry[1].length &&
+      publicKey.length > 4 + algorithmLength &&
+      publicKey.subarray(4, 4 + algorithmLength).toString() === entry[1],
+  );
+}
+
+export function recoverySshArguments(target, mode, operationId, phase, executorSha, dispatch) {
+  ensure(["prepare", "activate"].includes(phase) && SHA.test(executorSha));
+  validateDispatch(dispatch);
+  ensure(["receive", "execute"].includes(mode) && matches(operationId, UUID));
+  return [
+    ...pinnedSshArguments(target),
     `exec /usr/bin/env -i PATH=/usr/bin:/bin HOME=/nonexistent LANG=C /usr/bin/node ${HOST_ROOT}/recovery-bootstrap/${executorSha}/deploy/platform/recovery-transport.mjs ${mode} ${operationId} ${phase} ${executorSha} ${dispatch.toolingSha} ${dispatch.runId} ${dispatch.runAttempt}`,
   ];
 }
@@ -290,26 +319,7 @@ export async function runTransport(
       selection.executorSha,
       dispatch,
     );
-    assertPrivateFileSync(target.identityFile);
-    assertPrivateFileSync(target.knownHostsFile);
-    const pin = (
-      await readPrivateFile(dirname(target.knownHostsFile), target.knownHostsFile.split("/").at(-1))
-    ).toString("utf8");
-    const entry = pin.replace(/\n$/u, "").split(" ");
-    const hostName = target.port === "22" ? target.host : `[${target.host}]:${target.port}`;
-    ensure(
-      entry.length === 3 &&
-        entry[0] === hostName &&
-        ["ssh-ed25519", "ecdsa-sha2-nistp256", "ssh-rsa"].includes(entry[1]),
-    );
-    const publicKey = Buffer.from(entry[2], "base64");
-    ensure(publicKey.toString("base64") === entry[2] && publicKey.length > 4);
-    const algorithmLength = publicKey.readUInt32BE(0);
-    ensure(
-      algorithmLength === entry[1].length &&
-        publicKey.length > 4 + algorithmLength &&
-        publicKey.subarray(4, 4 + algorithmLength).toString() === entry[1],
-    );
+    await verifyHostPin(target);
     ensure(
       typeof token === "string" && token.length <= 16384 && token.length > 0 && !/\s/u.test(token),
     );

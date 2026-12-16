@@ -44,6 +44,9 @@
 !deploy/production/
 !deploy/platform/
 !deploy/platform/Caddyfile
+!deploy/platform/landing-publisher/
+!deploy/platform/landing-publisher/main.go
+!deploy/platform/landing-publisher/main_test.go
 !deploy/platform/edge-entrypoint.sh
 !deploy/platform/retired.html
 !deploy/production/Caddyfile

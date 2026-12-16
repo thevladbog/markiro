@@ -59,12 +59,23 @@ RUN pnpm turbo build --filter @markiro/ui...
 COPY --from=legal-artifact-verification /tmp/legal-artifacts.verified /tmp/legal-artifacts.verified
 RUN pnpm --filter @markiro/landing build
 
+FROM scratch AS landing-export
+COPY --from=landing-build /workspace/apps/landing/dist /
+
+FROM golang:1.26.5-alpine@sha256:111d79159b2326f7e80c4a4706e1ba166acb0e2611df853955f3621828cd49e8 AS landing-publisher
+WORKDIR /src
+COPY deploy/platform/landing-publisher/main.go deploy/platform/landing-publisher/main_test.go ./
+ENV CGO_ENABLED=0
+RUN --network=none go test main.go main_test.go && go build -trimpath -ldflags="-s -w" -o /tmp/markiro-landing main.go
+
 FROM caddy:2.11.4-alpine AS runtime
+COPY --from=landing-publisher /tmp/markiro-landing /usr/bin/markiro-landing
 COPY deploy/platform/Caddyfile /etc/caddy/Caddyfile
 COPY deploy/platform/edge-entrypoint.sh /usr/bin/edge-entrypoint
 COPY --from=application-build /workspace/apps/saas-admin/dist /srv/saas-admin
 COPY --from=landing-build /workspace/apps/landing/dist /srv/landing
-RUN addgroup -S -g 10001 markiro \
+RUN echo bundled > /srv/landing/landing-version.txt \
+ && addgroup -S -g 10001 markiro \
  && adduser -S -D -H -u 10001 -G markiro markiro \
  && chmod 0555 /usr/bin/edge-entrypoint \
  && setcap -r /usr/bin/caddy \

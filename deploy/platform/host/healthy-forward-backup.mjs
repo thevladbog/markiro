@@ -12,7 +12,7 @@ import {
 import { assertExclusiveCatalogMounts, catalogMountBindings } from "../catalog-config.mjs";
 import { readVerifiedBackup } from "./backup-gate.mjs";
 import { validateConfigurationContainer } from "./configuration-plan.mjs";
-import { containerRecipe } from "./container-recipe.mjs";
+import { containerRecipe, matchesRetainedPostgresRecipe } from "./container-recipe.mjs";
 import { carryHostFailure } from "./failure-diagnostic.mjs";
 import { validateObservationPolicy } from "./observe.mjs";
 import { verifyRetainedCatalogWorkers } from "./retained-catalog-workers.mjs";
@@ -161,7 +161,7 @@ export async function observeHealthyForwardCatalogCustody(input, command) {
     database &&
       database.Image === postgres.imageId &&
       postgres.imageId === policy.postgresImageId &&
-      containerRecipe(database) === postgres.recipeSha256 &&
+      matchesRetainedPostgresRecipe(database, postgres.recipeSha256) &&
       Object.keys(database.HostConfig.PortBindings ?? {}).length === 0 &&
       database.State?.Running === true &&
       database.State.Health?.Status === "healthy" &&
