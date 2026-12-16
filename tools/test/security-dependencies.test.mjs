@@ -60,7 +60,10 @@ const patched = {
   // 2.18.0 also covers GHSA-x3q4-9hxx-gx8m, GHSA-cv27-6wvh-8x7j
   "sanitize-html": "2.18.0", // GHSA-374f-7chj-9948
   // 8.2.4 also covers GHSA-587h-7wmj-h5pm, r825-w8mm-5pxw (bundled launch-editor), rq7h-c2jc-7f22, 9jrq-w75r-8gcw
-  vite: "8.2.4", // GHSA-698v-4r3x-3vcv, GHSA-vfpm-58rq-9qcg
+  // GHSA-p4f5-76q4-ffq7 also affects Vite 8.3.0–8.3.6. The fix is in
+  // Rolldown, so check the resolved bundler as well as the Vite version.
+  vite: "8.3.7", // GHSA-698v-4r3x-3vcv, GHSA-vfpm-58rq-9qcg
+  rolldown: "1.2.17", // GHSA-p4f5-76q4-ffq7
   "@vitest/mocker": "4.1.12", // GHSA-xp26-3454-mjgp, GHSA-qxg6-89mg-rqv8
   "source-map-js": "1.2.2", // GHSA-68fv-2mgg-jv7q
   // No release is named as patched; 4.3.0 is the first outside the <=4.2.0 range.
