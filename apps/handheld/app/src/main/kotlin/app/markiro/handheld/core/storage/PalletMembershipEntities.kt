@@ -48,8 +48,20 @@ data class PalletMembershipEntity(
     val productionDate: String? = null,
 )
 
+data class WarehouseIssuer(val issuerPrefix: String, val palletExtension: Int)
+
 @Dao
 interface PalletMembershipDao {
+    /** One owner across ALL live members. A missing issuer or a mixed pallet uses the site. */
+    @Query(
+        "SELECT MIN(r.issuerPrefix) AS issuerPrefix, MIN(r.palletExtension) AS palletExtension " +
+            "FROM pallet_memberships m LEFT JOIN box_registry r ON r.sscc=m.sscc " +
+            "WHERE m.palletId=:palletId AND m.status <> 'rejected' GROUP BY m.palletId " +
+            "HAVING COUNT(*)=COUNT(r.counterpartyId) AND COUNT(DISTINCT r.counterpartyId)=1 " +
+            "AND COUNT(DISTINCT r.issuerPrefix)=1 AND COUNT(DISTINCT r.palletExtension)=1",
+    )
+    suspend fun warehouseIssuer(palletId: String): WarehouseIssuer?
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(row: PalletMembershipEntity)
 

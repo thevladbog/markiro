@@ -24,6 +24,7 @@ use std::collections::BTreeMap;
 
 #[derive(sqlx::FromRow)]
 struct Candidate {
+    counterparty_id: Option<String>,
     closed_at: Option<String>,
     disassembled_at: Option<String>,
     product_id: String,
@@ -64,7 +65,7 @@ fn input_error(
 async fn inspect(
     conn: &mut SqliteConnection,
     codes: &[String],
-) -> Result<OfficePalletValidation, ApiError> {
+) -> Result<(OfficePalletValidation, Option<String>), ApiError> {
     let mut seen: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     let mut errors = vec![];
     for (i, raw) in codes.iter().enumerate() {
@@ -82,6 +83,7 @@ async fn inspect(
     ordered.sort_by_key(|(_, lines)| lines[0]);
     let mut product_id: Option<String> = None;
     let mut product_name = None;
+    let mut customer = None;
     let mut boxes = 0;
     let mut units = 0;
     for (sscc, lines) in ordered {
@@ -95,7 +97,7 @@ async fn inspect(
         }
         let line = lines[0];
         let row:Option<Candidate> = sqlx::query_as(
-            "SELECT b.closed_at,b.disassembled_at,sh.product_id,pr.name AS product_name, pr.demo, \
+            "SELECT b.closed_at,b.disassembled_at,sh.counterparty_id,sh.product_id,pr.name AS product_name, pr.demo, \
              (SELECT p.id FROM pallets p WHERE p.id=b.pallet_id AND p.disassembled_at IS NULL) AS production_pallet, \
              (SELECT wp.id FROM warehouse_pallet_boxes wb JOIN warehouse_pallets wp ON wp.id=wb.pallet_id \
               WHERE wb.box_sscc=b.sscc AND wb.removed_at IS NULL AND wp.disassembled_at IS NULL) AS warehouse_pallet, \
@@ -152,20 +154,28 @@ async fn inspect(
             errors.push(error);
             continue;
         }
+        if boxes == 0 {
+            customer = row.counterparty_id;
+        } else if customer != row.counterparty_id {
+            customer = None;
+        }
         product_id = Some(row.product_id);
         product_name = Some(row.product_name);
         boxes += 1;
         units += u64::try_from(row.units).map_err(ApiError::internal)?;
     }
     errors.sort_by_key(|e| e.line);
-    Ok(OfficePalletValidation {
-        valid: errors.is_empty() && boxes > 0,
-        product_id,
-        product_name,
-        boxes,
-        units,
-        errors,
-    })
+    Ok((
+        OfficePalletValidation {
+            valid: errors.is_empty() && boxes > 0,
+            product_id,
+            product_name,
+            boxes,
+            units,
+            errors,
+        },
+        customer,
+    ))
 }
 
 pub async fn validate_codes(
@@ -177,7 +187,7 @@ pub async fn validate_codes(
     check_size(&body.codes)?;
     let mut tx = state.pool.begin().await.map_err(ApiError::internal)?;
     context.require_shift_planning_in(&mut tx).await?;
-    let result = inspect(&mut tx, &body.codes).await?;
+    let (result, _) = inspect(&mut tx, &body.codes).await?;
     tx.rollback().await.map_err(ApiError::internal)?;
     Ok(Json(result))
 }
@@ -230,7 +240,7 @@ pub async fn create(
     }
     gate::require_new_shifts(&state, &mut tx).await?;
     seats::require_feature(&state, &mut tx, Feature::Pallets).await?;
-    let checked = inspect(&mut tx, &body.codes).await?;
+    let (checked, customer) = inspect(&mut tx, &body.codes).await?;
     if !checked.valid {
         return Err(
             ApiError::conflict("pallet_codes", "fix every box before creating a pallet")
@@ -256,8 +266,14 @@ pub async fn create(
             "configure the organization GLN",
         ));
     }
-    let prefix = validate::issuer_prefix(&gln);
-    let digit = super::sscc::digits(&mut tx).await?.pallet;
+    let customer_issuer = super::sscc::customer_issuer(&mut tx, customer.as_deref()).await?;
+    let (prefix, digit) = match &customer_issuer {
+        Some((prefix, digits)) => (prefix.as_str(), digits.pallet),
+        None => (
+            validate::issuer_prefix(&gln),
+            super::sscc::digits(&mut tx).await?.pallet,
+        ),
+    };
     let serial: Option<i64> = sqlx::query_scalar(
         "SELECT next_serial FROM sscc_counters WHERE issuer_prefix=? AND extension=?",
     )

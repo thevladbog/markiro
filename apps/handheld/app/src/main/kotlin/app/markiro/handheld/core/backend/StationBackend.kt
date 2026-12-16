@@ -32,6 +32,7 @@ interface StationBackend {
     suspend fun bundle(shiftId: String): ShiftBundleDto
     suspend fun topUpBoxSscc(shiftId: String): BoxSsccTopUpDto
     suspend fun palletBootstrap(): PalletBootstrapDto
+    suspend fun ensureWarehouseRange(prefix: String, extension: Int) = Unit
     suspend fun boxRegistry(since: String?, until: String?, cursor: String?, limit: Int): BoxRegistryPageDto
     suspend fun hubCounts(): HubCounts
 

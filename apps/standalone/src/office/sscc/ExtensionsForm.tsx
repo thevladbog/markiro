@@ -52,7 +52,11 @@ export function ExtensionsForm({ digits, rev, onSaved, onReload, onSubmitStart }
         setFailure({ kind: "alert", message: "office.sscc.extensionsLocked" });
         onReload();
       } else {
-        setFailure(alertFailure(cause));
+        setFailure(
+          cause instanceof HostError && cause.details.constraint === "sscc_range_overlap"
+            ? { kind: "alert", message: "office.counterparties.sscc.overlap" }
+            : alertFailure(cause),
+        );
       }
     }
   };

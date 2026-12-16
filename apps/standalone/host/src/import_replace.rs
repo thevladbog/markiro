@@ -70,6 +70,8 @@ pub const BUSINESS_TABLES: &[&str] = &[
     "products",
     "category_template_defaults",
     "category_pallet_sheet_defaults",
+    // Assignments belong to the imported customers. Issued floors survive in sscc_counters.
+    "counterparty_sscc",
     "counterparties",
     "lines",
     "tombstones",

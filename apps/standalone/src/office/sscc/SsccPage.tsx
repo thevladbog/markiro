@@ -38,7 +38,7 @@ function replaceCounter(state: SsccState, updated: SsccCounter): SsccState {
     ...state,
     counters: state.counters.map((each) =>
       each.issuerPrefix === updated.issuerPrefix && each.extension === updated.extension
-        ? updated
+        ? { ...each, ...updated }
         : each,
     ),
   };
@@ -135,7 +135,7 @@ function SsccContent() {
       stickyEnd: true,
       title: t("office.sscc.table.actions"),
       render: (counter) =>
-        isExhausted(counter) ? null : (
+        isExhausted(counter) || counter.counterpartyLocked ? null : (
           <RowActionBar
             actions={[
               {

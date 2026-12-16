@@ -422,3 +422,30 @@ async fn office_pallet_uses_current_digit_with_boxes_from_a_closed_shift() {
     assert!(sscc.starts_with('3'));
     assert_eq!(checked(&sscc[..17]), sscc);
 }
+
+#[tokio::test]
+async fn warehouse_uses_the_single_counterparty_of_all_boxes_including_older_boxes() {
+    let (admin, codes) = fixture(2).await;
+    let (status,c)=admin.call("POST","/v1/office/counterparties",Some(json!({"name":"Берег","gln":"4601234000017","gs1Prefixes":["4601234"],"sscc":{"issuerPrefix":"4601234","box":2,"pallet":3,"palletNextSerial":42}}))).await;
+    assert_eq!(status, StatusCode::OK, "{c}");
+    sqlx::query("UPDATE shifts SET counterparty_id=?")
+        .bind(c["id"].as_str().unwrap())
+        .execute(&admin.app.state.pool)
+        .await
+        .unwrap();
+    let (status, page) = admin
+        .app
+        .send(empty(with_device(
+            request("GET", "/v1/device/box-registry"),
+            &admin.key,
+        )))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(
+        page["items"][0]["palletIssuer"],
+        json!({"counterpartyId":c["id"],"issuerPrefix":"4601234","extension":3})
+    );
+    let (status, pallet) = create(&admin, &uuid::Uuid::new_v4().to_string(), &codes).await;
+    assert_eq!(status, StatusCode::OK, "{pallet}");
+    assert_eq!(pallet["sscc"], checked("34601234000000042"));
+}

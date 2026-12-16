@@ -39,6 +39,9 @@ pub struct RegistryQuery {
 
 #[derive(sqlx::FromRow)]
 struct Row {
+    counterparty_id: Option<String>,
+    issuer_prefix: Option<String>,
+    pallet_extension: Option<u8>,
     sscc: String,
     changed_at: String,
     id: String,
@@ -119,14 +122,14 @@ pub async fn box_registry(
         until
     };
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT b.sscc AS sscc, b.changed_at AS changed_at, b.id AS id, sh.product_id AS product_id, \
+        "SELECT b.sscc AS sscc, b.changed_at AS changed_at, b.id AS id, sh.product_id AS product_id, cs.counterparty_id, cs.issuer_prefix, cs.pallet_extension, \
          b.item_count_reported AS item_count_reported, b.closed_at AS closed_at, \
          b.disassembled_at AS disassembled_at, sh.production_date AS production_date, \
          sh.number_month_key, sh.number_seq, sh.number_origin AS created_from, sh.lot_number, \
          p.id AS prod_pallet, p.sscc AS prod_sscc, p.disassembled_at AS prod_off, \
          wp.id AS wh_pallet, wp.sscc AS wh_sscc \
          FROM boxes b JOIN shifts sh ON sh.id = b.shift_id \
-         LEFT JOIN pallets p ON p.id = b.pallet_id \
+         LEFT JOIN counterparty_sscc cs ON cs.counterparty_id = sh.counterparty_id LEFT JOIN pallets p ON p.id = b.pallet_id \
          LEFT JOIN warehouse_pallet_boxes wb ON wb.box_sscc = b.sscc AND wb.removed_at IS NULL \
          LEFT JOIN warehouse_pallets wp ON wp.id = wb.pallet_id \
          WHERE b.sscc IS NOT NULL AND b.changed_at >= ?1 AND b.changed_at <= ?2 \
@@ -207,6 +210,18 @@ fn item(row: &Row, station: bool) -> Result<BoxRegistryItem, ApiError> {
     };
     Ok(BoxRegistryItem {
         kind: BoxRegistryKind::Upsert,
+        pallet_issuer: match (
+            &row.counterparty_id,
+            &row.issuer_prefix,
+            row.pallet_extension,
+        ) {
+            (Some(id), Some(prefix), Some(extension)) => Some(markiro_proto::PalletIssuer {
+                counterparty_id: id.clone(),
+                issuer_prefix: prefix.clone(),
+                extension,
+            }),
+            _ => None,
+        },
         sscc: row.sscc.clone(),
         updated_at: row.changed_at.clone(),
         box_id: Some(row.id.clone()),

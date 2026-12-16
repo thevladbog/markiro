@@ -664,6 +664,8 @@ export type PalletSheetDefaultUpdate = z.infer<typeof palletSheetDefaultUpdateSc
 
 /** A counter belongs to one prefix and extension digit, even when its use changes. */
 export const ssccCounterSchema = z.object({
+  counterpartyKind: z.enum(["box", "pallet"]).optional(),
+  counterpartyLocked: z.boolean().optional(),
   issuerPrefix: z.string(),
   extension: z.number().int().min(0).max(9),
   nextSerial: z.number().int().nonnegative(),
@@ -698,8 +700,29 @@ export const officeUserRecordSchema = z.object({
 });
 export type OfficeUserRecord = z.infer<typeof officeUserRecordSchema>;
 
+const counterpartySsccFields = {
+  issuerPrefix: z.string().regex(/^\d{4,12}$/),
+  box: digit,
+  pallet: digit,
+};
+export const counterpartySsccSchema = z
+  .strictObject(counterpartySsccFields)
+  .refine((v) => v.box !== v.pallet);
+export const counterpartySsccInputSchema = z
+  .strictObject({
+    ...counterpartySsccFields,
+    boxNextSerial: z.number().int().nonnegative().optional(),
+    palletNextSerial: z.number().int().nonnegative().optional(),
+    boxRev: z.number().int().optional(),
+    palletRev: z.number().int().optional(),
+  })
+  .refine((v) => v.box !== v.pallet);
+export type CounterpartySsccInput = z.infer<typeof counterpartySsccInputSchema>;
+
 /** `GET /v1/office/counterparties`: a customer of contract manufacturing; archived instead of deleted. */
 export const counterpartyRecordSchema = z.object({
+  sscc: counterpartySsccSchema.optional(),
+  ssccLocked: z.boolean().optional(),
   id: z.uuid(),
   name: z.string(),
   inn: z.string().nullable(),
@@ -1975,6 +1998,7 @@ export type PasswordChange = z.infer<typeof passwordChangeSchema>;
 /** `POST /v1/office/counterparties`; the office always sends `inn`, `null` for none. */
 export const counterpartyCreateSchema = z
   .object({
+    sscc: counterpartySsccInputSchema.optional(),
     name: z.string(),
     inn: z.string().nullable(),
     gln: z.string(),
@@ -1986,6 +2010,7 @@ export type CounterpartyCreate = z.infer<typeof counterpartyCreateSchema>;
 /** `PUT /v1/office/counterparties/{id}`: the whole record, `archived` included. */
 export const counterpartyUpdateSchema = z
   .object({
+    sscc: counterpartySsccInputSchema.nullable().optional(),
     name: z.string(),
     inn: z.string().nullable(),
     gln: z.string(),

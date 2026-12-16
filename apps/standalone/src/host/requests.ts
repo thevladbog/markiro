@@ -3,6 +3,7 @@ import type {
   CategoryPalletSheetDefault,
   CategoryTemplateDefault,
   CounterpartyCreate,
+  CounterpartySsccInput,
   CounterpartyUpdate,
   DeviceRecord,
   DeviceShiftCreate,
@@ -55,9 +56,25 @@ export interface CompanyInput {
   gs1Prefixes: readonly string[];
 }
 
-/** `POST /v1/office/counterparties` (`counterparty-create.json`). */
-export function counterpartyCreate(company: CompanyInput): CounterpartyCreate {
+function ssccInput(v: CounterpartySsccInput): CounterpartySsccInput {
   return {
+    issuerPrefix: v.issuerPrefix,
+    box: v.box,
+    pallet: v.pallet,
+    ...(v.boxNextSerial !== undefined ? { boxNextSerial: v.boxNextSerial } : {}),
+    ...(v.palletNextSerial !== undefined ? { palletNextSerial: v.palletNextSerial } : {}),
+    ...(v.boxRev !== undefined ? { boxRev: v.boxRev } : {}),
+    ...(v.palletRev !== undefined ? { palletRev: v.palletRev } : {}),
+  };
+}
+
+/** `POST /v1/office/counterparties` (`counterparty-create.json`). */
+export function counterpartyCreate(
+  company: CompanyInput,
+  sscc?: CounterpartySsccInput,
+): CounterpartyCreate {
+  return {
+    ...(sscc ? { sscc: ssccInput(sscc) } : {}),
     name: company.name,
     inn: company.inn,
     gln: company.gln,
@@ -73,8 +90,10 @@ export function counterpartyUpdate(
   company: CompanyInput,
   archived: boolean,
   expectedRev: number,
+  sscc?: CounterpartySsccInput | null,
 ): CounterpartyUpdate {
   return {
+    ...(sscc === undefined ? {} : { sscc: sscc === null ? null : ssccInput(sscc) }),
     name: company.name,
     inn: company.inn,
     gln: company.gln,

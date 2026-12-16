@@ -493,6 +493,12 @@ fn the_feed_envelope_and_the_site_record_print_without_hashes_or_the_salt() {
 
 #[test]
 fn counterparty_fixtures_round_trip_and_requests_reject_unknown_fields() {
+    let _: CounterpartyRecord = round_trip("counterparty-sscc-record.json");
+    let _: CounterpartyCreate = round_trip("counterparty-sscc-create.json");
+    let _: CounterpartyUpdate = round_trip("counterparty-sscc-update.json");
+    let reset: CounterpartyUpdate = round_trip("counterparty-sscc-reset.json");
+    assert_eq!(reset.sscc, Some(None));
+    let _: SsccState = round_trip("sscc-state-counterparty.json");
     let record: CounterpartyRecord = round_trip("counterparty-record.json");
     assert!(!record.archived);
     let create: CounterpartyCreate = round_trip("counterparty-create.json");
@@ -2162,6 +2168,7 @@ fn the_box_registry_page_is_a_delta_with_removals_and_the_restore_epoch() {
 
 #[test]
 fn the_station_registry_adds_the_source_shift_and_assembly_permission() {
+    let _: BoxRegistryPage = round_trip("station-box-registry-issuer.json");
     let page: BoxRegistryPage = round_trip("station-box-registry-page.json");
     assert_eq!(page.can_open_pallets, Some(true));
     assert_eq!(page.lot_numbers_supported, Some(true));

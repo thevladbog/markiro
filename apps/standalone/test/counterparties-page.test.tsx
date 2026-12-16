@@ -124,7 +124,7 @@ describe("office counterparties", () => {
     session.api.createCounterparty.mockResolvedValue(created);
     await openCounterparties(session);
     fireEvent.click(screen.getByRole("button", { name: "Добавить контрагента" }));
-    expect(within(dialog()).queryByRole("checkbox")).toBeNull();
+    expect(within(dialog()).queryByRole("checkbox", { name: "В архиве" })).toBeNull();
     type("Название", " ООО «Юг» ");
     type("GLN контрагента", "4607091000009");
     type("Префиксы GS1", "4607091, 4607091; 4609876");
@@ -299,4 +299,80 @@ describe("office counterparties", () => {
     expect(await screen.findByText("Контрагент «ООО «Юг»» добавлен.")).toBeTruthy();
     expect(session.api.createCounterparty).toHaveBeenCalledTimes(1);
   });
+});
+
+it("sets the counterparty digits, resumes a previously used range and sends one atomic update", async () => {
+  const session = adminSession();
+  session.api.getSscc.mockResolvedValue({
+    counters: [
+      { issuerPrefix: "4601234", extension: 2, nextSerial: 260, maxSerial: 999999999, rev: 8 },
+    ],
+    boxBlockSize: 2000,
+    palletBlockSize: 200,
+    currentIssuerPrefix: "460068200",
+    blockSizesRev: 1,
+  });
+  session.api.updateCounterparty.mockResolvedValue({ ...NORTH, rev: 14 });
+  await openCounterparties(session);
+  fireEvent.click(within(rowOf(NORTH.name)).getByRole("button"));
+  fireEvent.click(screen.getByLabelText("Своя нумерация SSCC"));
+  await screen.findByLabelText("Цифра расширения короба");
+  type("Цифра расширения короба", "2");
+  type("Цифра расширения палеты", "3");
+  await waitFor(() =>
+    expect(screen.getByLabelText<HTMLInputElement>("Следующий номер короба").value).toBe("260"),
+  );
+  const save = within(dialog()).getByRole("button", { name: "Сохранить" });
+  type("Следующий номер короба", "259");
+  expect(save).toHaveProperty("disabled", true);
+  type("Цифра расширения короба", "3");
+  expect(save).toHaveProperty("disabled", true);
+  type("Цифра расширения короба", "4");
+  expect(screen.getByLabelText<HTMLInputElement>("Следующий номер короба").value).toBe("1");
+  type("Цифра расширения короба", "2");
+  type("Следующий номер короба", "260");
+  type("Следующий номер палеты", "80");
+  fireEvent.click(within(dialog()).getByRole("button", { name: "Сохранить" }));
+  await waitFor(() =>
+    expect(session.api.updateCounterparty).toHaveBeenCalledWith(
+      "office-session-token",
+      NORTH.id,
+      expect.objectContaining({
+        expectedRev: 12,
+        sscc: { issuerPrefix: "4601234", box: 2, pallet: 3, palletNextSerial: 80 },
+      }),
+    ),
+  );
+});
+
+it("locks only SSCC fields while a working shift is planned and preserves them on a rename", async () => {
+  const session = adminSession();
+  const locked = {
+    ...NORTH,
+    ssccLocked: true,
+    sscc: { issuerPrefix: "4601234", box: 2, pallet: 3 },
+  };
+  session.api.listCounterparties.mockResolvedValue([locked, PLANT_2]);
+  session.api.getSscc.mockResolvedValue({
+    counters: [],
+    boxBlockSize: 2000,
+    palletBlockSize: 200,
+    currentIssuerPrefix: "460068200",
+    blockSizesRev: 1,
+  });
+  session.api.updateCounterparty.mockResolvedValue({ ...locked, name: "Другое название", rev: 13 });
+  await openCounterparties(session);
+  fireEvent.click(within(rowOf(NORTH.name)).getByRole("button"));
+  for (const label of [
+    "Своя нумерация SSCC",
+    "Цифра расширения короба",
+    "Цифра расширения палеты",
+    "Следующий номер короба",
+    "Следующий номер палеты",
+  ])
+    expect(await screen.findByLabelText(label)).toHaveProperty("disabled", true);
+  type("Название", "Другое название");
+  fireEvent.click(within(dialog()).getByRole("button", { name: "Сохранить" }));
+  await waitFor(() => expect(session.api.updateCounterparty).toHaveBeenCalledOnce());
+  expect(session.api.updateCounterparty.mock.calls[0]?.[2]).not.toHaveProperty("sscc");
 });

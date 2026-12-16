@@ -192,11 +192,13 @@ class ClosePallet(
 
         return try {
             db.recovery.commit {
-                val digit = pool.palletDigit(null)
-                val serial = pool.burn(issuerPrefix, digit)
+                val owner = db.palletMembershipDao().warehouseIssuer(pallet.palletId)
+                val digit = owner?.palletExtension ?: pool.palletDigit(null)
+                val prefix = owner?.issuerPrefix ?: issuerPrefix
+                val serial = pool.burn(prefix, digit)
                     ?: return@commit ClosePalletResult.NoSerials
                 val sscc = try {
-                    Sscc.build(digit, issuerPrefix, serial)
+                    Sscc.build(digit, prefix, serial)
                 } catch (_: SsccException) {
                     return@commit ClosePalletResult.InvalidSerial
                 }

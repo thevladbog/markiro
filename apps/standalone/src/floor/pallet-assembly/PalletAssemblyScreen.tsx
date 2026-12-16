@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { useTranslation } from "react-i18next";
 
 import type { FloorSession } from "../../app/shell.js";
+import type { PalletIssuer } from "../../host/pallet-assembly.js";
 import type { LocalExecutor } from "../../local/executor.js";
 import type { Pairing } from "../../local/reference-sync.js";
 import { NumericKeypad } from "../kit/NumericKeypad.js";
@@ -51,7 +52,7 @@ export interface PalletAssemblyScreenProps {
   isLeaving: () => boolean;
   version?: number;
   blockReason?: "feature_disabled" | "host_update" | "operator_required" | null;
-  onTopUp?: () => Promise<void>;
+  onTopUp?: (issuer?: PalletIssuer) => Promise<void>;
   onSetup?: () => void;
   showPrintQueue?: boolean;
   signal?: (tone: SignalTone) => void;
@@ -265,25 +266,40 @@ export function PalletAssemblyScreen({
       setFailure(issuer === null ? "issuerMissing" : "templateMissing");
       return;
     }
-    const result = await store.close(
-      pallet.id,
-      issuer.prefix,
-      template,
-      pallet.boxes.map(({ sscc }) => sscc),
-      issuer.digit,
-    );
+    const close = () =>
+      store.close(
+        pallet.id,
+        issuer.prefix,
+        template,
+        pallet.boxes.map(({ sscc }) => sscc),
+        issuer.digit,
+      );
+    let result = await close();
+    if (
+      result.kind === "no_serials" &&
+      pallet.palletIssuer &&
+      callbacks.current.online &&
+      callbacks.current.onTopUp
+    ) {
+      // A one-box pallet can fill before its first block arrives. Retry only
+      // the non-consuming refusal, with the original confirmed membership.
+      await callbacks.current.onTopUp(pallet.palletIssuer).catch(() => undefined);
+      if (!alive.current || callbacks.current.isLeaving()) return;
+      result = await close();
+    }
     if (result.kind !== "closed") {
       setFailure(result.kind);
       if (result.kind === "stale" && latest.current.panel.kind === "close")
         change({ kind: "assembly" });
-      if (result.kind === "no_serials" && callbacks.current.online) {
-        void callbacks.current.onTopUp?.().catch(() => undefined);
+      if (result.kind === "no_serials" && !pallet.palletIssuer && callbacks.current.online) {
+        void callbacks.current.onTopUp?.(pallet.palletIssuer).catch(() => undefined);
       }
       return;
     }
     callbacks.current.onRecorded();
     await printLabel(result.pallet, printer, false);
-    if (callbacks.current.online) void callbacks.current.onTopUp?.().catch(() => undefined);
+    if (callbacks.current.online)
+      void callbacks.current.onTopUp?.(pallet.palletIssuer).catch(() => undefined);
   }
 
   function showFeedback(message: AssemblyFeedback, tone: SignalTone) {
@@ -313,6 +329,14 @@ export function PalletAssemblyScreen({
         result = await store.add(sscc);
     }
     if (result.kind === "added") {
+      if (
+        !result.full &&
+        result.pallet.boxes.length === 1 &&
+        callbacks.current.online &&
+        result.pallet.palletIssuer
+      ) {
+        void callbacks.current.onTopUp?.(result.pallet.palletIssuer).catch(() => undefined);
+      }
       showFeedback({ title: t("added"), sscc, tone: "ok" }, "ok");
       callbacks.current.onRecorded();
       const current = latest.current.load;

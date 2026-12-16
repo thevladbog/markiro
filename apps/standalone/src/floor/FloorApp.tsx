@@ -19,6 +19,7 @@ import {
 } from "../app/shell.js";
 import type { HostApi } from "../host/api.js";
 import { HostError } from "../host/client.js";
+import type { PalletIssuer } from "../host/pallet-assembly.js";
 import type {
   DeviceLicense,
   WarehouseLookup,
@@ -544,7 +545,7 @@ export function FloorApp({
       current.current.online &&
       !ending.current;
     let refreshing: Promise<void> | null = null;
-    let toppingUp: Promise<void> | null = null;
+    const toppingUp = new Map<string, Promise<void>>();
 
     async function refresh() {
       if (getBoxRegistry === undefined || !active()) return;
@@ -570,9 +571,11 @@ export function FloorApp({
       }
     }
 
-    async function topUp() {
+    async function topUp(custom?: PalletIssuer) {
       if (!active()) return;
-      const issuer = await assemblyIssuer(local);
+      const issuer = custom
+        ? { prefix: custom.issuerPrefix, digit: custom.extension }
+        : await assemblyIssuer(local);
       if (issuer === null || !active()) return;
       const registry = await readPalletRegistryState(local, palletPairing);
       if (registry?.canOpenPallets !== true || !active()) return;
@@ -595,10 +598,14 @@ export function FloorApp({
         (refreshing ??= refresh().finally(() => {
           refreshing = null;
         })),
-      topUp: () =>
-        (toppingUp ??= topUp().finally(() => {
-          toppingUp = null;
-        })),
+      topUp: (custom?: PalletIssuer) => {
+        const key = custom ? custom.issuerPrefix + ":" + custom.extension : "org";
+        const pending = toppingUp.get(key);
+        if (pending) return pending;
+        const task = topUp(custom).finally(() => toppingUp.delete(key));
+        toppingUp.set(key, task);
+        return task;
+      },
     };
   }, [local, palletPairing, getBoxRegistry, requestBlock, hostError]);
 
@@ -606,7 +613,7 @@ export function FloorApp({
     if (palletAssemblyActive && online) {
       void palletLink
         .refresh()
-        .then(palletLink.topUp)
+        .then(async () => palletLink.topUp((await palletStore.read()).open?.palletIssuer))
         .then(() => {
           if (alive.current && current.current.view.kind === "pallet_assembly" && !ending.current) {
             current.current.dispatch({ type: "outbox_changed" });
@@ -614,7 +621,7 @@ export function FloorApp({
         })
         .catch(() => undefined);
     }
-  }, [palletAssemblyActive, online, shiftReads.done, palletLink]);
+  }, [palletAssemblyActive, online, shiftReads.done, palletLink, palletStore]);
 
   if (view.kind === "setup") {
     const { back } = view;

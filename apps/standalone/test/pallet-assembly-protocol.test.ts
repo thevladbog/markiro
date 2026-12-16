@@ -16,6 +16,8 @@ function fixture(name: string): unknown {
 
 describe("station pallet assembly host contract", () => {
   it("retains all fields of the Rust registry and approved close issue fixtures", () => {
+    const custom = fixture("station-box-registry-issuer.json");
+    expect(boxRegistryPageSchema.parse(custom)).toEqual(custom);
     const registry = fixture("station-box-registry-page.json");
     const issue = fixture("warehouse-pallet-close-issue.json");
     expect(boxRegistryPageSchema.parse(registry)).toEqual(registry);

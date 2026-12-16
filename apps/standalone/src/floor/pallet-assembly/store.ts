@@ -1,7 +1,7 @@
 import { buildSscc, DomainError, isValidSscc, labelTemplateSpecSchema } from "@markiro/domain";
 import { z } from "zod";
 
-import { boxRegistryItemSchema } from "../../host/pallet-assembly.js";
+import { boxRegistryItemSchema, palletIssuerSchema } from "../../host/pallet-assembly.js";
 import type { LocalStatement } from "../../local/executor.js";
 import { SSCC_HELD_SQL } from "../sscc-held.js";
 import type {
@@ -56,6 +56,7 @@ const palletRow = z.object({
   sync_state: z.enum(["pending", "accepted", "rejected"]),
 });
 const memberRow = z.object({
+  issuer: z.string().nullable(),
   sscc: z.string(),
   shiftNumber: z.string().nullable(),
   productionDate: z.string().nullable(),
@@ -128,16 +129,23 @@ export function createPalletAssemblyStore(context: PalletAssemblyContext): Palle
   async function toPallet(row: z.infer<typeof palletRow>): Promise<PalletAssemblyPallet> {
     const boxes = await local.query(
       "SELECT m.sscc, m.shift_number AS shiftNumber, m.production_date AS productionDate, m.lot_number AS lotNumber, " +
-        "m.item_count AS itemCount, coalesce(o.outcome, 'pending') AS syncState FROM pallet_assembly_members m " +
-        "JOIN pallet_assembly_outbox o ON o.id = m.add_id WHERE m.pallet_id = ? AND m.host_id = ? " +
+        "json_extract(r.payload, '$.palletIssuer') AS issuer, m.item_count AS itemCount, coalesce(o.outcome, 'pending') AS syncState FROM pallet_assembly_members m " +
+        "JOIN pallet_assembly_outbox o ON o.id = m.add_id " +
+        "LEFT JOIN pallet_registry_boxes r ON r.host_id=m.host_id AND r.device_id=m.device_id AND r.sscc=m.sscc " +
+        "WHERE m.pallet_id = ? AND m.host_id = ? " +
         `AND m.device_id = ? AND ${ACTIVE_MEMBER} AND (? IS NULL OR m.sscc IN (SELECT value FROM json_each(?))) ORDER BY o.seq`,
       [row.id, ...owner, row.accepted_members, row.accepted_members],
       memberRow,
     );
+    const issuer = boxes[0]?.issuer;
+    // The registry is normalized by the wire schema, including the owner ID.
+    const common =
+      row.closed_at === null && issuer != null && boxes.every((box) => box.issuer === issuer);
     return {
       id: row.id,
+      ...(common ? { palletIssuer: palletIssuerSchema.parse(JSON.parse(issuer)) } : {}),
       product: productSchema.parse(JSON.parse(row.product)),
-      boxes: boxes.map(({ lotNumber, ...box }) =>
+      boxes: boxes.map(({ lotNumber, issuer: _issuer, ...box }) =>
         lotNumber == null ? box : { ...box, lotNumber },
       ),
       openedAt: row.opened_at,
@@ -414,10 +422,12 @@ export function createPalletAssemblyStore(context: PalletAssemblyContext): Palle
       )
         return { kind: "stale" };
       if (pallet.boxes.length === 0) return { kind: "empty" };
+      const prefix = pallet.palletIssuer?.issuerPrefix ?? issuerPrefix;
+      const digit = pallet.palletIssuer?.extension ?? extension;
       const [block] = await local.query(
         "SELECT block_id, next_serial FROM floor_sscc_blocks WHERE host_id = ? AND device_id = ? " +
           "AND issuer_prefix = ? AND extension = ? AND next_serial <= to_serial ORDER BY from_serial, block_id LIMIT 1",
-        [...owner, issuerPrefix, extension],
+        [...owner, prefix, digit],
         blockRow,
       );
       if (block === undefined) return { kind: "no_serials" };
@@ -430,7 +440,7 @@ export function createPalletAssemblyStore(context: PalletAssemblyContext): Palle
       };
       let sscc: string | null;
       try {
-        sscc = buildSscc(extension, issuerPrefix, serial);
+        sscc = buildSscc(digit, prefix, serial);
       } catch (error) {
         if (!(error instanceof DomainError && error.code === "SSCC_RANGE")) throw error;
         sscc = null;

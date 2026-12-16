@@ -11,6 +11,7 @@ import app.markiro.handheld.core.storage.PalletProductEntity
 import app.markiro.handheld.core.writeoff.MirrorOutcome
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerializationException
 import java.io.IOException
 
@@ -53,6 +54,31 @@ class PalletBootstrapMirror(
         MirrorOutcome.Failed("http")
     } catch (_: SerializationException) {
         MirrorOutcome.Failed("shape")
+    }
+
+    private val supply = kotlinx.coroutines.sync.Mutex()
+
+    /** Outside the closure transaction. A missing block must never switch a pallet to site numbering. */
+    suspend fun prepareIssuer(palletId: String, onlyIfEmpty: Boolean) {
+        db.recovery.work {
+            val issuer = db.palletMembershipDao().warehouseIssuer(palletId) ?: return@work
+            // Do not wait on a background refill when the device still holds a usable number.
+            if (onlyIfEmpty && db.ssccPoolDao().lowestWithRoom(issuer.issuerPrefix, issuer.palletExtension) != null) {
+                return@work
+            }
+            supply.withLock {
+                if (onlyIfEmpty && db.ssccPoolDao().lowestWithRoom(issuer.issuerPrefix, issuer.palletExtension) != null) {
+                    return@withLock
+                }
+                try {
+                    backend.ensureWarehouseRange(issuer.issuerPrefix, issuer.palletExtension)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Offline or exhausted. Closure checks the local pool again under the pallet lock.
+                }
+            }
+        }
     }
 
     private suspend fun refreshOwned(): MirrorOutcome {

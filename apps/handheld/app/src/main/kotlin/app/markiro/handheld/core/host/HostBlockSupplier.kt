@@ -26,13 +26,18 @@ class HostBlockSupplier(
 ) {
     suspend fun ensure(issuerPrefix: String, extension: Int, pallet: Boolean = extension == 1): Result<Unit> = runCatching {
         val remaining = pool.remaining(issuerPrefix, extension)
-        val pending = meta.get(requestKey(extension))
+        val key = "host_block_request:$issuerPrefix:$extension"
+        // Prior versions only issued site blocks. Resume their outstanding request on that prefix.
+        val legacyKey = "host_block_request:$extension"
+        val legacy = if (issuerPrefix == meta.get(MetaStore.PALLET_BOOTSTRAP_ISSUER_PREFIX)) meta.get(legacyKey) else null
+        val pending = meta.get(key) ?: legacy
         if (pending == null && remaining >= size(pallet) / 2) return@runCatching
-        val id = pending ?: requestId().also { meta.put(requestKey(extension), it) }
+        val id = pending ?: requestId().also { meta.put(key, it) }
         val block = api.block(id, issuerPrefix, extension).getOrThrow()
         require(block.issuerPrefix == issuerPrefix && block.extension == extension)
         blocks.apply(BundleSsccDto(block.issuerPrefix, block.extension, block.fromSerial, block.toSerial, null, block.id), emptyList())
-        meta.remove(requestKey(extension))
+        meta.remove(key)
+        if (legacy == id) meta.remove(legacyKey)
     }
 
     /** After a restore of the host from a copy it knows no block of ours (`restoreEpoch` changed): tell it every one we hold (`POST /v1/device/sscc/blocks/known`). */
@@ -43,8 +48,6 @@ class HostBlockSupplier(
         // A block the host refuses (an overlap with one it gave to another device) is not hidden: the registration is not done.
         results.firstOrNull { it.outcome == "refused" }?.let { throw HostApiError(HostFailure.Constraint(it.code ?: "block_refused")) }
     }
-
-    private fun requestKey(extension: Int) = "host_block_request:$extension"
 
     /** A block's size on the host (`site.boxBlockSize` 2000, `palletBlockSize` 200 by default). */
     private fun size(pallet: Boolean): Long = if (pallet) 200L else 2000L

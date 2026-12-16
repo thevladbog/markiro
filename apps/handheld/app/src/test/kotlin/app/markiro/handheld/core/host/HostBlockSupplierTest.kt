@@ -57,7 +57,18 @@ class HostBlockSupplierTest {
         val range = db.ssccPoolDao().lowestWithRoom("460068200", 0)!!
         assertEquals(Triple(1500L, 3499L, 1500L), Triple(range.fromSerial, range.toSerial, range.nextSerial))
         assertEquals("b1000000-0000-4000-8000-000000000001", range.blockId)
-        assertNull("the request id is forgotten once the block is held", MetaStore(db).get("host_block_request:0"))
+        assertNull("the request id is forgotten once the block is held", MetaStore(db).get("host_block_request:460068200:0"))
+    }
+
+    @Test
+    fun lostRepliesAreRetriedSeparatelyForEachIssuer() = runTest {
+        val script = Script(ArrayDeque(List(3) { HostResult.Failed(TransportFailure.TIMEOUT) }))
+        val supplier = supplier(script)
+        for (prefix in listOf("460068200", "4601234", "460068200")) {
+            assertEquals(true, supplier.ensure(prefix, 3, pallet = true).isFailure)
+        }
+        val ids = script.bodies.map { Regex("\"requestId\":\"([^\"]+)\"").find(it)!!.groupValues[1] }
+        assertEquals(listOf("req-0", "req-1", "req-0"), ids)
     }
 
     @Test

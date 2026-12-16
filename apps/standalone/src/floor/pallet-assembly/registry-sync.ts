@@ -15,11 +15,11 @@ export async function syncPalletBoxRegistry({
   active = () => true,
 }: RegistrySync): Promise<void> {
   if (!active()) return;
-  let base = state === null ? {} : { since: state.until };
+  let base = state?.until ? { since: state.until } : {};
   let page = await getPage(base);
   if (!active()) return;
   if (
-    state !== null &&
+    state?.until &&
     (state.restoreEpoch !== (page.restoreEpoch ?? null) ||
       (state.lotNumbersSupported ?? false) !== (page.lotNumbersSupported ?? false))
   ) {

@@ -70,6 +70,42 @@ function fixture(lots: readonly (string | null)[] = []) {
 }
 
 describe("warehouse pallet assembly", () => {
+  it.each([true, false])(
+    "selects the issuer by all current box owners (same = %s)",
+    async (same) => {
+      const { db, store, load } = fixture();
+      await load();
+      const issuerPrefix = "4601234";
+      const setOwner = db.prepare(
+        "UPDATE pallet_registry_boxes SET payload=json_set(payload,'$.palletIssuer',json(?)) WHERE sscc=?",
+      );
+      for (const sscc of [FIRST, SECOND]) {
+        setOwner.run(
+          JSON.stringify({
+            counterpartyId: same || sscc === FIRST ? HOST_ID : DEVICE_ID,
+            issuerPrefix,
+            extension: 3,
+          }),
+          sscc,
+        );
+      }
+      const added = await store().add(FIRST);
+      if (added.kind !== "added") throw new Error(added.kind);
+      await expect(store().add(SECOND)).resolves.toMatchObject({ kind: "added" });
+      const close = () => store().close(added.pallet.id, PREFIX, template.spec);
+      if (same) await expect(close()).resolves.toEqual({ kind: "no_serials" });
+      db.prepare("INSERT INTO floor_sscc_blocks VALUES ('custom', ?, ?, ?, 3, 80, 90, 80, ?)").run(
+        HOST_ID,
+        DEVICE_ID,
+        issuerPrefix,
+        AT,
+      );
+      await expect(close()).resolves.toMatchObject({
+        kind: "closed",
+        pallet: { sscc: same ? buildSscc(3, issuerPrefix, 80) : buildSscc(1, PREFIX, 40) },
+      });
+    },
+  );
   it("recognizes custom pallets from a shift and the registry without guessing the digit", async () => {
     const { db, store, load } = fixture();
     await load();

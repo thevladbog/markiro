@@ -25,8 +25,35 @@ class WarehousePalletMigrationTest {
         .addMigrations(
             MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8,
             MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14,
-            MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28,
+            MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29,
         ).build()
+
+    @Test
+    fun onlyAHostPairingNeedsToRefreshLegacyBoxIssuers() = runTest {
+        for (backend in listOf("cloud", "host")) {
+            val name = "warehouse-issuer-$backend.db"
+            context.deleteDatabase(name)
+            val db = database(name)
+            try {
+                db.deviceConfigDao().upsert(syntheticDeviceConfig().copy(backend = backend))
+                db.metaDao().put(MetaEntity(MetaStore.BOX_REGISTRY_UNTIL, "old"))
+                db.boxRegistryDao().upsert(
+                    BoxRegistryEntity("034600682000000018", "box", "product", 6, "[]", "time", localPalletId = "open"),
+                )
+            } finally { db.close() }
+            SQLiteDatabase.openOrCreateDatabase(context.getDatabasePath(name), null).use { raw ->
+                raw.execSQL("PRAGMA user_version = 28")
+            }
+            val upgraded = database(name)
+            try {
+                assertEquals(if (backend == "host") null else "old", upgraded.metaDao().get(MetaStore.BOX_REGISTRY_UNTIL))
+                val box = checkNotNull(upgraded.boxRegistryDao().bySscc("034600682000000018"))
+                assertEquals("open", box.localPalletId)
+                assertNull(box.issuerPrefix)
+            } finally { upgraded.close() }
+            context.deleteDatabase(name)
+        }
+    }
 
     @Test
     fun aVersionSeventeenPalletExceptionAndRegistrySurviveTheRebuild() = runTest {

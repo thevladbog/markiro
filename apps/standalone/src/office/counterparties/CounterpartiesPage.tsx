@@ -64,6 +64,14 @@ export function CounterpartiesPage() {
         counterparty.gs1Prefixes.length > 0 ? counterparty.gs1Prefixes.join(", ") : none,
     },
     {
+      key: "sscc",
+      title: t("office.sscc.title"),
+      render: ({ sscc }) =>
+        sscc
+          ? t("office.counterparties.sscc.summary", sscc)
+          : t("office.counterparties.sscc.inherit"),
+    },
+    {
       key: "status",
       title: t("office.counterparties.table.status"),
       render: (counterparty) => <ArchiveStatus archived={counterparty.archived} />,

@@ -89,14 +89,41 @@ pub async fn issue_block(
         return Ok(Json(block));
     }
     crate::cloud_history::require_ready(&mut tx).await?;
-    // A site's assignment cannot change while any work shift is planned or active.
+    // A prefix can be shared, but a given digit always has an unambiguous role.
     // Replays above still return the originally issued range after reassignment.
     let pair = if request.issuer_prefix == crate::demo::DEMO_PREFIX
         && crate::demo::present(&mut tx).await?
     {
         markiro_proto::SsccExtensions::default()
     } else {
-        super::sscc::digits(&mut tx).await?
+        let custom: Option<(u8, u8)> = sqlx::query_as(
+            "SELECT box_extension, pallet_extension FROM counterparty_sscc \
+             WHERE issuer_prefix=?1 AND ?2 IN (box_extension,pallet_extension) LIMIT 1",
+        )
+        .bind(&request.issuer_prefix)
+        .bind(request.extension)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(ApiError::internal)?;
+        if let Some((box_digit, pallet)) = custom {
+            markiro_proto::SsccExtensions { box_digit, pallet }
+        } else {
+            let other: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM counterparty_sscc WHERE issuer_prefix=?1 \
+                 AND issuer_prefix<>(SELECT substr(gln,1,9) FROM org_profile WHERE id=1))",
+            )
+            .bind(&request.issuer_prefix)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(ApiError::internal)?;
+            if other {
+                return Err(ApiError::validation(
+                    "extension",
+                    "unassigned SSCC extension",
+                ));
+            }
+            super::sscc::digits(&mut tx).await?
+        }
     };
     let size_column = if request.extension == pair.box_digit {
         "box_block_size"

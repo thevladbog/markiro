@@ -264,6 +264,7 @@ class PalletsViewModel(
             is AttachResult.Attached -> {
                 verdict(PalletVerdict.Attached(tail), SignalKind.OK)
                 if (result.atCapacity) closeNow()
+                else if (result.boxCount == 1) viewModelScope.launch { runCatching { gateway.prepareIssuer(result.pallet.palletId) } }
             }
             AttachResult.AlreadyOnThisPallet -> verdict(PalletVerdict.AlreadyHere(tail), SignalKind.DUPLICATE)
             is AttachResult.OnAnotherPallet -> verdict(PalletVerdict.OnPallet(result.palletSscc?.takeLast(TAIL)), SignalKind.ERROR)

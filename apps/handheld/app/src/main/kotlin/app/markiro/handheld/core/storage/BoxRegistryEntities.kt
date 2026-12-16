@@ -35,6 +35,9 @@ data class BoxRegistryEntity(
     /** Civil `YYYY-MM-DD` of the owner shift, or null. */
     val productionDate: String? = null,
     val localPalletId: String? = null,
+    val counterpartyId: String? = null,
+    val issuerPrefix: String? = null,
+    val palletExtension: Int? = null,
 )
 
 @Dao
