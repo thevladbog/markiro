@@ -52,9 +52,9 @@ async fn read_user(
     conn: &mut SqliteConnection,
     id: &str,
 ) -> Result<Option<OfficeUserRecord>, ApiError> {
-    let row: Option<UserRow> = sqlx::query_as(&format!(
+    let row: Option<UserRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {USER_COLUMNS} FROM office_users u WHERE u.id = ?"
-    ))
+    )))
     .bind(id)
     .fetch_optional(conn)
     .await
@@ -114,9 +114,9 @@ pub async fn list_users(
     context: OfficeContext,
 ) -> Result<Json<Vec<OfficeUserRecord>>, ApiError> {
     context.require_admin()?;
-    let rows: Vec<UserRow> = sqlx::query_as(&format!(
+    let rows: Vec<UserRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {USER_COLUMNS} FROM office_users u ORDER BY u.login COLLATE NOCASE"
-    ))
+    )))
     .fetch_all(&state.pool)
     .await
     .map_err(ApiError::internal)?;

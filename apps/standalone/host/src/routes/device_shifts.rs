@@ -130,11 +130,12 @@ fn record(row: ShiftRow) -> Result<DeviceShift, ApiError> {
 }
 
 async fn read(conn: &mut SqliteConnection, id: &str) -> Result<Option<DeviceShift>, ApiError> {
-    let row: Option<ShiftRow> = sqlx::query_as(&format!("{SELECT} WHERE s.id = ?"))
-        .bind(id)
-        .fetch_optional(conn)
-        .await
-        .map_err(ApiError::internal)?;
+    let row: Option<ShiftRow> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!("{SELECT} WHERE s.id = ?")))
+            .bind(id)
+            .fetch_optional(conn)
+            .await
+            .map_err(ApiError::internal)?;
     row.map(record).transpose()
 }
 
@@ -201,13 +202,13 @@ pub async fn list_device_shifts(
         .fetch_one(&mut *tx)
         .await
         .map_err(ApiError::internal)?;
-    let rows: Vec<ShiftRow> = sqlx::query_as(&format!(
+    let rows: Vec<ShiftRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{SELECT} WHERE (s.line_id = ?1 AND s.status IN ('planned', 'active')) \
          OR (EXISTS (SELECT 1 FROM shift_participants sp \
                      WHERE sp.shift_id = s.id AND sp.device_id = ?2) \
              AND (s.status = 'active' OR s.closed_at >= ?3)) \
          ORDER BY s.production_date, s.created_at, s.number_month_key, s.number_seq, s.id"
-    ))
+    )))
     .bind(&line_id)
     .bind(&device.id)
     .bind(&cutoff)

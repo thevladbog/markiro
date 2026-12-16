@@ -332,9 +332,8 @@ function stripKmCryptoTail(code: string): string {
 export function inventoryDocumentFilenamePrefix(inventoryNumber: string): string {
   const sanitized = inventoryNumber
     .normalize("NFC")
-    .replace(/[^\p{L}\p{N}-]+/gu, "-")
-    .replace(/-+/g, "-")
-    .replace(/^-+|-+$/g, "");
+    .replace(/[^\p{L}\p{N}]+/gu, "-")
+    .replace(/^-|-$/g, "");
   return `inventory-${sanitized || "document"}`;
 }
 

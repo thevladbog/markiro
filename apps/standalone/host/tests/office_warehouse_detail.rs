@@ -238,7 +238,7 @@ async fn document_migration_preserves_existing_line_and_file_rowids_and_bytes() 
         .await
         .unwrap();
     for migration in markiro_host::db::MIGRATOR.iter().filter(|m| m.version < 56) {
-        sqlx::raw_sql(&migration.sql)
+        sqlx::raw_sql(migration.sql.clone())
             .execute(&mut conn)
             .await
             .unwrap();

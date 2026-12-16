@@ -95,11 +95,12 @@ fn sheet(
 }
 
 async fn read(conn: &mut SqliteConnection, id: &str) -> Result<Option<PalletSheet>, ApiError> {
-    let row: Option<SheetRow> = sqlx::query_as(&format!("{SELECT} WHERE id = ?"))
-        .bind(id)
-        .fetch_optional(conn)
-        .await
-        .map_err(ApiError::internal)?;
+    let row: Option<SheetRow> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!("{SELECT} WHERE id = ?")))
+            .bind(id)
+            .fetch_optional(conn)
+            .await
+            .map_err(ApiError::internal)?;
     row.map(sheet).transpose()
 }
 
@@ -113,10 +114,11 @@ async fn default_id(conn: &mut SqliteConnection) -> Result<Option<String>, ApiEr
 }
 
 async fn list(conn: &mut SqliteConnection) -> Result<PalletSheets, ApiError> {
-    let rows: Vec<SheetRow> = sqlx::query_as(&format!("{SELECT} ORDER BY name, id"))
-        .fetch_all(&mut *conn)
-        .await
-        .map_err(ApiError::internal)?;
+    let rows: Vec<SheetRow> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!("{SELECT} ORDER BY name, id")))
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(ApiError::internal)?;
     Ok(PalletSheets {
         sheets: rows.into_iter().map(sheet).collect::<Result<_, _>>()?,
         default_id: default_id(conn).await?,
@@ -260,11 +262,12 @@ pub async fn device_sheets(
         }
         None => default_sheet(&mut conn).await?,
     };
-    let rows: Vec<SheetRow> =
-        sqlx::query_as(&format!("{SELECT} WHERE enabled = 1 ORDER BY name, id"))
-            .fetch_all(&mut *conn)
-            .await
-            .map_err(ApiError::internal)?;
+    let rows: Vec<SheetRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{SELECT} WHERE enabled = 1 ORDER BY name, id"
+    )))
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(ApiError::internal)?;
     Ok(Json(PalletSheets {
         sheets: rows.into_iter().map(sheet).collect::<Result<_, _>>()?,
         default_id,

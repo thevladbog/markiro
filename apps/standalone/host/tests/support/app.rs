@@ -441,11 +441,11 @@ pub fn nested(levels: usize) -> Value {
 /// extractor passed, so the order is the same on every run. The trigger is
 /// named after the user, so one database can hold one per user.
 pub async fn turn_the_user_off_at_the_next_activity(app: &TestApp, user_id: &str) {
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "CREATE TRIGGER \"turn_off_{user_id}\" AFTER UPDATE OF last_seen_at ON office_sessions \
          WHEN NEW.user_id = '{user_id}' \
          BEGIN UPDATE office_users SET active = 0 WHERE id = NEW.user_id; END"
-    ))
+    )))
     .execute(&app.state.pool)
     .await
     .unwrap();
@@ -894,10 +894,11 @@ pub async fn fact_rows(app: &TestApp) -> Value {
         "box_exceptions",
         "shift_close_events",
     ] {
-        let count: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
-            .fetch_one(&app.state.pool)
-            .await
-            .unwrap();
+        let count: i64 =
+            sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}")))
+                .fetch_one(&app.state.pool)
+                .await
+                .unwrap();
         counts.insert(table.to_owned(), Value::from(count));
     }
     Value::Object(counts)

@@ -5,6 +5,7 @@ import {
   generateInventoryAggregationXml,
   generateInventoryAggregationXmlV2,
   generateInventoryDisaggregationXml,
+  inventoryDocumentFilenamePrefix,
   InventoryDocumentGenerationError,
   type InventoryDocumentGenerationMetadata,
   type InventoryDocumentGenerationSource,
@@ -455,5 +456,18 @@ describe("inventory GISMT disaggregation XML", () => {
     expect(() =>
       generateInventoryDisaggregationXml(source(), { ...metadata, organizationInn: "0000000000" }),
     ).toThrow(new InventoryDocumentGenerationError("INVALID_ORGANIZATION_INN"));
+  });
+});
+
+describe("inventoryDocumentFilenamePrefix", () => {
+  it("normalizes letters and keeps a single separator between words", () => {
+    expect(inventoryDocumentFilenamePrefix("---И\u0306 /-- 23_Ж---")).toBe("inventory-Й-23-Ж");
+    expect(inventoryDocumentFilenamePrefix("/ -- ")).toBe("inventory-document");
+  });
+
+  it("trims only one boundary hyphen after collapsing runs", () => {
+    expect(
+      inventoryDocumentFilenamePrefix("-".repeat(200_000) + "A" + "-".repeat(200_000) + "Б-"),
+    ).toBe("inventory-A-Б");
   });
 });

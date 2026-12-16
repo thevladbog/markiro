@@ -256,20 +256,22 @@ pub(crate) fn with_issue(mut reject: Reject, id: &str) -> Reject {
 }
 
 pub(crate) async fn get(conn: &mut SqliteConnection, id: &str) -> Result<Option<Issue>, ApiError> {
-    sqlx::query_as(&format!("{SELECT_ISSUE} WHERE issue.id = ?"))
-        .bind(id)
-        .fetch_optional(conn)
-        .await
-        .map_err(ApiError::internal)
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{SELECT_ISSUE} WHERE issue.id = ?"
+    )))
+    .bind(id)
+    .fetch_optional(conn)
+    .await
+    .map_err(ApiError::internal)
 }
 
 pub(crate) async fn active(
     conn: &mut SqliteConnection,
     device: &str,
 ) -> Result<Option<Issue>, ApiError> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{SELECT_ISSUE} WHERE issue.device_id = ? AND issue.status IN ('pending','approved')"
-    ))
+    )))
     .bind(device)
     .fetch_optional(conn)
     .await
@@ -277,7 +279,7 @@ pub(crate) async fn active(
 }
 
 pub(crate) async fn list(conn: &mut SqliteConnection) -> Result<Vec<Issue>, ApiError> {
-    sqlx::query_as(&format!("{SELECT_ISSUE} WHERE issue.status IN ('pending','approved') ORDER BY issue.created_at, issue.id"))
+    sqlx::query_as(sqlx::AssertSqlSafe(format!("{SELECT_ISSUE} WHERE issue.status IN ('pending','approved') ORDER BY issue.created_at, issue.id")))
         .fetch_all(conn).await.map_err(ApiError::internal)
 }
 

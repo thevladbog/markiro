@@ -181,7 +181,7 @@ async fn every_cloud_driver_uses_fact_indexes_including_sscc_membership() {
                 continue;
             }
             let sql=format!("EXPLAIN QUERY PLAN WITH parameters AS (SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11) {}",markiro_host::routes::office_codes::registry::cloud_match_sql(owner,driver));
-            let plan: Vec<(i64, i64, i64, String)> = sqlx::query_as(&sql)
+            let plan: Vec<(i64, i64, i64, String)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind("a".repeat(64))
                 .bind("04600682000013")
                 .bind(Option::<String>::None)

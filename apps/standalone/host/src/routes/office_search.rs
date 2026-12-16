@@ -112,7 +112,7 @@ async fn metadata(
         return Ok(());
     }
     let sql = format!("{sql} LIMIT ?2");
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(value)
         .bind(remaining as i64)
         .fetch_all(conn)
@@ -184,7 +184,7 @@ async fn documents(
       WHEN f.target_type='box' AND EXISTS(SELECT 1 FROM cloud_history_boxes t WHERE t.id=f.target_id AND {complete}) THEN 'cloud' \
       WHEN f.target_type='pallet' AND EXISTS(SELECT 1 FROM cloud_history_pallets t WHERE t.id=f.target_id AND {complete}) THEN 'cloud' END".replace("{complete}", COMPLETE);
     let sql = format!("WITH matched AS (SELECT f.id,f.file_name,f.kind,f.target_type,f.target_id,{owner} AS source FROM export_files f WHERE f.state='ready' AND {condition}) SELECT * FROM matched WHERE source IS NOT NULL ORDER BY id LIMIT ?2");
-    for row in sqlx::query(&sql)
+    for row in sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(value)
         .bind(remaining as i64)
         .fetch_all(conn)

@@ -28,14 +28,14 @@ pub async fn open_read_only(path: &Path, immutable: bool) -> Res<SqlitePool> {
         .map_err(|error| format!("open {}: {error}", path.display()))
 }
 
-async fn count(pool: &SqlitePool, sql: &str) -> Res<i64> {
+async fn count(pool: &SqlitePool, sql: &'static str) -> Res<i64> {
     sqlx::query_scalar(sql)
         .fetch_one(pool)
         .await
         .map_err(|error| format!("{sql}: {error}"))
 }
 
-async fn count_bind(pool: &SqlitePool, sql: &str, bind: &str) -> Res<i64> {
+async fn count_bind(pool: &SqlitePool, sql: &'static str, bind: &str) -> Res<i64> {
     sqlx::query_scalar(sql)
         .bind(bind)
         .fetch_one(pool)
@@ -104,7 +104,11 @@ pub async fn structural(pool: &SqlitePool) -> Res<Vec<Check>> {
     ])
 }
 
-async fn per_device(pool: &SqlitePool, sql: &str, shift: &str) -> Res<BTreeMap<String, i64>> {
+async fn per_device(
+    pool: &SqlitePool,
+    sql: &'static str,
+    shift: &str,
+) -> Res<BTreeMap<String, i64>> {
     let rows: Vec<(String, i64)> = sqlx::query_as(sql)
         .bind(shift)
         .fetch_all(pool)
@@ -398,7 +402,10 @@ pub async fn table_counts(pool: &SqlitePool) -> Res<BTreeMap<String, i64>> {
     for table in RESTORED_TABLES {
         counts.insert(
             table.to_owned(),
-            count(pool, &format!("SELECT COUNT(*) FROM {table}")).await?,
+            sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}")))
+                .fetch_one(pool)
+                .await
+                .map_err(|error| format!("count {table}: {error}"))?,
         );
     }
     Ok(counts)
@@ -504,7 +511,10 @@ mod tests {
              INSERT INTO code_conflicts (id, code_hash, winner_scan_id, loser_scan_id, detected_at, kind) VALUES
                ('f1', '{HASH_A}', 'c1', 'c4', 't', 'late'), ('f2', '{HASH_D}', 'c6', 'c5', 't', 'displaced');"
         ));
-        sqlx::raw_sql(&sql).execute(&mut db).await.unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+            .execute(&mut db)
+            .await
+            .unwrap();
         db.close().await.unwrap();
     }
 
@@ -562,7 +572,10 @@ mod tests {
             .execute(&mut db)
             .await
             .unwrap();
-        sqlx::raw_sql(sql).execute(&mut db).await.unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+            .execute(&mut db)
+            .await
+            .unwrap();
         db.close().await.unwrap();
         failed(&path).await
     }
@@ -715,7 +728,10 @@ mod tests {
         let mut db = SqliteConnection::connect(&format!("sqlite://{}", path.display()))
             .await
             .unwrap();
-        sqlx::raw_sql(sql).execute(&mut db).await.unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+            .execute(&mut db)
+            .await
+            .unwrap();
         db.close().await.unwrap();
         let pool = open_read_only(&path, true).await.unwrap();
         let checks = participants(&pool, "s1", &devices(), expected)
@@ -784,7 +800,10 @@ mod tests {
         let mut db = SqliteConnection::connect(&format!("sqlite://{}", path.display()))
             .await
             .unwrap();
-        sqlx::raw_sql(sql).execute(&mut db).await.unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+            .execute(&mut db)
+            .await
+            .unwrap();
         db.close().await.unwrap();
         let pool = open_read_only(&path, true).await.unwrap();
         let checks = participant_invariants(&pool, shift).await.unwrap();

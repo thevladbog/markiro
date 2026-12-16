@@ -137,16 +137,18 @@ mod tests {
     async fn the_accepted_scan_of_a_code_is_found_by_its_hash() {
         let dir = tempfile::tempdir().unwrap();
         let pool = crate::db::open(&dir.path().join("plan.db")).await.unwrap();
-        let plan: Vec<String> = sqlx::query(&format!("EXPLAIN QUERY PLAN {ACCEPTED_SCAN}"))
-            .bind("a")
-            .bind("b")
-            .bind("c")
-            .fetch_all(&pool)
-            .await
-            .unwrap()
-            .iter()
-            .map(|row| row.get::<String, _>("detail"))
-            .collect();
+        let plan: Vec<String> = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "EXPLAIN QUERY PLAN {ACCEPTED_SCAN}"
+        )))
+        .bind("a")
+        .bind("b")
+        .bind("c")
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get::<String, _>("detail"))
+        .collect();
         assert_eq!(
             plan,
             ["SEARCH scans USING INDEX scans_code_hash (code_hash=?)"],
@@ -160,15 +162,17 @@ mod tests {
     async fn a_job_of_a_shift_is_found_by_its_index() {
         let dir = tempfile::tempdir().unwrap();
         let pool = crate::db::open(&dir.path().join("plan.db")).await.unwrap();
-        let plan: Vec<String> = sqlx::query(&format!("EXPLAIN QUERY PLAN {JOB_SUBJECT}"))
-            .bind("a")
-            .bind("b")
-            .fetch_all(&pool)
-            .await
-            .unwrap()
-            .iter()
-            .map(|row| row.get::<String, _>("detail"))
-            .collect();
+        let plan: Vec<String> = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "EXPLAIN QUERY PLAN {JOB_SUBJECT}"
+        )))
+        .bind("a")
+        .bind("b")
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get::<String, _>("detail"))
+        .collect();
         assert_eq!(
             plan,
             ["SEARCH unit_label_events USING INDEX unit_label_events_shift (shift_id=? AND job_id=?)"],

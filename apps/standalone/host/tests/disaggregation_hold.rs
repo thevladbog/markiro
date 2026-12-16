@@ -12,7 +12,7 @@ use support::disaggregation::{add, apply, create, day, line, REASON};
 const HELD_SINCE: &str = "2026-10-09T15:00:00Z";
 
 async fn count(admin: &support::app::Admin, sql: &str) -> i64 {
-    sqlx::query_scalar(sql)
+    sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
         .fetch_one(&admin.app.state.pool)
         .await
         .unwrap()

@@ -932,9 +932,9 @@ async fn read_license(conn: &mut SqliteConnection) -> Result<CurrentLicense, sql
         .await?;
     }
     if tables.contains("license_clock") {
-        license.clock = sqlx::query_as(&format!(
+        license.clock = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT {LICENSE_CLOCK_COLUMNS} FROM license_clock WHERE id = 1"
-        ))
+        )))
         .fetch_optional(&mut *conn)
         .await?;
     }
@@ -2490,9 +2490,9 @@ async fn carry_licenses(
     if let Some(current) = &license.clock {
         // The copy's row, or none (migration `0030` seeds it, but a copy
         // edited by hand may lack it).
-        let copy: LicenseClock = sqlx::query_as(&format!(
+        let copy: LicenseClock = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT {LICENSE_CLOCK_COLUMNS} FROM license_clock WHERE id = 1"
-        ))
+        )))
         .fetch_optional(&mut *tx)
         .await?
         .unwrap_or_default();
@@ -2941,9 +2941,9 @@ mod tests {
         SqliteConnection::connect("sqlite::memory:").await.unwrap()
     }
 
-    async fn run(conn: &mut SqliteConnection, statements: &[&str]) {
+    async fn run(conn: &mut SqliteConnection, statements: &[&'static str]) {
         for statement in statements {
-            sqlx::query(statement).execute(&mut *conn).await.unwrap();
+            sqlx::query(*statement).execute(&mut *conn).await.unwrap();
         }
     }
 

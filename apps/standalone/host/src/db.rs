@@ -248,7 +248,7 @@ mod tests {
         assert!(MIGRATOR.iter().count() > 0);
         for migration in MIGRATOR.iter() {
             assert!(
-                !migration.sql.contains('\r'),
+                !migration.sql.as_str().contains('\r'),
                 "migration {} has a carriage return",
                 migration.version
             );

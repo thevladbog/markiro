@@ -23,7 +23,7 @@ fn fixture(name: &str) -> Value {
 }
 
 async fn scalar_i64(admin: &Admin, query: &str) -> i64 {
-    sqlx::query_scalar(query)
+    sqlx::query_scalar(sqlx::AssertSqlSafe(query))
         .fetch_one(&admin.app.state.pool)
         .await
         .unwrap()
@@ -1096,10 +1096,10 @@ async fn stored_row(admin: &Admin, table: &str, key: &str, columns: &[(&str, Str
         .iter()
         .map(|(name, sql)| format!("'{name}', {sql}"))
         .collect();
-    let text: Option<String> = sqlx::query_scalar(&format!(
+    let text: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT json_object({}) FROM {table} WHERE {key}",
         pairs.join(", ")
-    ))
+    )))
     .fetch_optional(&admin.app.state.pool)
     .await
     .unwrap();
@@ -1120,9 +1120,9 @@ async fn assert_rows_are_the_files(
     fixed: &Value,
     secrets: &[(&str, &str)],
 ) {
-    let mut ids: Vec<String> = sqlx::query_scalar(&format!(
+    let mut ids: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT id FROM {table} WHERE {filter} ORDER BY id"
-    ))
+    )))
     .fetch_all(&admin.app.state.pool)
     .await
     .unwrap();
@@ -1145,12 +1145,13 @@ async fn assert_rows_are_the_files(
         let stored = stored_row(admin, table, &format!("id = '{id}'"), columns).await;
         assert_eq!(stored, Value::Object(expected), "{table} {id}");
         for (name, column) in secrets {
-            let stored: String =
-                sqlx::query_scalar(&format!("SELECT {column} FROM {table} WHERE id = ?"))
-                    .bind(id)
-                    .fetch_one(&admin.app.state.pool)
-                    .await
-                    .unwrap();
+            let stored: String = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                "SELECT {column} FROM {table} WHERE id = ?"
+            )))
+            .bind(id)
+            .fetch_one(&admin.app.state.pool)
+            .await
+            .unwrap();
             same(
                 &format!("{table} {id} {name}"),
                 &stored,

@@ -136,10 +136,10 @@ pub async fn files_of_batches(
     if batch_ids.is_empty() {
         return Ok(by_batch);
     }
-    let rows: Vec<FileRow> = sqlx::query_as(&format!(
+    let rows: Vec<FileRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{FILE_SQL} WHERE (f.shift_id = ?1 OR (f.target_type = 'pallet' AND f.target_id = ?1)) AND f.state = 'ready' \
          AND f.kind IN ('shift_export', 'pallet_export') ORDER BY f.batch_id, f.part_no"
-    ))
+    )))
     .bind(shift_id)
     .fetch_all(conn)
     .await
@@ -500,7 +500,7 @@ async fn audit_purge(
 
 async fn load_file(conn: &mut SqliteConnection, id: &str) -> Result<FileRow, ApiError> {
     validate::client_uuid("id", id)?;
-    sqlx::query_as::<_, FileRow>(&format!("{FILE_SQL} WHERE f.id = ?"))
+    sqlx::query_as::<_, FileRow>(sqlx::AssertSqlSafe(format!("{FILE_SQL} WHERE f.id = ?")))
         .bind(id)
         .fetch_optional(conn)
         .await
@@ -742,11 +742,12 @@ pub async fn begin(
     } else {
         context.require_session_in(&mut tx).await?;
     }
-    let existing: Option<FileRow> = sqlx::query_as(&format!("{FILE_SQL} WHERE f.id = ?"))
-        .bind(&begin.id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(ApiError::internal)?;
+    let existing: Option<FileRow> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!("{FILE_SQL} WHERE f.id = ?")))
+            .bind(&begin.id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(ApiError::internal)?;
     if let Some(row) = existing {
         // The same call repeated answers where the upload stands; another one
         // under the same id is a conflict.
@@ -986,10 +987,10 @@ pub async fn list(
     let rows: Vec<FileRow> = match (&query.shift_id, query.target_type, &query.target_id) {
         (Some(shift), None, None) => {
             validate::client_uuid("shiftId", shift)?;
-            sqlx::query_as(&format!(
+            sqlx::query_as(sqlx::AssertSqlSafe(format!(
                 "{FILE_SQL} WHERE f.shift_id = ?1 AND f.state = 'ready' \
                  AND (?2 IS NULL OR f.kind = ?2){order}"
-            ))
+            )))
             .bind(shift)
             .bind(kind)
             .fetch_all(&state.pool)
@@ -997,10 +998,10 @@ pub async fn list(
         }
         (None, Some(target_type), Some(target)) => {
             validate::client_uuid("targetId", target)?;
-            sqlx::query_as(&format!(
+            sqlx::query_as(sqlx::AssertSqlSafe(format!(
                 "{FILE_SQL} WHERE f.target_type = ?1 AND f.target_id = ?2 AND f.state = 'ready' \
                  AND (?3 IS NULL OR f.kind = ?3){order}"
-            ))
+            )))
             .bind(target_type.as_str())
             .bind(target)
             .bind(kind)

@@ -16,9 +16,9 @@ overrides:
   # image-optimizer SSRF and the cache-poisoning/leak batch (GHSA-cjq9-62q9-8jv4
   # and others); 16.4.1 is the first release patched for the two critical
   # unauthenticated RCEs GHSA-2464-fhr4-w9xw and GHSA-673q-mjm6-r5xr plus the
-  # Server Action DoS GHSA-p3m5-59mp-jv5r. 16.4.2 is the latest 16.4 patch
-  # older than the 7-day release-age window.
-  next: "16.4.2"
+  # Server Action DoS GHSA-p3m5-59mp-jv5r. 16.4.5 fixed the
+  # advisory batch including GHSA-rhh4-g77r-r9qj.
+  next: "16.4.6"
   # GHSA-rgj7-g3m4-5g8c and GHSA-wq5f-xc86-pv6w: patched libheif/libvips for
   # every image-processing consumer.
   sharp: "0.35.5"
@@ -92,22 +92,24 @@ overrides:
   # rewrites) then needs 5.0.12, which keeps the same named `expand` export
   # and adds only the optional `maxDepth`/`maxRewrites` bounds.
   #
-  # minimatch 10 already consumes the named export, so it takes 5.0.12 as-is.
-  # The version is pinned exactly to match how every other override and
-  # dependency here is written. (An earlier revision of this comment claimed the exact
-  # pin was needed to defeat the 7-day `minimum-release-age` quarantine. It is
-  # not: that key sits in `.npmrc` in kebab-case, and pnpm 11 reads only
-  # registry and auth settings from `.npmrc` -- `pnpm config get
-  # minimumReleaseAge` returns undefined, so the quarantine is inert. Once it
-  # is moved to `minimumReleaseAge` here and actually takes effect, an exact
-  # pin *will* be required to reach a patch younger than 7 days.)
-  "minimatch@10>brace-expansion": "5.0.12"
+  # glob 11 (Workbox) and 13 (Nest CLI and React Email) need the fixes
+  # in 14.0.6+. minimatch 11.0.8+ covers GHSA-c859-jr93-m5j4 and uses
+  # the named brace-expansion export. Keep the legacy fork-ts-checker path
+  # on patched minimatch 3 below.
+  "glob@11": "14.0.9"
+  "glob@13": "14.0.9"
+  "minimatch@10": "11.0.12"
+  "filelist>minimatch": "11.0.12"
 
-  # ...and this moves the last brace-expansion 2.x consumer onto minimatch 10
-  # so it picks up that patched line too. filelist is reached only through
-  # vite-plugin-pwa -> workbox-build -> ejs -> jake, and calls exactly one
-  # minimatch API -- minimatch.match(), unchanged between 5 and 10.
-  "filelist>minimatch": "10.2.5"
+  # pnpm otherwise retains stale copies in the Babel, Socket.IO and
+  # Rollup subtrees even after a recursive update.
+  "semver@6": "6.3.2"
+  "socket.io-adapter>ws": "8.23.1"
+  "@rollup/plugin-terser>terser": "5.51.4"
+
+  # css-select and SVGO still request css-what 7. Both use the parser
+  # exported by 8.1.0, which fixes GHSA-2xp8-p559-r942 and related issues.
+  "css-what@7": "8.1.0"
 
   # The last vulnerable line: fork-ts-checker-webpack-plugin 9.1.0 (the latest
   # release, and pinned exactly by @nestjs/cli 11.0.24, also the latest) asks

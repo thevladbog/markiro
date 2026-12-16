@@ -135,7 +135,7 @@ that cloud stack, Docker or PostgreSQL.
 
 ### Local development
 
-Use Node.js 24+, Corepack with the declared pnpm version, Rust stable and the
+Use Node.js 24+, Corepack with the declared pnpm version, Rust 1.94+ and the
 native build prerequisites for Tauri 2 on your development OS.
 
 ```bash

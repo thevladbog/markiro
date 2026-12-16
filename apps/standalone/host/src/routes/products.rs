@@ -95,11 +95,12 @@ fn record(row: ProductRow) -> Result<OfficeProduct, ApiError> {
 }
 
 async fn read(conn: &mut SqliteConnection, id: &str) -> Result<Option<OfficeProduct>, ApiError> {
-    let row: Option<ProductRow> = sqlx::query_as(&format!("{SELECT} WHERE p.id = ?"))
-        .bind(id)
-        .fetch_optional(conn)
-        .await
-        .map_err(ApiError::internal)?;
+    let row: Option<ProductRow> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!("{SELECT} WHERE p.id = ?")))
+            .bind(id)
+            .fetch_optional(conn)
+            .await
+            .map_err(ApiError::internal)?;
     row.map(record).transpose()
 }
 
@@ -407,11 +408,12 @@ pub async fn list_products(
     State(state): State<AppState>,
     _context: OfficeContext,
 ) -> Result<Json<Vec<OfficeProduct>>, ApiError> {
-    let rows: Vec<ProductRow> =
-        sqlx::query_as(&format!("{SELECT} ORDER BY p.archived, p.name, p.id"))
-            .fetch_all(&state.pool)
-            .await
-            .map_err(ApiError::internal)?;
+    let rows: Vec<ProductRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{SELECT} ORDER BY p.archived, p.name, p.id"
+    )))
+    .fetch_all(&state.pool)
+    .await
+    .map_err(ApiError::internal)?;
     rows.into_iter()
         .map(record)
         .collect::<Result<Vec<_>, _>>()

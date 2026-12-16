@@ -151,10 +151,11 @@ async fn pending_history_retries_handheld_open_without_consuming_a_receipt() {
             "cloud_history_pending"
         );
         for table in ["warehouse_pallets", "device_event_receipts"] {
-            let count: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
-                .fetch_one(&a.app.state.pool)
-                .await
-                .unwrap();
+            let count: i64 =
+                sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}")))
+                    .fetch_one(&a.app.state.pool)
+                    .await
+                    .unwrap();
             assert_eq!(count, 0, "{table}");
         }
     }
@@ -170,10 +171,11 @@ async fn pending_history_retries_handheld_open_without_consuming_a_receipt() {
         assert_eq!(receipts_of(&a, &key, &batch).await, vec![accepted(901)]);
     }
     for table in ["warehouse_pallets", "device_event_receipts"] {
-        let count: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
-            .fetch_one(&a.app.state.pool)
-            .await
-            .unwrap();
+        let count: i64 =
+            sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}")))
+                .fetch_one(&a.app.state.pool)
+                .await
+                .unwrap();
         assert_eq!(count, 1, "{table}");
     }
     // A retained acceptance is checked before any pending-state gate. Seed only the

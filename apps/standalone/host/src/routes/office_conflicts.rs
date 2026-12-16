@@ -165,12 +165,14 @@ pub(crate) async fn read_conflict(
     conn: &mut SqliteConnection,
     id: &str,
 ) -> Result<Option<OfficeConflict>, ApiError> {
-    let row: Option<ConflictRow> =
-        sqlx::query_as(&format!("SELECT * FROM ({}) WHERE id = ?", union_query()))
-            .bind(id)
-            .fetch_optional(conn)
-            .await
-            .map_err(ApiError::internal)?;
+    let row: Option<ConflictRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT * FROM ({}) WHERE id = ?",
+        union_query()
+    )))
+    .bind(id)
+    .fetch_optional(conn)
+    .await
+    .map_err(ApiError::internal)?;
     row.map(conflict).transpose()
 }
 
@@ -216,13 +218,13 @@ pub async fn list_conflicts(
     // One snapshot: the count and the rows agree.
     let mut tx = state.pool.begin().await.map_err(ApiError::internal)?;
     let read = async {
-        let total: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM ({}) WHERE (?1 IS NULL OR l_shift_id=?1) AND (?2 IS NULL OR (reviewed_at IS NOT NULL)=?2)",union_query()))
+        let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM ({}) WHERE (?1 IS NULL OR l_shift_id=?1) AND (?2 IS NULL OR (reviewed_at IS NOT NULL)=?2)",union_query())))
             .bind(&query.shift)
             .bind(reviewed)
             .fetch_one(&mut *tx)
             .await
             .map_err(ApiError::internal)?;
-        let rows: Vec<ConflictRow> = sqlx::query_as(&format!("SELECT * FROM ({}) WHERE (?1 IS NULL OR l_shift_id=?1) AND (?2 IS NULL OR (reviewed_at IS NOT NULL)=?2) ORDER BY detected_at DESC,l_scanned_at DESC,id DESC LIMIT ?3 OFFSET ?4",union_query()))
+        let rows: Vec<ConflictRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT * FROM ({}) WHERE (?1 IS NULL OR l_shift_id=?1) AND (?2 IS NULL OR (reviewed_at IS NOT NULL)=?2) ORDER BY detected_at DESC,l_scanned_at DESC,id DESC LIMIT ?3 OFFSET ?4",union_query())))
             .bind(&query.shift)
             .bind(reviewed)
             .bind(size)
@@ -272,9 +274,9 @@ pub async fn review_conflict(
     } else {
         "code_conflicts"
     };
-    let updated = sqlx::query(&format!(
+    let updated = sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE {table} SET reviewed_at = ?, reviewed_by = ? WHERE id = ? AND reviewed_at IS NULL"
-    ))
+    )))
     .bind(&at)
     .bind(&context.user.id)
     .bind(&id)

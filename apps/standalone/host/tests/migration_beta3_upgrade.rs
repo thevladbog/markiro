@@ -34,7 +34,7 @@ async fn pool(path: &Path) -> SqlitePool {
 
 async fn execute(pool: &SqlitePool, statements: &[&str]) {
     for statement in statements {
-        sqlx::query(statement)
+        sqlx::query(sqlx::AssertSqlSafe(*statement))
             .execute(pool)
             .await
             .unwrap_or_else(|error| panic!("{statement}: {error}"));
@@ -371,10 +371,11 @@ async fn a_beta33_database_keeps_its_data_and_takes_0033_and_0034() {
         ("products", 1),
         ("devices", 1),
     ] {
-        let count: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM {table}"))
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+        let count: i64 =
+            sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {table}")))
+                .fetch_one(&pool)
+                .await
+                .unwrap();
         assert_eq!(count, expected, "{table} lost rows");
     }
 
@@ -507,10 +508,11 @@ async fn a_database_before_the_handheld_takes_0035_to_0038_and_0045_and_keeps_ev
         ("warehouse_pallet_boxes", 0),
         ("device_event_receipts", 0),
     ] {
-        let count: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM {table}"))
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+        let count: i64 =
+            sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {table}")))
+                .fetch_one(&pool)
+                .await
+                .unwrap();
         assert_eq!(count, expected, "{table}");
     }
     let changed: Vec<(String, Option<String>)> =

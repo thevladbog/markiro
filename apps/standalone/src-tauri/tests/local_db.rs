@@ -11,11 +11,7 @@ use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{ConnectOptions, Connection, Row};
 
 const INSERT_LINE: &str = "INSERT INTO ref_lines (id, name, archived, rev) VALUES (?, ?, ?, ?)";
-// A genuine no-op write: SQLite's `sqlite3_changes()` (`rows_affected()`)
-// only updates for a completed INSERT/UPDATE/DELETE, so an executed `SELECT`
-// does not reset it to 0 — it keeps reporting whatever the connection's last
-// real write changed. `NOOP_UPDATE` is a real `UPDATE` that reliably touches
-// no row, so batches built from it have a predictable, deterministic count.
+// Exercise a real UPDATE that deterministically touches no rows.
 const NOOP_UPDATE: &str = "UPDATE ref_lines SET rev = rev WHERE 1 = 0";
 const LINE_1: &str = "5f0c6a52-6a3e-4b9f-9d3c-2b1a0e8f7d61";
 const LINE_2: &str = "0b7e7dcb-3f56-4c43-9a4b-1f0b3b3f8a21";
@@ -990,10 +986,10 @@ async fn a_lower_migration_that_arrives_after_a_higher_one_is_applied() {
 
 /// `sqlite_master`'s rows of `tables` (`IN`) or of every other table (`NOT IN`), in order.
 async fn master_rows(raw: &mut sqlx::SqliteConnection, tables: &str) -> Vec<Value> {
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE tbl_name {tables} \
          ('floor_codes', 'floor_scans') ORDER BY type, name"
-    ))
+    )))
     .fetch_all(raw)
     .await
     .unwrap()
@@ -1136,7 +1132,7 @@ async fn plans_of(raw: &mut sqlx::SqliteConnection, statements: &[&str]) -> Vec<
     let mut plans = Vec::new();
     for sql in statements {
         let text = format!("EXPLAIN QUERY PLAN {sql}");
-        let mut explain = sqlx::query(&text);
+        let mut explain = sqlx::query(sqlx::AssertSqlSafe(text));
         for _ in 0..sql.matches('?').count() {
             explain = explain.bind("x");
         }
@@ -1216,7 +1212,10 @@ async fn migration_0014_lets_a_code_and_an_accepted_scan_have_no_box() {
          'invalid', 'unknown', 7, '2026-10-09T08:00:03.000Z')"
             .to_owned(),
     ] {
-        sqlx::query(&sql).execute(&mut raw).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .execute(&mut raw)
+            .await
+            .unwrap();
     }
     // The reads and writes that search the two tables' indexes (each pinned in
     // `the_floors_repeating_reads_search_an_index`).
@@ -1243,7 +1242,7 @@ async fn migration_0014_lets_a_code_and_an_accepted_scan_have_no_box() {
     let mut rows = Vec::new();
     for table in ["floor_codes", "floor_scans"] {
         rows.push(
-            sqlx::query(&read_rows(table))
+            sqlx::query(sqlx::AssertSqlSafe(read_rows(table)))
                 .fetch_all(&mut raw)
                 .await
                 .unwrap()
@@ -1563,7 +1562,10 @@ async fn migration_0014_keeps_each_rows_rowid() {
         scan("hash-b", "ok", "'box-1'"),
         scan("hash-e", "wrong_gtin", "NULL"),
     ] {
-        sqlx::query(&sql).execute(&mut raw).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .execute(&mut raw)
+            .await
+            .unwrap();
     }
     let seeded = rowids_and_last_code(&mut raw).await;
     assert_eq!(
@@ -1719,6 +1721,23 @@ async fn a_batch_commits_together_and_values_come_back_typed() {
         Value::Object(values[0].clone()),
         json!({ "fraction": 1.5, "nothing": null, "word": "да", "lines": 2 })
     );
+}
+
+#[tokio::test]
+async fn read_only_statements_do_not_repeat_the_previous_write_count() {
+    let (_dir, db) = open().await;
+    let changes = db
+        .transaction(vec![
+            expecting(INSERT_LINE, json!([LINE_1, "Линия", false, 1]), 1),
+            expecting(
+                "SELECT name FROM ref_lines WHERE id = ?",
+                json!([LINE_1]),
+                0,
+            ),
+        ])
+        .await
+        .unwrap();
+    assert_eq!(changes, [1, 0]);
 }
 
 #[tokio::test]
@@ -2251,7 +2270,10 @@ async fn run_raw(dir: &std::path::Path, statements: &[&str]) {
         .await
         .unwrap();
     for sql in statements {
-        sqlx::query(sql).execute(&mut raw).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(*sql))
+            .execute(&mut raw)
+            .await
+            .unwrap();
     }
     raw.close().await.unwrap();
 }
@@ -2984,7 +3006,7 @@ async fn the_scan_history_reads_its_page_first() {
         .await
         .unwrap();
     let text = format!("EXPLAIN QUERY PLAN {SCAN_HISTORY}");
-    let steps: Vec<(i64, i64, String)> = sqlx::query(&text)
+    let steps: Vec<(i64, i64, String)> = sqlx::query(sqlx::AssertSqlSafe(text))
         .bind("x")
         .bind("x")
         .bind("x")
@@ -3571,7 +3593,7 @@ async fn the_floors_repeating_reads_search_an_index() {
     for (sql, index) in reads {
         let placeholders = sql.matches('?').count();
         let text = format!("EXPLAIN QUERY PLAN {sql}");
-        let mut explain = sqlx::query(&text);
+        let mut explain = sqlx::query(sqlx::AssertSqlSafe(text));
         for _ in 0..placeholders {
             explain = explain.bind("x");
         }
@@ -3609,7 +3631,7 @@ async fn the_floors_repeating_reads_search_an_index() {
     // accepted records once for every shift (6.5 s at 600 000 rows, 70 shifts); the only
     // temporary structure allowed is the one for its `DISTINCT`.
     let text = format!("EXPLAIN QUERY PLAN {DUE_SHIFTS}");
-    let mut explain = sqlx::query(&text);
+    let mut explain = sqlx::query(sqlx::AssertSqlSafe(text));
     for _ in 0..DUE_SHIFTS.matches('?').count() {
         explain = explain.bind("x");
     }
@@ -3640,7 +3662,7 @@ async fn the_floors_repeating_reads_search_an_index() {
     );
     // The refused closes are read through `outbox_settled` in `seq` order with no sort of their own.
     let text = format!("EXPLAIN QUERY PLAN {REFUSED_CLOSES}");
-    let mut explain = sqlx::query(&text);
+    let mut explain = sqlx::query(sqlx::AssertSqlSafe(text));
     for _ in 0..REFUSED_CLOSES.matches('?').count() {
         explain = explain.bind("x");
     }
@@ -3663,7 +3685,7 @@ async fn the_floors_repeating_reads_search_an_index() {
     // The queue screen's count of the records older pairings left: the only walk of the screen,
     // over the unsent records of every pairing in their partial index, never the whole outbox.
     let text = format!("EXPLAIN QUERY PLAN {QUEUE_STRANDED}");
-    let mut explain = sqlx::query(&text);
+    let mut explain = sqlx::query(sqlx::AssertSqlSafe(text));
     for _ in 0..QUEUE_STRANDED.matches('?').count() {
         explain = explain.bind("x");
     }
@@ -3684,7 +3706,7 @@ async fn the_floors_repeating_reads_search_an_index() {
     // sort; its only walks are over the numbered rows, and only the rows within the bound are
     // looked up by `seq` and joined.
     let text = format!("EXPLAIN QUERY PLAN {QUEUE_SETTLED}");
-    let mut explain = sqlx::query(&text);
+    let mut explain = sqlx::query(sqlx::AssertSqlSafe(text));
     for _ in 0..QUEUE_SETTLED.matches('?').count() {
         explain = explain.bind("x");
     }
@@ -3719,7 +3741,7 @@ async fn the_floors_repeating_reads_search_an_index() {
                    WHERE host_id = ? AND device_id = ? AND issuer_prefix = ? AND extension = ? \
                    ORDER BY requested_at, request_id LIMIT 1";
     let text = format!("EXPLAIN QUERY PLAN {waiting}");
-    let mut explain = sqlx::query(&text);
+    let mut explain = sqlx::query(sqlx::AssertSqlSafe(text));
     for _ in 0..waiting.matches('?').count() {
         explain = explain.bind("x");
     }
@@ -3782,7 +3804,7 @@ async fn a_record_arriving_while_a_forget_waits_is_counted_not_wiped() {
     // (the busy timeout is 5 s).
     tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
     assert!(!forget.is_finished(), "the forget waits for the write lock");
-    sqlx::query(&outbox_sql("late", HOST, DEVICE, None))
+    sqlx::query(sqlx::AssertSqlSafe(outbox_sql("late", HOST, DEVICE, None)))
         .execute(&mut raw)
         .await
         .unwrap();
@@ -4119,7 +4141,10 @@ async fn database_file(dir: &std::path::Path, statements: &[&str]) {
         .unwrap();
     MIGRATOR.run(&mut raw).await.unwrap();
     for sql in statements {
-        sqlx::query(sql).execute(&mut raw).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(*sql))
+            .execute(&mut raw)
+            .await
+            .unwrap();
     }
     raw.close().await.unwrap();
 }
@@ -4724,7 +4749,7 @@ async fn the_warehouse_reads_search_an_index() {
     ];
     for (sql, index) in &reads {
         let text = format!("EXPLAIN QUERY PLAN {sql}");
-        let mut explain = sqlx::query(&text);
+        let mut explain = sqlx::query(sqlx::AssertSqlSafe(text));
         for _ in 0..sql.matches('?').count() {
             explain = explain.bind("x");
         }
@@ -4854,7 +4879,7 @@ async fn the_unit_label_reads_search_an_index() {
     ];
     for (sql, index) in reads {
         let text = format!("EXPLAIN QUERY PLAN {sql}");
-        let mut explain = sqlx::query(&text);
+        let mut explain = sqlx::query(sqlx::AssertSqlSafe(text));
         for _ in 0..sql.matches('?').count() {
             explain = explain.bind("x");
         }
@@ -4941,7 +4966,7 @@ async fn the_forget_counts_read_only_the_unsent_indexes() {
     ];
     for (sql, expected) in counts {
         let text = format!("EXPLAIN QUERY PLAN {sql}");
-        let mut explain = sqlx::query(&text);
+        let mut explain = sqlx::query(sqlx::AssertSqlSafe(text));
         for _ in 0..sql.matches('?').count() {
             explain = explain.bind("x");
         }
@@ -5176,7 +5201,10 @@ async fn on_file(dir: &std::path::Path, sql: &str) {
         .connect()
         .await
         .unwrap();
-    sqlx::query(sql).execute(&mut raw).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(sql))
+        .execute(&mut raw)
+        .await
+        .unwrap();
     raw.close().await.unwrap();
 }
 
@@ -5448,7 +5476,7 @@ async fn the_conflict_notices_search_an_index() {
     for (sql, index) in reads {
         let placeholders = sql.matches('?').count();
         let text = format!("EXPLAIN QUERY PLAN {sql}");
-        let mut explain = sqlx::query(&text);
+        let mut explain = sqlx::query(sqlx::AssertSqlSafe(text));
         for _ in 0..placeholders {
             explain = explain.bind("x");
         }
@@ -5478,7 +5506,7 @@ async fn the_conflict_notices_search_an_index() {
     }
     // The insert reads only its own list.
     let text = format!("EXPLAIN QUERY PLAN {NOTICE_INSERT_DISPLACEMENTS}");
-    let mut explain = sqlx::query(&text);
+    let mut explain = sqlx::query(sqlx::AssertSqlSafe(text));
     for _ in 0..NOTICE_INSERT_DISPLACEMENTS.matches('?').count() {
         explain = explain.bind("x");
     }
@@ -6003,11 +6031,11 @@ async fn a_beta3_station_database_gets_the_shift_date_and_keeps_its_shifts() {
         .connect()
         .await
         .unwrap();
-    sqlx::query(&write("2026-10-12"))
+    sqlx::query(sqlx::AssertSqlSafe(write("2026-10-12")))
         .execute(&mut raw)
         .await
         .unwrap();
-    assert!(sqlx::query(&write("12.10.2026"))
+    assert!(sqlx::query(sqlx::AssertSqlSafe(write("12.10.2026")))
         .execute(&mut raw)
         .await
         .is_err());

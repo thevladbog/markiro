@@ -123,9 +123,9 @@ pub async fn history(
     .fetch_all(&mut *tx)
     .await
     .map_err(ApiError::internal)?;
-    let mut jobs: Vec<JobRow> = sqlx::query_as(&format!(
+    let mut jobs: Vec<JobRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{JOBS} WHERE candidate.order_local_id=? ORDER BY candidate.created_at DESC,candidate.insertion_order DESC LIMIT ? OFFSET ?",
-    ))
+    )))
     .bind(&id)
     .bind(HISTORY_PAGE + 1)
     .bind(query.job_offset)
@@ -152,9 +152,9 @@ async fn job(
     order: &str,
     id: &str,
 ) -> Result<Option<JobRow>, ApiError> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{JOBS} WHERE candidate.order_local_id=? AND candidate.id=?"
-    ))
+    )))
     .bind(order)
     .bind(id)
     .fetch_optional(conn)

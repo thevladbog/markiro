@@ -270,7 +270,7 @@ fn filtered(
     search: Option<&str>,
     from: Option<OffsetDateTime>,
     to: Option<OffsetDateTime>,
-) -> QueryBuilder<'static, Sqlite> {
+) -> QueryBuilder<Sqlite> {
     let mut query = QueryBuilder::new(DOCUMENTS);
     query.push(selection).push(" FROM documents WHERE 1");
     if let Some(kind) = filters.kind {
@@ -408,9 +408,9 @@ pub async fn aggregation(
     context.require_admin()?;
     let id = id.to_string();
     let mut tx = state.pool.begin().await.map_err(ApiError::internal)?;
-    let document: DocumentRow = sqlx::query_as(&format!(
+    let document: DocumentRow = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{DOCUMENTS} SELECT * FROM documents WHERE type = 'aggregation' AND remote_kind IS NULL AND id = ?"
-    ))
+    )))
     .bind(&id)
     .fetch_optional(&mut *tx)
     .await

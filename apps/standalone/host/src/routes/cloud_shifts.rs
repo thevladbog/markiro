@@ -44,7 +44,7 @@ pub async fn list(
     }
     let mut tx = state.pool.begin().await.map_err(ApiError::internal)?;
     let filter="FROM cloud_history_shifts s JOIN cloud_history_batches b ON b.id=s.batch_id AND b.status='complete' WHERE s.in_window=1 AND (?1 IS NULL OR s.product_id=?1) AND (?2 IS NULL OR s.mode=?2) AND (?3 IS NULL OR s.production_date>=?3) AND (?4 IS NULL OR s.production_date<=?4)";
-    let total: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) {filter}"))
+    let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) {filter}")))
         .bind(&q.product_id)
         .bind(&q.mode)
         .bind(&q.from)
@@ -52,9 +52,9 @@ pub async fn list(
         .fetch_one(&mut *tx)
         .await
         .map_err(ApiError::internal)?;
-    let ids: Vec<String> = sqlx::query_scalar(&format!(
+    let ids: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT s.id {filter} ORDER BY s.closed_at DESC,s.id DESC LIMIT 50 OFFSET ?5"
-    ))
+    )))
     .bind(&q.product_id)
     .bind(&q.mode)
     .bind(&q.from)

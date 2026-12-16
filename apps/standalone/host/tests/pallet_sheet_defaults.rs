@@ -683,7 +683,7 @@ async fn the_sheet_default_statements_search_by_an_index() {
         ),
     ] {
         let plan: Vec<(i64, i64, i64, String)> =
-            sqlx::query_as(&format!("EXPLAIN QUERY PLAN {sql}"))
+            sqlx::query_as(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
                 .bind("x")
                 .fetch_all(&admin.app.state.pool)
                 .await

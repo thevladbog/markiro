@@ -1079,7 +1079,7 @@ mod tests {
         owners: i64,
     }
 
-    async fn scalar(conn: &mut sqlx::SqliteConnection, sql: &str) -> i64 {
+    async fn scalar(conn: &mut sqlx::SqliteConnection, sql: &'static str) -> i64 {
         sqlx::query_scalar::<_, i64>(sql)
             .fetch_one(conn)
             .await

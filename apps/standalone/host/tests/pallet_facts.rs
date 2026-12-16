@@ -804,7 +804,7 @@ async fn the_schema_refuses_the_pallet_rows_no_fact_may_leave() {
     let refuses = |sql: String| {
         let pool = admin.app.state.pool.clone();
         async move {
-            sqlx::query(&sql)
+            sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                 .execute(&pool)
                 .await
                 .err()
@@ -874,12 +874,12 @@ async fn the_schema_refuses_the_pallet_rows_no_fact_may_leave() {
         assert!(message.contains(constraint), "{sql}: {message}");
     }
     // The rows the facts wrote are what the schema takes.
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE pallets SET closed_at = 'x', sscc = '{}', block_id = '{}', serial = 41, \
          box_count_reported = 1 WHERE id = '{open}'",
         pallet_sscc(41),
         pallets["id"].as_str().unwrap()
-    ))
+    )))
     .execute(&admin.app.state.pool)
     .await
     .unwrap();
@@ -1407,7 +1407,7 @@ async fn the_schema_refuses_the_pallet_exception_rows_no_fact_may_leave() {
             "CHECK",
         ),
     ] {
-        let message = sqlx::query(&sql)
+        let message = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .execute(&admin.app.state.pool)
             .await
             .err()
@@ -1415,12 +1415,12 @@ async fn the_schema_refuses_the_pallet_exception_rows_no_fact_may_leave() {
             .to_string();
         assert!(message.contains(constraint), "{sql}: {message}");
     }
-    sqlx::query(&insert(
+    sqlx::query(sqlx::AssertSqlSafe(insert(
         &record_id(404),
         "disassemble",
         "other",
         "'Перепутали'",
-    ))
+    )))
     .execute(&admin.app.state.pool)
     .await
     .unwrap();

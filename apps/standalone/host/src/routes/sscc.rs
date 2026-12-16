@@ -47,10 +47,10 @@ fn counter(
 async fn read_state(conn: &mut SqliteConnection) -> Result<SsccState, ApiError> {
     // The demo prefix's counters (spec 2026-10-21, decision О4) are no organization's: the
     // office neither lists nor moves them while the demo data is there.
-    let rows: Vec<(String, i64, i64, i64)> = sqlx::query_as(&format!(
+    let rows: Vec<(String, i64, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT issuer_prefix, extension, next_serial, rev FROM sscc_counters \
          WHERE {NOT_DEMO} ORDER BY issuer_prefix, extension"
-    ))
+    )))
     .bind(crate::demo::DEMO_PREFIX)
     .fetch_all(&mut *conn)
     .await
@@ -122,10 +122,10 @@ pub async fn put_counter(
     let at = state.timestamp();
     let mut tx = begin_write(&state.pool).await.map_err(ApiError::internal)?;
     context.require_admin_in(&mut tx).await?;
-    let row: Option<(i64, i64)> = sqlx::query_as(&format!(
+    let row: Option<(i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT next_serial, rev FROM sscc_counters WHERE issuer_prefix = ? AND extension = ? \
          AND {NOT_DEMO}"
-    ))
+    )))
     .bind(&prefix)
     .bind(i64::from(extension))
     .bind(crate::demo::DEMO_PREFIX)

@@ -10,12 +10,14 @@ async fn assert_indexed(scope: &str, index: &str) {
         "pallet" => BoxCardScope::Pallet(id),
         _ => panic!("unknown test scope"),
     };
-    let plan: Vec<(i64, i64, i64, String)> =
-        sqlx::query_as(&format!("EXPLAIN QUERY PLAN {}", query.sql()))
-            .bind(query.id())
-            .fetch_all(&a.app.state.pool)
-            .await
-            .unwrap();
+    let plan: Vec<(i64, i64, i64, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "EXPLAIN QUERY PLAN {}",
+        query.sql()
+    )))
+    .bind(query.id())
+    .fetch_all(&a.app.state.pool)
+    .await
+    .unwrap();
     let steps: Vec<_> = plan.iter().map(|(_, _, _, step)| step.as_str()).collect();
     assert!(
         !steps.iter().any(|step| step.starts_with("SCAN x")),

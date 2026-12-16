@@ -448,7 +448,10 @@ fn run_raw(dir: &std::path::Path, statements: &[&str]) {
             .await
             .unwrap();
         for sql in statements {
-            sqlx::query(sql).execute(&mut raw).await.unwrap();
+            sqlx::query(sqlx::AssertSqlSafe(*sql))
+                .execute(&mut raw)
+                .await
+                .unwrap();
         }
         raw.close().await.unwrap();
     });
@@ -948,7 +951,10 @@ fn database_file(dir: &std::path::Path, statements: &[&str]) {
             .unwrap();
         MIGRATOR.run(&mut raw).await.unwrap();
         for sql in statements {
-            sqlx::query(sql).execute(&mut raw).await.unwrap();
+            sqlx::query(sqlx::AssertSqlSafe(*sql))
+                .execute(&mut raw)
+                .await
+                .unwrap();
         }
         raw.close().await.unwrap();
     });

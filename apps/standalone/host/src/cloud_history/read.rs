@@ -53,7 +53,7 @@ pub async fn box_cards(
         units: i64,
         source_time_zone: String,
     }
-    let rows: Vec<Row> = sqlx::query_as(&scope.sql())
+    let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(scope.sql()))
         .bind(scope.id())
         .fetch_all(conn)
         .await

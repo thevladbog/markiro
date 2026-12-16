@@ -73,7 +73,9 @@ async fn execute(
         .map_err(|_| "station transaction unavailable".to_string())?;
     let mut affected = Vec::with_capacity(statements.len());
     for statement in statements {
-        let mut query = sqlx::query(&statement.sql);
+        // The local webview supplies one validated statement. All values
+        // travel separately and are bound below, never interpolated.
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(statement.sql));
         for value in statement.values {
             query = match value {
                 Value::Null => query.bind(Option::<String>::None),

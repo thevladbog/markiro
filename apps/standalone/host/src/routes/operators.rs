@@ -80,17 +80,18 @@ async fn read_operator(
     conn: &mut SqliteConnection,
     id: &str,
 ) -> Result<Option<OfficeOperator>, ApiError> {
-    let row: Option<OperatorRow> = sqlx::query_as(&format!("{OPERATORS} WHERE id = ?"))
-        .bind(id)
-        .fetch_optional(&mut *conn)
-        .await
-        .map_err(ApiError::internal)?;
+    let row: Option<OperatorRow> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!("{OPERATORS} WHERE id = ?")))
+            .bind(id)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(ApiError::internal)?;
     let Some(row) = row else {
         return Ok(None);
     };
-    let badges: Vec<BadgeRow> = sqlx::query_as(&format!(
+    let badges: Vec<BadgeRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{BADGES} WHERE operator_id = ? ORDER BY created_at, id"
-    ))
+    )))
     .bind(id)
     .fetch_all(&mut *conn)
     .await
@@ -111,14 +112,17 @@ pub async fn list_operators(
     // One read transaction: the operators and their badges come from one WAL
     // snapshot, so a badge added in between cannot miss its operator.
     let mut tx = state.pool.begin().await.map_err(ApiError::internal)?;
-    let rows: Vec<OperatorRow> = sqlx::query_as(&format!("{OPERATORS} ORDER BY login"))
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(ApiError::internal)?;
-    let badge_rows: Vec<BadgeRow> = sqlx::query_as(&format!("{BADGES} ORDER BY created_at, id"))
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(ApiError::internal)?;
+    let rows: Vec<OperatorRow> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!("{OPERATORS} ORDER BY login")))
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(ApiError::internal)?;
+    let badge_rows: Vec<BadgeRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{BADGES} ORDER BY created_at, id"
+    )))
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(ApiError::internal)?;
     tx.rollback().await.map_err(ApiError::internal)?;
     let mut badges: HashMap<String, Vec<BadgeInfo>> = HashMap::new();
     for row in badge_rows {

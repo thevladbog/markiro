@@ -112,7 +112,7 @@ mod tests {
     async fn plan(sql: &str) -> Vec<String> {
         let dir = tempfile::tempdir().unwrap();
         let pool = crate::db::open(&dir.path().join("plan.db")).await.unwrap();
-        sqlx::query(&format!("EXPLAIN QUERY PLAN {sql}"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
             .bind("00000000-0000-4000-8000-000000000000")
             .fetch_all(&pool)
             .await

@@ -347,10 +347,10 @@ async fn the_scan_history_needs_an_office_session() {
 #[tokio::test]
 async fn the_scans_query_searches_by_the_shift_index() {
     let admin = admin().await;
-    let plan: Vec<(i64, i64, i64, String)> = sqlx::query_as(&format!(
+    let plan: Vec<(i64, i64, i64, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "EXPLAIN QUERY PLAN {}",
         markiro_host::routes::office_scan_history::SCANS_SQL
-    ))
+    )))
     .bind("0b8f4e2a-6c1d-4f3e-9a7b-2d5c8e1f4a6b")
     .bind(Option::<String>::None)
     .bind(Option::<String>::None)

@@ -1,9 +1,11 @@
+import { evidenceJson } from "./evidence-json";
 import { AllowReplacementEvidenceRecovery } from "../device-licensing/replacement-recovery-policy";
 import { GrantEvidenceNativeService } from "./grant-evidence-native.service";
 import {
   Body,
   Controller,
   Get,
+  Header,
   Headers,
   HttpCode,
   Post,
@@ -144,6 +146,7 @@ export class DeviceGrantsController {
     description:
       "Before a replacement target’s newWorkAllowedAt, evidence is durably quarantined with reason device_replacement_waiting and reconciliation.status not_applied, including observe mode. Retries preserve the classification after the boundary. Old draining-source evidence remains recoverable. After emergency source transfer, first delivery is quarantined as unproven_pre_replacement_evidence even in observe mode; only exact pre-cutover server receipts can resume reconciliation.",
   })
+  @Header("Content-Type", "application/json; charset=utf-8")
   @ApiZodBody(grantEvidenceEnvelopeSchema)
   @ApiOkResponse({ schema: zodApiSchema(grantEvidenceReceiptSchema) })
   @ApiHttpErrors(400, 401, 403, 409, 413, 429)
@@ -152,7 +155,9 @@ export class DeviceGrantsController {
     @Headers("x-station-capabilities") capabilities: string | undefined,
     @Body(new ZodValidationPipe(grantEvidenceEnvelopeSchema)) body: GrantEvidenceEnvelope,
   ) {
-    return this.evidence.scanBatch(identity(req), body, req.rawBody, capabilities);
+    return this.evidence
+      .scanBatch(identity(req), body, req.rawBody, capabilities)
+      .then(evidenceJson);
   }
   @Post("evidence/shift-closures")
   @AllowReplacementEvidenceRecovery()
@@ -163,6 +168,7 @@ export class DeviceGrantsController {
     description:
       "Before a replacement target’s newWorkAllowedAt, evidence is durably quarantined with reason device_replacement_waiting and reconciliation.status not_applied, including observe mode. Retries preserve the classification after the boundary. Old draining-source evidence remains recoverable. After emergency source transfer, first delivery is quarantined as unproven_pre_replacement_evidence even in observe mode; only exact pre-cutover server receipts can resume reconciliation.",
   })
+  @Header("Content-Type", "application/json; charset=utf-8")
   @ApiZodBody(grantEvidenceEnvelopeSchema)
   @ApiOkResponse({ schema: zodApiSchema(grantEvidenceReceiptSchema) })
   @ApiHttpErrors(400, 401, 403, 409, 413, 429)
@@ -170,7 +176,7 @@ export class DeviceGrantsController {
     @Req() req: RequestWithTenant & { rawBody?: Buffer },
     @Body(new ZodValidationPipe(grantEvidenceEnvelopeSchema)) body: GrantEvidenceEnvelope,
   ) {
-    return this.evidence.shiftClose(identity(req), body, req.rawBody);
+    return this.evidence.shiftClose(identity(req), body, req.rawBody).then(evidenceJson);
   }
   @Post("evidence/inventories/:id/event-batches")
   @AllowReplacementEvidenceRecovery()
@@ -181,6 +187,7 @@ export class DeviceGrantsController {
     description:
       "Before a replacement target’s newWorkAllowedAt, evidence is durably quarantined with reason device_replacement_waiting and reconciliation.status not_applied, including observe mode. Retries preserve the classification after the boundary. Old draining-source evidence remains recoverable. After emergency source transfer, first delivery is quarantined as unproven_pre_replacement_evidence even in observe mode; only exact pre-cutover server receipts can resume reconciliation.",
   })
+  @Header("Content-Type", "application/json; charset=utf-8")
   @ApiZodBody(grantEvidenceEnvelopeSchema)
   @ApiOkResponse({ schema: zodApiSchema(grantEvidenceReceiptSchema) })
   @ApiHttpErrors(400, 401, 403, 409, 413, 429)
@@ -189,7 +196,7 @@ export class DeviceGrantsController {
     @Param("id", new ParseUUIDPipe()) id: string,
     @Body(new ZodValidationPipe(grantEvidenceEnvelopeSchema)) body: GrantEvidenceEnvelope,
   ) {
-    return this.evidence.inventoryEvents(identity(req), id, body, req.rawBody);
+    return this.evidence.inventoryEvents(identity(req), id, body, req.rawBody).then(evidenceJson);
   }
   @Post("evidence/inventories/:id/leave")
   @AllowReplacementEvidenceRecovery()
@@ -200,6 +207,7 @@ export class DeviceGrantsController {
     description:
       "Before a replacement target’s newWorkAllowedAt, evidence is durably quarantined with reason device_replacement_waiting and reconciliation.status not_applied, including observe mode. Retries preserve the classification after the boundary. Old draining-source evidence remains recoverable. After emergency source transfer, first delivery is quarantined as unproven_pre_replacement_evidence even in observe mode; only exact pre-cutover server receipts can resume reconciliation.",
   })
+  @Header("Content-Type", "application/json; charset=utf-8")
   @ApiZodBody(grantEvidenceEnvelopeSchema)
   @ApiOkResponse({ schema: zodApiSchema(grantEvidenceReceiptSchema) })
   @ApiHttpErrors(400, 401, 403, 409, 413, 429)
@@ -208,6 +216,6 @@ export class DeviceGrantsController {
     @Param("id", new ParseUUIDPipe()) id: string,
     @Body(new ZodValidationPipe(grantEvidenceEnvelopeSchema)) body: GrantEvidenceEnvelope,
   ) {
-    return this.evidence.inventoryLeave(identity(req), id, body, req.rawBody);
+    return this.evidence.inventoryLeave(identity(req), id, body, req.rawBody).then(evidenceJson);
   }
 }

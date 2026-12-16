@@ -519,10 +519,12 @@ async fn replacement_removes_real_floor_facts_and_reassigns_preserved_devices_by
         "sscc_blocks",
     ] {
         assert_eq!(
-            sqlx::query_scalar::<_, i64>(&format!("SELECT count(*) FROM {table}"))
-                .fetch_one(&a.app.state.pool)
-                .await
-                .unwrap(),
+            sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(format!(
+                "SELECT count(*) FROM {table}"
+            )))
+            .fetch_one(&a.app.state.pool)
+            .await
+            .unwrap(),
             0,
             "test data remains in {table}"
         );

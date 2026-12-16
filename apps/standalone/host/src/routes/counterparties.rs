@@ -46,11 +46,12 @@ async fn read(
     conn: &mut SqliteConnection,
     id: &str,
 ) -> Result<Option<CounterpartyRecord>, ApiError> {
-    let row: Option<CounterpartyRow> = sqlx::query_as(&format!("{SELECT} WHERE id = ?"))
-        .bind(id)
-        .fetch_optional(conn)
-        .await
-        .map_err(ApiError::internal)?;
+    let row: Option<CounterpartyRow> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!("{SELECT} WHERE id = ?")))
+            .bind(id)
+            .fetch_optional(conn)
+            .await
+            .map_err(ApiError::internal)?;
     row.map(record).transpose()
 }
 
@@ -58,11 +59,12 @@ pub async fn list_counterparties(
     State(state): State<AppState>,
     _context: OfficeContext,
 ) -> Result<Json<Vec<CounterpartyRecord>>, ApiError> {
-    let rows: Vec<CounterpartyRow> =
-        sqlx::query_as(&format!("{SELECT} ORDER BY archived, name, id"))
-            .fetch_all(&state.pool)
-            .await
-            .map_err(ApiError::internal)?;
+    let rows: Vec<CounterpartyRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{SELECT} ORDER BY archived, name, id"
+    )))
+    .fetch_all(&state.pool)
+    .await
+    .map_err(ApiError::internal)?;
     rows.into_iter()
         .map(record)
         .collect::<Result<Vec<_>, _>>()

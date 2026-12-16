@@ -63,7 +63,7 @@ async fn device_call(
 }
 
 async fn count(admin: &Admin, table: &str) -> i64 {
-    sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}")))
         .fetch_one(&admin.app.state.pool)
         .await
         .unwrap()

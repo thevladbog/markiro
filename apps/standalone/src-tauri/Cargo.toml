@@ -27,8 +27,8 @@ rustls = { version = "=0.23.46", default-features = false, features = ["aws_lc_r
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serialport = "=4.9.0"
-sqlx = { version = "=0.8.6", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
-tauri = { version = "2.11", features = [] }
+sqlx = { version = "=0.9.1", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
+tauri = { version = "=2.13.0", features = [] }
 tauri-plugin-single-instance = "2"
 thiserror = "2"
 # `fs`, `io-util`: the downloaded installer is written to the disk (plan ОБН-3).
@@ -76,7 +76,7 @@ markiro-host = { path = "../host" }
 # The test keys of plan ЛЦ-1 for the shell's tests only; resolver 2 keeps
 # them out of the app's own build.
 markiro-proto = { path = "../proto", features = ["test-keys"] }
-tauri = { version = "2.11", features = ["test"] }
+tauri = { version = "=2.13.0", features = ["test"] }
 tempfile = "3"
 wiremock = "0.6"
 tokio = { version = "=1.53.3", features = ["macros", "rt-multi-thread"] }

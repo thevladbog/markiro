@@ -262,10 +262,9 @@ connections, rows as objects keyed by column name — and writes it only with
 `local_transaction`: up to 32 statements of at most 64 KB and 256 values
 each, run in one `BEGIN IMMEDIATE` transaction on the single writer
 connection and rolled back whole on any error or `expectedChanges`
-mismatch. `changes`/`expectedChanges` are meaningful only for `INSERT`,
-`UPDATE`, `DELETE` and `REPLACE`: SQLite does not reset its changed-row
-count for a non-writing statement, so a `SELECT` in a batch reports the
-connection's last real write count, not zero. Statements carry literals as
+mismatch. SQLx 0.9 reports zero affected rows for a read-only statement
+even after a write. Use `expectedChanges` to guard the write itself.
+Statements carry literals as
 parameters (no `;`, `--` or `/*`), never control transactions, connections
 or the schema (`BEGIN`, `END`, `PRAGMA`, `ATTACH`, `CREATE`, `DROP`, `ALTER`,
 `ANALYZE`, …; a statement may not start with `END`, since SQLite treats it

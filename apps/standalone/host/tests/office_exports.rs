@@ -450,7 +450,7 @@ async fn every_query_of_the_source_searches_by_an_index() {
         ("pallets", markiro_host::routes::office_exports::PALLETS_SQL),
     ] {
         let plan: Vec<(i64, i64, i64, String)> =
-            sqlx::query_as(&format!("EXPLAIN QUERY PLAN {sql}"))
+            sqlx::query_as(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
                 .bind("0b8f4e2a-6c1d-4f3e-9a7b-2d5c8e1f4a6b")
                 .fetch_all(&admin.app.state.pool)
                 .await
@@ -681,10 +681,10 @@ async fn the_history_of_a_shifts_exports_lists_the_saved_ones_newest_first() {
         )
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
-    let plan: Vec<(i64, i64, i64, String)> = sqlx::query_as(&format!(
+    let plan: Vec<(i64, i64, i64, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "EXPLAIN QUERY PLAN {}",
         markiro_host::routes::office_exports::EXPORT_HISTORY_SQL
-    ))
+    )))
     .bind(&shift)
     .bind(50_i64)
     .fetch_all(&admin.app.state.pool)
@@ -1543,7 +1543,7 @@ async fn plans(admin: &Admin, shift: &str) -> Vec<(&'static str, Vec<String>)> {
         ("pallets", PALLETS_SQL),
     ] {
         let text = format!("EXPLAIN QUERY PLAN {sql}");
-        let query = sqlx::query_as::<_, (i64, i64, i64, String)>(&text);
+        let query = sqlx::query_as::<_, (i64, i64, i64, String)>(sqlx::AssertSqlSafe(text));
         let query = if name == "organization" {
             query
         } else {

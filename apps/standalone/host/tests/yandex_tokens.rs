@@ -60,7 +60,7 @@ async fn journal_failure_restores_original_ciphertext_without_decrypting_it() {
         .connect()
         .await
         .unwrap();
-    sqlx::query(&format!("CREATE TRIGGER reject_new_generation BEFORE UPDATE ON delivery WHEN instr(NEW.state, '{}') > 0 BEGIN SELECT RAISE(FAIL, 'synthetic journal failure'); END",fresh.generation)).execute(&mut conn).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE TRIGGER reject_new_generation BEFORE UPDATE ON delivery WHEN instr(NEW.state, '{}') > 0 BEGIN SELECT RAISE(FAIL, 'synthetic journal failure'); END",fresh.generation))).execute(&mut conn).await.unwrap();
     let unreadable =
         Arc::new(ServiceCredentialStore::with_protector(&dir, UnreadableOldCipher).unwrap());
     let supervisor = Arc::new(TokenSupervisor::new(

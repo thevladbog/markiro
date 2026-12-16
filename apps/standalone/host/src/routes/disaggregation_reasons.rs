@@ -52,11 +52,12 @@ async fn read(
     conn: &mut SqliteConnection,
     id: &str,
 ) -> Result<Option<DisaggregationReason>, ApiError> {
-    let row: Option<ReasonRow> = sqlx::query_as(&format!("{SELECT} WHERE id = ?"))
-        .bind(id)
-        .fetch_optional(conn)
-        .await
-        .map_err(ApiError::internal)?;
+    let row: Option<ReasonRow> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!("{SELECT} WHERE id = ?")))
+            .bind(id)
+            .fetch_optional(conn)
+            .await
+            .map_err(ApiError::internal)?;
     Ok(row.map(Into::into))
 }
 
@@ -75,11 +76,12 @@ pub async fn list_reasons(
     State(state): State<AppState>,
     _context: OfficeContext,
 ) -> Result<Json<Vec<DisaggregationReason>>, ApiError> {
-    let rows: Vec<ReasonRow> =
-        sqlx::query_as(&format!("{SELECT} ORDER BY archived, sort_order, name, id"))
-            .fetch_all(&state.pool)
-            .await
-            .map_err(ApiError::internal)?;
+    let rows: Vec<ReasonRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{SELECT} ORDER BY archived, sort_order, name, id"
+    )))
+    .fetch_all(&state.pool)
+    .await
+    .map_err(ApiError::internal)?;
     Ok(Json(rows.into_iter().map(Into::into).collect()))
 }
 
