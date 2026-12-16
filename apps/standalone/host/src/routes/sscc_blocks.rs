@@ -118,10 +118,12 @@ pub async fn issue_block(
     .map_err(ApiError::internal)?;
     let next = next.ok_or_else(|| ApiError::validation("issuerPrefix", "no such SSCC counter"))?;
     let next = u64::try_from(next).map_err(ApiError::internal)?;
-    let size: i64 = sqlx::query_scalar(&format!("SELECT {size_column} FROM site WHERE id = 1"))
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(ApiError::internal)?;
+    let size: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT {size_column} FROM site WHERE id = 1"
+    )))
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(ApiError::internal)?;
     let size = u64::try_from(size).map_err(ApiError::internal)?;
     let capacity = validate::serial_capacity(&request.issuer_prefix);
     if next >= capacity {

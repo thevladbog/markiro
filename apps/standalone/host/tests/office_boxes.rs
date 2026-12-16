@@ -293,7 +293,7 @@ async fn both_lists_search_by_an_index() {
         ("pallets", markiro_host::routes::office_boxes::PALLETS_SQL),
     ] {
         let plan: Vec<(i64, i64, i64, String)> =
-            sqlx::query_as(&format!("EXPLAIN QUERY PLAN {sql}"))
+            sqlx::query_as(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
                 .bind("0b8f4e2a-6c1d-4f3e-9a7b-2d5c8e1f4a6b")
                 .fetch_all(&admin.app.state.pool)
                 .await
@@ -755,7 +755,7 @@ async fn plans(admin: &Admin, shift: &str) -> Vec<(&'static str, Vec<String>)> {
         ("pallets", markiro_host::routes::office_boxes::PALLETS_SQL),
     ] {
         let rows: Vec<(i64, i64, i64, String)> =
-            sqlx::query_as(&format!("EXPLAIN QUERY PLAN {sql}"))
+            sqlx::query_as(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
                 .bind(shift)
                 .fetch_all(&admin.app.state.pool)
                 .await

@@ -404,7 +404,7 @@ async fn box_documents(
 /// The documents of one box or pallet, oldest first.
 async fn documents(
     conn: &mut SqliteConnection,
-    sql: &str,
+    sql: &'static str,
     id: &str,
 ) -> Result<Vec<OfficePackDocument>, ApiError> {
     let rows: Vec<DocumentRow> = sqlx::query_as(sql)

@@ -37,7 +37,7 @@ async fn pool(path: &Path) -> SqlitePool {
 
 async fn execute(pool: &SqlitePool, statements: &[&str]) {
     for statement in statements {
-        sqlx::query(statement)
+        sqlx::query(sqlx::AssertSqlSafe(*statement))
             .execute(pool)
             .await
             .unwrap_or_else(|error| panic!("{statement}: {error}"));

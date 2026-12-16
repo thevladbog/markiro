@@ -43,7 +43,7 @@ async fn station(admin: &Admin) -> String {
 }
 
 async fn sql(admin: &Admin, text: &str) {
-    sqlx::query(text)
+    sqlx::query(sqlx::AssertSqlSafe(text))
         .execute(&admin.app.state.pool)
         .await
         .unwrap();
@@ -238,7 +238,7 @@ async fn counts(admin: &Admin) -> Vec<i64> {
         "cloud_history_owners",
     ] {
         all.push(
-            sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
+            sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}")))
                 .fetch_one(&admin.app.state.pool)
                 .await
                 .unwrap(),
@@ -324,7 +324,7 @@ async fn the_imported_reads_seek_by_their_keys() {
         (imported::PALLET_EXISTS_SQL, 2),
     ] {
         let text = format!("EXPLAIN QUERY PLAN {sql}");
-        let mut query = sqlx::query_as::<_, (i64, i64, i64, String)>(&text);
+        let mut query = sqlx::query_as::<_, (i64, i64, i64, String)>(sqlx::AssertSqlSafe(text));
         for _ in 0..binds {
             query = query.bind("x");
         }

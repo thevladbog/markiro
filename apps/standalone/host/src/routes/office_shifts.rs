@@ -230,11 +230,12 @@ async fn with_participants(
 }
 
 async fn read(conn: &mut SqliteConnection, id: &str) -> Result<Option<OfficeShift>, ApiError> {
-    let row: Option<ShiftRow> = sqlx::query_as(&format!("{SELECT} WHERE id = ?"))
-        .bind(id)
-        .fetch_optional(&mut *conn)
-        .await
-        .map_err(ApiError::internal)?;
+    let row: Option<ShiftRow> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!("{SELECT} WHERE id = ?")))
+            .bind(id)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(ApiError::internal)?;
     match row {
         Some(row) => Ok(Some(with_participants(conn, record(row)?).await?)),
         None => Ok(None),
@@ -315,10 +316,10 @@ pub async fn list_shifts(
     let mut tx = state.pool.begin().await.map_err(ApiError::internal)?;
     let rows: Vec<ShiftRow> = if produced == (None, None) && planned == (None, None) {
         let cutoff = state.now().date() - time::Duration::days(RECENT_DAYS);
-        sqlx::query_as(&format!(
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "{SELECT} WHERE status <> 'closed' OR production_date >= ? \
              OR {reason_missing} {order}"
-        ))
+        )))
         .bind(shifts::civil_text(cutoff))
         .fetch_all(&mut *tx)
         .await
@@ -326,10 +327,10 @@ pub async fn list_shifts(
         // Every row has a shift date (`0028` filled the old ones and a
         // trigger fills a new one), so the plain column serves the index
         // `shifts_planned_date` (beside the key, for the shifts owing a reason).
-        sqlx::query_as(&format!(
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "{SELECT} WHERE (production_date >= ? AND production_date <= ? \
              AND planned_date >= ? AND planned_date <= ?) OR {reason_missing} {order}"
-        ))
+        )))
         .bind(end(produced.0, "0001-01-01"))
         .bind(end(produced.1, "9999-12-31"))
         .bind(end(planned.0, "0001-01-01"))
@@ -1106,14 +1107,16 @@ mod tests {
     async fn plan(filter: &str) -> Vec<String> {
         let dir = tempfile::tempdir().unwrap();
         let pool = crate::db::open(&dir.path().join("plan.db")).await.unwrap();
-        sqlx::query(&format!("EXPLAIN QUERY PLAN {SELECT} {filter}"))
-            .bind("00000000-0000-4000-8000-000000000000")
-            .fetch_all(&pool)
-            .await
-            .unwrap()
-            .iter()
-            .map(|row| row.get::<String, _>("detail"))
-            .collect()
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "EXPLAIN QUERY PLAN {SELECT} {filter}"
+        )))
+        .bind("00000000-0000-4000-8000-000000000000")
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get::<String, _>("detail"))
+        .collect()
     }
 
     /// The pallet totals read through the indexes of `0012`, for one shift
@@ -1134,7 +1137,7 @@ mod tests {
                 "{filter}: {plan:#?}"
             );
             assert_eq!(
-                count("SEARCH b USING INDEX boxes_pallet (pallet_id=?)"),
+                count("SEARCH b EXISTS USING INDEX boxes_pallet (pallet_id=?)"),
                 1,
                 "{filter}: {plan:#?}"
             );

@@ -3374,7 +3374,7 @@ fn lit(text: Option<&str>) -> String {
 
 /// The statement is refused, by the constraint `fragment` names.
 async fn refused_by(admin: &Admin, what: &str, sql: &str, fragment: &str) {
-    let error = sqlx::query(sql)
+    let error = sqlx::query(sqlx::AssertSqlSafe(sql))
         .execute(&admin.app.state.pool)
         .await
         .expect_err(what);
@@ -3385,7 +3385,7 @@ async fn refused_by(admin: &Admin, what: &str, sql: &str, fragment: &str) {
 /// The statement is accepted (a control: the refused ones differ from it in
 /// one thing).
 async fn accepted_by_schema(admin: &Admin, what: &str, sql: &str) {
-    sqlx::query(sql)
+    sqlx::query(sqlx::AssertSqlSafe(sql))
         .execute(&admin.app.state.pool)
         .await
         .unwrap_or_else(|error| panic!("{what}: {error}"));
@@ -5795,11 +5795,11 @@ async fn an_exception_is_written_with_the_batch_or_not_at_all() {
         ],
     )
     .await;
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "CREATE TRIGGER break_the_exception BEFORE INSERT ON box_exceptions \
          WHEN NEW.record_id = '{}' BEGIN SELECT RAISE(ABORT, 'broken'); END",
         record_id(11)
-    ))
+    )))
     .execute(&admin.app.state.pool)
     .await
     .unwrap();
@@ -6729,11 +6729,11 @@ async fn facts_after_the_stations_own_close_come_late_in_a_batch_of_their_own() 
 async fn a_batch_that_closes_a_shift_is_written_whole_or_not_at_all() {
     let (admin, floor) = floor().await;
     let shift = floor.shift.as_str();
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "CREATE TRIGGER break_the_receipt BEFORE INSERT ON fact_receipts \
          WHEN NEW.record_id = '{}' BEGIN SELECT RAISE(ABORT, 'broken'); END",
         record_id(2)
-    ))
+    )))
     .execute(&admin.app.state.pool)
     .await
     .unwrap();
@@ -7278,9 +7278,9 @@ async fn migration_0012_applies_to_a_host_that_already_holds_shifts_and_boxes() 
                 .await
                 .unwrap();
         let columns = columns.join(", ");
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "INSERT OR REPLACE INTO main.{table} ({columns}) SELECT {columns} FROM source.{table}"
-        ))
+        )))
         .execute(&mut old)
         .await
         .unwrap();
@@ -7298,10 +7298,11 @@ async fn migration_0012_applies_to_a_host_that_already_holds_shifts_and_boxes() 
     async fn rows_of(old: &mut sqlx::SqliteConnection, tables: &[String]) -> Vec<(String, i64)> {
         let mut counts = Vec::new();
         for table in tables {
-            let count: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
-                .fetch_one(&mut *old)
-                .await
-                .unwrap();
+            let count: i64 =
+                sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}")))
+                    .fetch_one(&mut *old)
+                    .await
+                    .unwrap();
             counts.push((table.clone(), count));
         }
         counts

@@ -641,10 +641,11 @@ async fn rows_the_wizard_writes(app: &TestApp) -> Vec<(&'static str, i64)> {
         "lines",
         "label_templates",
     ] {
-        let count: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
-            .fetch_one(&app.state.pool)
-            .await
-            .unwrap();
+        let count: i64 =
+            sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}")))
+                .fetch_one(&app.state.pool)
+                .await
+                .unwrap();
         counts.push((table, count));
     }
     counts

@@ -70,7 +70,12 @@ async fn the_warehouse_tables_arrive_beside_a_live_database_and_enforce_their_ru
     let refused = |sql: &str| {
         let sql = sql.to_owned();
         let pool = pool.clone();
-        async move { sqlx::query(&sql).execute(&pool).await.is_err() }
+        async move {
+            sqlx::query(sqlx::AssertSqlSafe(sql))
+                .execute(&pool)
+                .await
+                .is_err()
+        }
     };
     sqlx::query("INSERT INTO sscc_blocks (id,issuer_prefix,extension,device_id,request_id,from_serial,to_serial,issued_at) VALUES ('b','460068200',3,'d','req',1,20,'t')")
         .execute(&pool).await.unwrap();

@@ -35,6 +35,12 @@ fn roundtrip_preserves_native_three_files_and_needs_no_old_machine() {
     let stage = tmp.path().join("stage");
     let profile = ClientProfile::new("customer-client").unwrap();
     seal_copy(&paths, &profile, &stage, SnapshotId::new()).unwrap();
+    // A round trip through the same writer and reader would also accept
+    // a new recipient type that older hosts cannot open after rollback.
+    for name in ["database.age", "manifest.age", "host-identity.age"] {
+        let header = age::Decryptor::new(fs::File::open(stage.join(name)).unwrap()).unwrap();
+        assert_eq!(header.has_recipient_stanza_tag("X25519"), Some(true));
+    }
     let restored = open_copy(&stage, "customer-client", &tmp.path().join("restored")).unwrap();
     for (before, after) in [
         (&paths.database, &restored.database),

@@ -206,7 +206,7 @@ async fn every_query_of_a_box_form_searches_by_an_index() {
         ("items", markiro_host::routes::office_reports::BOX_ITEMS_SQL),
     ] {
         let plan: Vec<(i64, i64, i64, String)> =
-            sqlx::query_as(&format!("EXPLAIN QUERY PLAN {sql}"))
+            sqlx::query_as(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
                 .bind("b0000000-0000-4000-8000-000000000001")
                 .fetch_all(&admin.app.state.pool)
                 .await
@@ -611,7 +611,7 @@ async fn a_box_of_thousands_of_codes_comes_whole_in_order_and_still_by_the_index
         ),
     ] {
         let plan: Vec<(i64, i64, i64, String)> =
-            sqlx::query_as(&format!("EXPLAIN QUERY PLAN {sql}"))
+            sqlx::query_as(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
                 .bind(box_id(2))
                 .fetch_all(&admin.app.state.pool)
                 .await
@@ -925,7 +925,7 @@ async fn every_query_of_the_pallet_forms_searches_by_an_index() {
         ),
     ] {
         let plan: Vec<(i64, i64, i64, String)> =
-            sqlx::query_as(&format!("EXPLAIN QUERY PLAN {sql}"))
+            sqlx::query_as(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
                 .bind("0b8f4e2a-6c1d-4f3e-9a7b-2d5c8e1f4a6b")
                 .fetch_all(&admin.app.state.pool)
                 .await
@@ -1307,7 +1307,7 @@ async fn a_shift_of_hundreds_of_pallets_comes_whole_in_order_and_still_by_the_in
         (PALLET_BOXES_SQL, &["boxes_shift", "box_items_live"][..]),
     ] {
         let plan: Vec<(i64, i64, i64, String)> =
-            sqlx::query_as(&format!("EXPLAIN QUERY PLAN {sql}"))
+            sqlx::query_as(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
                 .bind(&floor.shift)
                 .fetch_all(&admin.app.state.pool)
                 .await

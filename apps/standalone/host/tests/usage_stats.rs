@@ -26,7 +26,7 @@ async fn device_call(admin: &Admin, method: &str, path: &str, body: Option<Value
 }
 
 async fn exec(conn: &mut SqliteConnection, sql: &str) {
-    sqlx::query(sql)
+    sqlx::query(sqlx::AssertSqlSafe(sql))
         .execute(&mut *conn)
         .await
         .unwrap_or_else(|error| panic!("{sql}: {error}"));
@@ -685,7 +685,8 @@ async fn no_query_scans_a_table_of_facts() {
     let mut plans = Vec::new();
     for sql in DATE_QUERIES.iter().chain(INSTANT_QUERIES) {
         let explain = format!("EXPLAIN QUERY PLAN {sql}");
-        let mut query = sqlx::query_as::<_, (i64, i64, i64, String)>(&explain).bind("2025-10-01");
+        let mut query = sqlx::query_as::<_, (i64, i64, i64, String)>(sqlx::AssertSqlSafe(explain))
+            .bind("2025-10-01");
         if sql.contains("?2") {
             query = query.bind("2026-09-31");
         }

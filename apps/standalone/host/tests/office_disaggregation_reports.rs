@@ -412,7 +412,7 @@ async fn every_query_of_the_act_searches_by_an_index() {
         ("packings", act::PACKINGS_SQL, 1),
     ] {
         let explain = format!("EXPLAIN QUERY PLAN {sql}");
-        let mut query = sqlx::query_as::<_, (i64, i64, i64, String)>(&explain);
+        let mut query = sqlx::query_as::<_, (i64, i64, i64, String)>(sqlx::AssertSqlSafe(explain));
         for n in 0..binds {
             query = query.bind(format!("b0000000-0000-4000-8000-00000000000{n}"));
         }

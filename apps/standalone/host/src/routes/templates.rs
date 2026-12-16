@@ -124,11 +124,12 @@ fn template(row: TemplateRow) -> Result<LabelTemplate, ApiError> {
 }
 
 async fn read(conn: &mut SqliteConnection, id: &str) -> Result<Option<LabelTemplate>, ApiError> {
-    let row: Option<TemplateRow> = sqlx::query_as(&format!("{SELECT} WHERE id = ?"))
-        .bind(id)
-        .fetch_optional(conn)
-        .await
-        .map_err(ApiError::internal)?;
+    let row: Option<TemplateRow> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!("{SELECT} WHERE id = ?")))
+            .bind(id)
+            .fetch_optional(conn)
+            .await
+            .map_err(ApiError::internal)?;
     row.map(template).transpose()
 }
 
@@ -144,10 +145,11 @@ pub async fn list_templates(
     State(state): State<AppState>,
     _context: OfficeContext,
 ) -> Result<Json<Vec<LabelTemplateSummary>>, ApiError> {
-    let rows: Vec<SummaryRow> = sqlx::query_as(&format!("{SUMMARY} ORDER BY name, id"))
-        .fetch_all(&state.pool)
-        .await
-        .map_err(ApiError::internal)?;
+    let rows: Vec<SummaryRow> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!("{SUMMARY} ORDER BY name, id")))
+            .fetch_all(&state.pool)
+            .await
+            .map_err(ApiError::internal)?;
     rows.into_iter()
         .map(summary)
         .collect::<Result<Vec<_>, _>>()
@@ -481,14 +483,16 @@ mod tests {
     async fn the_planned_shifts_naming_a_template_are_read_by_their_status() {
         let dir = tempfile::tempdir().unwrap();
         let pool = crate::db::open(&dir.path().join("plan.db")).await.unwrap();
-        let plan: Vec<String> = sqlx::query(&format!("EXPLAIN QUERY PLAN {PLANNED_SHIFTS_NAMING}"))
-            .bind("00000000-0000-4000-8000-000000000000")
-            .fetch_all(&pool)
-            .await
-            .unwrap()
-            .iter()
-            .map(|row| row.get::<String, _>("detail"))
-            .collect();
+        let plan: Vec<String> = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "EXPLAIN QUERY PLAN {PLANNED_SHIFTS_NAMING}"
+        )))
+        .bind("00000000-0000-4000-8000-000000000000")
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get::<String, _>("detail"))
+        .collect();
         assert!(
             plan.iter().all(|step| !step.starts_with("SCAN")),
             "{plan:?}"

@@ -340,9 +340,9 @@ const RAISED_MARK: &str = "CASE WHEN max_seen_at BETWEEN 0 AND 9007199254740991 
 
 /// Raise the stored mark to `mark` (never lower it).
 pub async fn persist_mark(conn: &mut SqliteConnection, mark: i64) -> Result<(), sqlx::Error> {
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE license_clock SET max_seen_at = {RAISED_MARK} WHERE id = 1"
-    ))
+    )))
     .bind(mark)
     .execute(conn)
     .await?;
@@ -364,10 +364,10 @@ pub async fn set_state(
     } else {
         "max_seen_at"
     };
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE license_clock SET last_state = ?2, last_state_at = ?1, \
          max_seen_at = {mark} WHERE id = 1"
-    ))
+    )))
     .bind(at)
     .bind(state)
     .execute(conn)

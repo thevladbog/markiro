@@ -347,19 +347,9 @@ impl LocalDb {
         let path = dir.join(FILE_NAME);
         let writer = SqlitePoolOptions::new()
             .max_connections(1)
-            // sqlx tracks each connection's transaction depth itself. If a
-            // `ROLLBACK` it issues on drop ever fails — SQLite already ended
-            // the transaction on its own (`SQLITE_FULL`, `IOERR`, `NOMEM`) or
-            // a migration used `RAISE(ROLLBACK)` — that depth is left stuck
-            // above zero, and every later `begin_with("BEGIN IMMEDIATE")` on
-            // this connection fails until the pool recycles it (`max_lifetime`,
-            // 30 min by default). Refuse to hand out a connection whose depth
-            // is not zero, so the pool closes it and opens a fresh one instead.
-            .before_acquire(|conn, _| {
-                Box::pin(async move {
-                    Ok(<sqlx::sqlite::SqliteTransactionManager as sqlx::TransactionManager>::get_transaction_depth(conn) == 0)
-                })
-            })
+            // SQLx 0.9 synchronizes depth after SQLite rolls back on its
+            // own. Still discard any pooled writer left in a transaction.
+            .before_acquire(|conn, _| Box::pin(async move { Ok(!conn.is_in_transaction()) }))
             .connect_with(
                 SqliteConnectOptions::new()
                     .filename(&path)
@@ -498,7 +488,7 @@ impl LocalDb {
             .map_err(|_| LocalDbError::StatementFailed)?;
         for (table, class) in TABLE_CLASSES {
             if matches!(class, TableClass::Disposable | TableClass::DeviceData) {
-                sqlx::query(&format!("DELETE FROM {table}"))
+                sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {table}")))
                     .execute(&mut *tx)
                     .await
                     .map_err(|_| LocalDbError::StatementFailed)?;
@@ -536,7 +526,9 @@ impl LocalDb {
         if !is_query(sql) {
             return Err(LocalDbError::InvalidStatement);
         }
-        let rows = bind(sqlx::query(sql), params)?
+        // The local webview supplies a single checked statement. Reader
+        // connections are read-only and values are always bound separately.
+        let rows = bind(sqlx::query(sqlx::AssertSqlSafe(sql)), params)?
             .fetch_all(&self.readers)
             .await
             .map_err(|_| LocalDbError::StatementFailed)?;
@@ -545,11 +537,8 @@ impl LocalDb {
 
     /// Run `statements` in one `BEGIN IMMEDIATE` transaction on the writer
     /// connection and return the rows each changed. Any failure and any
-    /// `expectedChanges` mismatch rolls back every statement. The changed-rows
-    /// count is meaningful only for `INSERT`, `UPDATE`, `DELETE` and
-    /// `REPLACE`: SQLite does not reset it for a non-writing statement, so a
-    /// `SELECT` in a batch reports the connection's last real write count,
-    /// not zero.
+    /// `expectedChanges` mismatch rolls back every statement. SQLx 0.9
+    /// reports zero affected rows for a read-only statement, even after a write.
     pub async fn transaction(
         &self,
         statements: Vec<LocalStatement>,
@@ -584,7 +573,8 @@ impl LocalDb {
             expected_changes,
         } in statements
         {
-            let changed = bind(sqlx::query(&sql), values)?
+            // All statements passed check_statement before BEGIN IMMEDIATE.
+            let changed = bind(sqlx::query(sqlx::AssertSqlSafe(sql)), values)?
                 .execute(&mut *tx)
                 .await
                 .map_err(|_| LocalDbError::StatementFailed)?
@@ -638,11 +628,12 @@ impl LocalDb {
             .map_err(|_| LocalDbError::StatementFailed)?;
         for (table, class) in TABLE_CLASSES {
             if *class == TableClass::Disposable {
-                let exists: bool =
-                    sqlx::query_scalar(&format!("SELECT EXISTS(SELECT 1 FROM {table} LIMIT 1)"))
-                        .fetch_one(&mut *conn)
-                        .await
-                        .map_err(|_| LocalDbError::StatementFailed)?;
+                let exists: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                    "SELECT EXISTS(SELECT 1 FROM {table} LIMIT 1)"
+                )))
+                .fetch_one(&mut *conn)
+                .await
+                .map_err(|_| LocalDbError::StatementFailed)?;
                 if exists {
                     return Ok(true);
                 }
@@ -684,7 +675,7 @@ impl LocalDb {
             .iter()
             .filter(|(_, class)| *class == TableClass::Disposable);
         for (table, _) in disposable {
-            sqlx::query(&format!("DELETE FROM {table}"))
+            sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {table}")))
                 .execute(&mut *tx)
                 .await
                 .map_err(|_| LocalDbError::StatementFailed)?;
@@ -757,20 +748,22 @@ async fn count_unsent(
             continue;
         }
         let count: i64 = match guard {
-            UnsentGuard::Pairing(host_id, device_id) => sqlx::query_scalar(&format!(
-                "SELECT count(*) FROM {table} WHERE acked_at IS NULL AND host_id = ? \
+            UnsentGuard::Pairing(host_id, device_id) => {
+                sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                    "SELECT count(*) FROM {table} WHERE acked_at IS NULL AND host_id = ? \
                  AND device_id = ?"
-            ))
-            .bind(host_id)
-            .bind(device_id)
-            .fetch_one(&mut *connection)
-            .await
-            .map_err(failed)?,
+                )))
+                .bind(host_id)
+                .bind(device_id)
+                .fetch_one(&mut *connection)
+                .await
+                .map_err(failed)?
+            }
             // `INDEXED BY`: since migration `0010` the planner prefers the covering
             // `outbox_shift`, which walks the settled records too (pinned in `tests/local_db.rs`).
-            UnsentGuard::AnyPairing => sqlx::query_scalar(&format!(
+            UnsentGuard::AnyPairing => sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
                 "SELECT count(*) FROM {table} INDEXED BY {table}_unsent WHERE acked_at IS NULL"
-            ))
+            )))
             .fetch_one(&mut *connection)
             .await
             .map_err(failed)?,
@@ -1090,9 +1083,11 @@ async fn copy_before_migrations(
     }
     // The copy is in place: until the migrations finish, a later open of
     // this version keeps it rather than copy a half-migrated database.
-    sqlx::query(&format!("PRAGMA user_version = {UPGRADE_UNFINISHED}"))
-        .execute(pool)
-        .await?;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "PRAGMA user_version = {UPGRADE_UNFINISHED}"
+    )))
+    .execute(pool)
+    .await?;
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let Some(other) = entry.file_name().to_str().map(str::to_owned) else {
@@ -1322,9 +1317,9 @@ fn words(sql: &str) -> impl Iterator<Item = &str> {
 }
 
 fn bind<'q>(
-    mut query: Query<'q, Sqlite, SqliteArguments<'q>>,
+    mut query: Query<'q, Sqlite, SqliteArguments>,
     values: Vec<Value>,
-) -> Result<Query<'q, Sqlite, SqliteArguments<'q>>, LocalDbError> {
+) -> Result<Query<'q, Sqlite, SqliteArguments>, LocalDbError> {
     for value in values {
         query = match value {
             Value::Null => query.bind(None::<String>),
@@ -1422,7 +1417,7 @@ mod tests {
         assert!(MIGRATOR.iter().count() > 0);
         for migration in MIGRATOR.iter() {
             assert!(
-                !migration.sql.contains('\r'),
+                !migration.sql.as_str().contains('\r'),
                 "migration {} has a carriage return",
                 migration.version
             );
@@ -1624,7 +1619,10 @@ mod tests {
                 format!("CREATE TABLE {table} (id TEXT PRIMARY KEY)"),
                 format!("INSERT INTO {table} (id) VALUES ('row')"),
             ] {
-                sqlx::query(&sql).execute(&mut raw).await.unwrap();
+                sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .execute(&mut raw)
+                    .await
+                    .unwrap();
             }
         }
         raw.close().await.unwrap();

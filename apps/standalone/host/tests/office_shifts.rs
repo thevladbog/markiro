@@ -1702,10 +1702,10 @@ async fn untouched_columns(admin: &Admin, id: &str) -> Value {
         .iter()
         .map(|column| format!("'{column}', {column}"))
         .collect();
-    let text: String = sqlx::query_scalar(&format!(
+    let text: String = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT json_object({}) FROM shifts WHERE id = ?",
         pairs.join(", ")
-    ))
+    )))
     .bind(id)
     .fetch_one(&admin.app.state.pool)
     .await
@@ -1735,10 +1735,10 @@ async fn whole_row(admin: &Admin, id: &str) -> Value {
         .iter()
         .map(|column| format!("'{column}', {column}"))
         .collect();
-    let text: String = sqlx::query_scalar(&format!(
+    let text: String = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT json_object({}) FROM shifts WHERE id = ?",
         pairs.join(", ")
-    ))
+    )))
     .bind(id)
     .fetch_one(&admin.app.state.pool)
     .await
@@ -2140,10 +2140,12 @@ async fn editing_and_deleting_stop_a_user_turned_off_after_the_extractor_passed(
 /// Run `UPDATE shifts SET {set} WHERE id = ?` and answer the database's
 /// refusal; a statement the schema takes is a failure of the test.
 async fn schema_refuses(admin: &Admin, shift: &Value, set: &str) -> String {
-    let outcome = sqlx::query(&format!("UPDATE shifts SET {set} WHERE id = ?"))
-        .bind(shift["id"].as_str().unwrap())
-        .execute(&admin.app.state.pool)
-        .await;
+    let outcome = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE shifts SET {set} WHERE id = ?"
+    )))
+    .bind(shift["id"].as_str().unwrap())
+    .execute(&admin.app.state.pool)
+    .await;
     outcome
         .err()
         .unwrap_or_else(|| panic!("the schema took {set:?}"))
@@ -2311,9 +2313,9 @@ async fn a_shift_row_that_breaks_its_lifecycle_is_refused_by_the_schema() {
     .execute(&admin.app.state.pool)
     .await
     .unwrap();
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE shifts SET status = 'closed', {closing} WHERE id = ?"
-    ))
+    )))
     .bind(planned["id"].as_str().unwrap())
     .execute(&admin.app.state.pool)
     .await
@@ -2782,7 +2784,7 @@ async fn the_schema_keeps_a_shifts_pallet_fields_together() {
         (0, "40", "NULL"),
         (0, "NULL", quoted.as_str()),
     ] {
-        let outcome = sqlx::query(&copy(enabled, capacity, template))
+        let outcome = sqlx::query(sqlx::AssertSqlSafe(copy(enabled, capacity, template)))
             .bind(plain["id"].as_str().unwrap())
             .execute(&admin.app.state.pool)
             .await;
@@ -2796,15 +2798,15 @@ async fn the_schema_keeps_a_shifts_pallet_fields_together() {
         );
     }
     // Together, either way, the rows are taken.
-    sqlx::query(&copy(1, "40", &quoted))
+    sqlx::query(sqlx::AssertSqlSafe(copy(1, "40", &quoted)))
         .bind(plain["id"].as_str().unwrap())
         .execute(&admin.app.state.pool)
         .await
         .unwrap();
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE shifts SET pallets_enabled = 1, pallet_box_capacity = 40, \
          pallet_template_id = '{pallet}' WHERE id = ?"
-    ))
+    )))
     .bind(plain["id"].as_str().unwrap())
     .execute(&admin.app.state.pool)
     .await
@@ -3009,7 +3011,9 @@ async fn pallets_turned_on_take_the_capacity_the_edit_names_and_a_closed_shift_k
 
 /// A statement the schema refuses; the message names the kind of guard.
 async fn refused(admin: &Admin, sql: &str, guard: &str) {
-    let outcome = sqlx::query(sql).execute(&admin.app.state.pool).await;
+    let outcome = sqlx::query(sqlx::AssertSqlSafe(sql))
+        .execute(&admin.app.state.pool)
+        .await;
     let message = outcome
         .err()
         .unwrap_or_else(|| panic!("the schema took {sql}"))
@@ -3019,7 +3023,7 @@ async fn refused(admin: &Admin, sql: &str, guard: &str) {
 
 /// A statement the schema takes (the control of the refusals around it).
 async fn taken(admin: &Admin, sql: &str) {
-    sqlx::query(sql)
+    sqlx::query(sqlx::AssertSqlSafe(sql))
         .execute(&admin.app.state.pool)
         .await
         .unwrap_or_else(|error| panic!("{sql}: {error}"));

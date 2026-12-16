@@ -66,7 +66,7 @@ async fn migrated() -> (TempDir, SqlitePool) {
 
 async fn execute(pool: &SqlitePool, statements: &[&str]) {
     for statement in statements {
-        sqlx::query(statement)
+        sqlx::query(sqlx::AssertSqlSafe(*statement))
             .execute(pool)
             .await
             .unwrap_or_else(|error| panic!("{statement}: {error}"));
@@ -173,9 +173,9 @@ async fn rows(pool: &SqlitePool, table: &str, columns: &[String], key: &str) -> 
         .map(|column| format!("quote({column})"))
         .collect::<Vec<_>>()
         .join(" || '|' || ");
-    sqlx::query_scalar(&format!(
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT quote(rowid) || '|' || {quoted} FROM {table} ORDER BY {key}"
-    ))
+    )))
     .fetch_all(pool)
     .await
     .unwrap()
@@ -220,7 +220,10 @@ fn refused(result: Result<(), sqlx::Error>, expected: &str, what: &str) {
 }
 
 async fn run(pool: &SqlitePool, statement: &str) -> Result<(), sqlx::Error> {
-    sqlx::query(statement).execute(pool).await.map(|_| ())
+    sqlx::query(sqlx::AssertSqlSafe(statement))
+        .execute(pool)
+        .await
+        .map(|_| ())
 }
 
 async fn applied(pool: &SqlitePool) -> Vec<i64> {
@@ -1302,7 +1305,7 @@ async fn the_planned_template_and_the_events_of_a_shift_search_by_an_index() {
         ),
     ] {
         let plan: Vec<(i64, i64, i64, String)> =
-            sqlx::query_as(&format!("EXPLAIN QUERY PLAN {sql}"))
+            sqlx::query_as(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
                 .bind("x")
                 .fetch_all(&pool)
                 .await

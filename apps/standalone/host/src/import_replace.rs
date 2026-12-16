@@ -238,7 +238,7 @@ pub async fn clear(conn: &mut SqliteConnection) -> Result<Vec<(String, String)>,
     sqlx::query("UPDATE org_profile SET default_box_template_id=NULL,default_pallet_template_id=NULL,default_duplicate_template_id=NULL,default_pallet_sheet_template_id=NULL")
         .execute(&mut *conn).await.map_err(ApiError::internal)?;
     for table in BUSINESS_TABLES {
-        sqlx::query(&format!("DELETE FROM {table}"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {table}")))
             .execute(&mut *conn)
             .await
             .map_err(ApiError::internal)?;

@@ -356,7 +356,7 @@ async fn every_card_query_searches_by_an_index() {
     let admin = admin().await;
     for (name, sql) in markiro_host::routes::office_cards::QUERIES {
         let plan: Vec<(i64, i64, i64, String)> =
-            sqlx::query_as(&format!("EXPLAIN QUERY PLAN {sql}"))
+            sqlx::query_as(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
                 .bind("b0000000-0000-4000-8000-000000000001")
                 .bind(10_001_i64)
                 .fetch_all(&admin.app.state.pool)

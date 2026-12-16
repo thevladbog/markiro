@@ -395,10 +395,10 @@ async fn an_unknown_shift_is_not_found_and_the_refusals_read_their_own_index() {
             (StatusCode::NOT_FOUND, json!("not_found"))
         );
     }
-    let plan: Vec<(i64, i64, i64, String)> = sqlx::query_as(&format!(
+    let plan: Vec<(i64, i64, i64, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "EXPLAIN QUERY PLAN {}",
         markiro_host::routes::office_shift_review::REJECTIONS_SQL
-    ))
+    )))
     .bind("shift-1")
     .bind(500_i64)
     .fetch_all(&admin.app.state.pool)
@@ -415,7 +415,7 @@ async fn an_unknown_shift_is_not_found_and_the_refusals_read_their_own_index() {
         markiro_host::routes::office_shift_review::EXCEPTIONS_COUNT_SQL,
     ] {
         let plan: Vec<(i64, i64, i64, String)> =
-            sqlx::query_as(&format!("EXPLAIN QUERY PLAN {sql}"))
+            sqlx::query_as(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
                 .bind("shift-1")
                 .bind(500_i64)
                 .fetch_all(&admin.app.state.pool)

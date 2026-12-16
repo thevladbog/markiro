@@ -10,9 +10,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use base64::Engine as _;
 use futures_util::StreamExt;
-use minisign_verify::{PublicKey, Signature};
 use reqwest::{
     header::{HeaderValue, ACCEPT, CONTENT_LENGTH},
     ClientBuilder,
@@ -32,7 +30,7 @@ const MAX_PACKAGE_BYTES: usize = 512 * 1024 * 1024;
 const PACKAGE_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const PACKAGE_READ_TIMEOUT: Duration = Duration::from_secs(30);
 const PACKAGE_OVERALL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
-const UPDATER_USER_AGENT: &str = "tauri-plugin-updater/2.10.1";
+const UPDATER_USER_AGENT: &str = "tauri-plugin-updater/2.14.1";
 const MAX_CANDIDATE_ID_BYTES: usize = 128;
 pub(crate) const CANDIDATE_TTL: Duration = Duration::from_secs(15 * 60);
 
@@ -1292,9 +1290,7 @@ pub(crate) trait PackageTransport<C>: Sync {
     fn install(&self, candidate: &C, bytes: &[u8]) -> Result<(), tauri_plugin_updater::Error>;
 }
 
-struct PluginPackageTransport {
-    public_key: String,
-}
+struct PluginPackageTransport;
 
 impl PackageTransport<PluginCandidate> for PluginPackageTransport {
     fn download<'a>(
@@ -1306,7 +1302,6 @@ impl PackageTransport<PluginCandidate> for PluginPackageTransport {
     {
         Box::pin(download_plugin_package(
             &candidate.update,
-            &self.public_key,
             progress,
             cancellation,
         ))
@@ -1383,17 +1378,15 @@ where
 
 async fn download_plugin_package(
     update: &Update,
-    public_key: &str,
     progress: &mut dyn PackageProgress,
     cancellation: &TransferControl,
 ) -> Result<PackageBytes, PackageDownloadFailure> {
     let policy = PackageDownloadPolicy::production();
-    download_plugin_package_with_policy(update, public_key, progress, cancellation, &policy).await
+    download_plugin_package_with_policy(update, progress, cancellation, &policy).await
 }
 
 async fn download_plugin_package_with_policy(
     update: &Update,
-    public_key: &str,
     progress: &mut dyn PackageProgress,
     cancellation: &TransferControl,
     policy: &PackageDownloadPolicy,
@@ -1500,29 +1493,12 @@ async fn download_plugin_package_with_policy(
     }
 
     let package = accumulator.finish()?;
-    verify_package_signature(package.as_ref(), &update.signature, public_key)
+    // Use the plugin's pinned key and signed-version checks even though
+    // we stream the package ourselves for cancellation and size limits.
+    update
+        .verify(package.as_ref())
         .map_err(|source| plugin_download_failure(source, false))?;
     Ok(package)
-}
-
-fn base64_to_string(value: &str) -> Result<String, tauri_plugin_updater::Error> {
-    let decoded = base64::engine::general_purpose::STANDARD.decode(value)?;
-    std::str::from_utf8(&decoded)
-        .map(str::to_owned)
-        .map_err(|_error| tauri_plugin_updater::Error::SignatureUtf8(value.into()))
-}
-
-fn verify_package_signature(
-    package: &[u8],
-    release_signature: &str,
-    public_key: &str,
-) -> Result<(), tauri_plugin_updater::Error> {
-    let decoded_public_key = base64_to_string(public_key)?;
-    let public_key = PublicKey::decode(&decoded_public_key)?;
-    let decoded_signature = base64_to_string(release_signature)?;
-    let signature = Signature::decode(&decoded_signature)?;
-    public_key.verify(package, &signature, true)?;
-    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1559,7 +1535,9 @@ fn classify_package_failure(failure: &PackageDownloadFailure) -> PackageFailureC
             source:
                 tauri_plugin_updater::Error::Minisign(_)
                 | tauri_plugin_updater::Error::Base64(_)
-                | tauri_plugin_updater::Error::SignatureUtf8(_),
+                | tauri_plugin_updater::Error::SignatureUtf8(_)
+                | tauri_plugin_updater::Error::SignedVersionMismatch { .. }
+                | tauri_plugin_updater::Error::MissingSignedVersion,
             ..
         } => PackageFailureClass::Integrity,
         PackageDownloadFailure::Plugin {
@@ -2223,12 +2201,9 @@ pub(crate) async fn station_update_download_and_install(
     request: StationUpdateInstallRequest,
     progress: Channel<StationUpdateProgress>,
 ) -> Result<(), StationUpdateError> {
-    let updater_config = compiled_updater_config(&app)?;
-    let channel = channel_from_config(&updater_config)?;
+    let channel = compiled_channel(&app)?;
     let discovery = PluginTransport { app: &app };
-    let packages = PluginPackageTransport {
-        public_key: updater_config.pubkey,
-    };
+    let packages = PluginPackageTransport;
     let mut progress = IpcProgress(&progress);
     execute_install_request(
         &state.candidates,
@@ -2276,15 +2251,15 @@ mod tests {
     use super::{
         classify_plugin_error, close_candidate, discover_update,
         download_plugin_package_with_policy, execute_candidate_install, execute_install_request,
-        execute_update_check, package_fallback_reason, verify_package_signature,
-        ActiveTransferRegistry, BufferCleanupProbe, CandidateMetadata, CandidateSlot,
-        DiscoveredCandidate, DiscoveryCandidate, DiscoveryFailure, DiscoveryTransport,
-        InstallCoordinator, MonotonicProgress, PackageAccumulator, PackageBytes,
-        PackageDownloadFailure, PackageDownloadPolicy, PackageProgress, PackageTimeoutKind,
-        PackageTransport, ProgressSink, StartedUpdateCheck, StationFallbackReason,
-        StationPackageFallbackReason, StationReleaseChannel, StationReleaseOrigin,
-        StationReleasePlan, StationUpdateCloseRequest, StationUpdateErrorCode,
-        StationUpdateProgress, TransferControl, CANDIDATE_TTL, WINDOWS_TARGET,
+        execute_update_check, package_fallback_reason, ActiveTransferRegistry, BufferCleanupProbe,
+        CandidateMetadata, CandidateSlot, DiscoveredCandidate, DiscoveryCandidate,
+        DiscoveryFailure, DiscoveryTransport, InstallCoordinator, MonotonicProgress,
+        PackageAccumulator, PackageBytes, PackageDownloadFailure, PackageDownloadPolicy,
+        PackageProgress, PackageTimeoutKind, PackageTransport, ProgressSink, StartedUpdateCheck,
+        StationFallbackReason, StationPackageFallbackReason, StationReleaseChannel,
+        StationReleaseOrigin, StationReleasePlan, StationUpdateCloseRequest,
+        StationUpdateErrorCode, StationUpdateProgress, TransferControl, CANDIDATE_TTL,
+        WINDOWS_TARGET,
     };
 
     const CURRENT_VERSION: &str = "0.2.0-beta.6";
@@ -3033,7 +3008,7 @@ mod tests {
 
     async fn pinned_update_from_loopback(
         manifest_url: &Url,
-    ) -> (tauri::App<tauri::test::MockRuntime>, Update, String) {
+    ) -> (tauri::App<tauri::test::MockRuntime>, Update) {
         let (public_key, _signature) = encoded_minisign_fixture();
         let mut context = tauri::test::mock_context(tauri::test::noop_assets());
         context.config_mut().plugins.0.insert(
@@ -3062,7 +3037,7 @@ mod tests {
             .await
             .expect("check loopback manifest")
             .expect("loopback update");
-        (app, update, public_key)
+        (app, update)
     }
 
     fn run_candidate_install(
@@ -4311,13 +4286,15 @@ mod tests {
         let invalid_signature = base64::engine::general_purpose::STANDARD
             .decode("not!base64")
             .expect_err("invalid signature fixture");
-        let (public_key, signature) = encoded_minisign_fixture();
-        let invalid_package = verify_package_signature(b"Test", &signature, &public_key)
-            .expect_err("corrupt package fixture");
 
         for source in [
             tauri_plugin_updater::Error::Base64(invalid_signature),
-            invalid_package,
+            tauri_plugin_updater::Error::Minisign(minisign_verify::Error::InvalidSignature),
+            tauri_plugin_updater::Error::MissingSignedVersion,
+            tauri_plugin_updater::Error::SignedVersionMismatch {
+                signed: CURRENT_VERSION.into(),
+                announced: UPDATE_VERSION.into(),
+            },
         ] {
             let discovery = FakeTransport::new(vec![(
                 StationReleaseOrigin::Yandex,
@@ -4805,24 +4782,17 @@ mod tests {
             let control = TransferControl::default();
 
             let package = tauri::async_runtime::block_on(async {
-                let (_app, update, public_key) = pinned_update_from_loopback(&manifest_url).await;
+                let (_app, update) = pinned_update_from_loopback(&manifest_url).await;
                 assert_eq!(
                     update.timeout, None,
                     "pinned Update drops the metadata-check timeout"
                 );
                 let mut progress = MonotonicProgress::new(&mut sink);
                 if content_length.is_some() {
-                    super::download_plugin_package(&update, &public_key, &mut progress, &control)
-                        .await
+                    super::download_plugin_package(&update, &mut progress, &control).await
                 } else {
-                    download_plugin_package_with_policy(
-                        &update,
-                        &public_key,
-                        &mut progress,
-                        &control,
-                        &policy,
-                    )
-                    .await
+                    download_plugin_package_with_policy(&update, &mut progress, &control, &policy)
+                        .await
                 }
                 .expect("verified loopback package")
             });
@@ -4871,17 +4841,11 @@ mod tests {
         let control = TransferControl::default();
 
         let error = tauri::async_runtime::block_on(async {
-            let (_app, update, public_key) = pinned_update_from_loopback(&manifest_url).await;
+            let (_app, update) = pinned_update_from_loopback(&manifest_url).await;
             let mut progress = MonotonicProgress::new(&mut sink);
             expect_download_error(
-                download_plugin_package_with_policy(
-                    &update,
-                    &public_key,
-                    &mut progress,
-                    &control,
-                    &policy,
-                )
-                .await,
+                download_plugin_package_with_policy(&update, &mut progress, &control, &policy)
+                    .await,
                 "HTTP status is unavailable",
             )
         });
@@ -4928,17 +4892,11 @@ mod tests {
             let control = TransferControl::default();
 
             let error = tauri::async_runtime::block_on(async {
-                let (_app, update, public_key) = pinned_update_from_loopback(&manifest_url).await;
+                let (_app, update) = pinned_update_from_loopback(&manifest_url).await;
                 let mut progress = MonotonicProgress::new(&mut sink);
                 expect_download_error(
-                    download_plugin_package_with_policy(
-                        &update,
-                        &public_key,
-                        &mut progress,
-                        &control,
-                        &policy,
-                    )
-                    .await,
+                    download_plugin_package_with_policy(&update, &mut progress, &control, &policy)
+                        .await,
                     "stalled package times out",
                 )
             });
@@ -4984,12 +4942,11 @@ mod tests {
         let mut sink = RecordingProgress::default();
         let control = TransferControl::default();
         let truncated = tauri::async_runtime::block_on(async {
-            let (_app, update, public_key) = pinned_update_from_loopback(&manifest_url).await;
+            let (_app, update) = pinned_update_from_loopback(&manifest_url).await;
             let mut progress = MonotonicProgress::new(&mut sink);
             expect_download_error(
                 download_plugin_package_with_policy(
                     &update,
-                    &public_key,
                     &mut progress,
                     &control,
                     &truncated_policy,
@@ -5024,12 +4981,11 @@ mod tests {
         let mut sink = RecordingProgress::default();
         let control = TransferControl::default();
         let oversized = tauri::async_runtime::block_on(async {
-            let (_app, update, public_key) = pinned_update_from_loopback(&manifest_url).await;
+            let (_app, update) = pinned_update_from_loopback(&manifest_url).await;
             let mut progress = MonotonicProgress::new(&mut sink);
             expect_download_error(
                 download_plugin_package_with_policy(
                     &update,
-                    &public_key,
                     &mut progress,
                     &control,
                     &oversized_policy,
@@ -5082,12 +5038,11 @@ mod tests {
         };
 
         let error = tauri::async_runtime::block_on(async {
-            let (_app, update, public_key) = pinned_update_from_loopback(&manifest_url).await;
+            let (_app, update) = pinned_update_from_loopback(&manifest_url).await;
             let mut progress = MonotonicProgress::new(&mut sink);
             expect_download_error(
                 download_plugin_package_with_policy(
                     &update,
-                    &public_key,
                     &mut progress,
                     control.as_ref(),
                     &policy,
@@ -5343,13 +5298,32 @@ mod tests {
 
     #[test]
     fn download_uses_the_pinned_tauri_minisign_verifier_behavior() {
-        let (public_key, signature) = encoded_minisign_fixture();
-
-        verify_package_signature(b"test", &signature, &public_key)
-            .expect("pinned Tauri fixture verifies");
+        let Some(mut server) = spawn_local_update_server(LocalPackageResponse::Complete {
+            content_length: Some(4),
+            chunks: vec![b"Test".to_vec()],
+        }) else {
+            return;
+        };
+        let mut sink = RecordingProgress::default();
+        let control = TransferControl::default();
+        let failure = tauri::async_runtime::block_on(async {
+            let (_app, update) = pinned_update_from_loopback(server.manifest_url()).await;
+            update
+                .verify(b"test")
+                .expect("pinned Tauri fixture verifies");
+            let mut progress = MonotonicProgress::new(&mut sink);
+            expect_download_error(
+                super::download_plugin_package(&update, &mut progress, &control).await,
+                "corrupt package denied",
+            )
+        });
+        server.finish().expect("loopback corrupt package server");
         assert!(matches!(
-            verify_package_signature(b"Test", &signature, &public_key),
-            Err(tauri_plugin_updater::Error::Minisign(_))
+            failure,
+            PackageDownloadFailure::Plugin {
+                source: tauri_plugin_updater::Error::Minisign(_),
+                before_complete: false
+            }
         ));
     }
 

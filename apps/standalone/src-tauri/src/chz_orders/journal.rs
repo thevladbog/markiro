@@ -51,7 +51,7 @@ impl Journal {
         // Tauri commands require a Send future. The journal already owns
         // this connection, so the migrator does not need to acquire it.
         MIGRATOR
-            .run_direct(&mut connection)
+            .run_direct(None, &mut connection, false)
             .await
             .map_err(|_| STORAGE)?;
         Ok(Ledger(connection))

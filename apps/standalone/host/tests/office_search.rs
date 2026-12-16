@@ -247,12 +247,14 @@ async fn exact_code_gtin_and_pack_reads_search_indexes() {
         queries.push(pack_match_sql(table, table.starts_with("cloud_")));
     }
     for query in queries {
-        let plan = sqlx::query(&format!("EXPLAIN QUERY PLAN {query} LIMIT ?2"))
-            .bind("04600682000013")
-            .bind(51i64)
-            .fetch_all(&a.app.state.pool)
-            .await
-            .unwrap();
+        let plan = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "EXPLAIN QUERY PLAN {query} LIMIT ?2"
+        )))
+        .bind("04600682000013")
+        .bind(51i64)
+        .fetch_all(&a.app.state.pool)
+        .await
+        .unwrap();
         let details = plan
             .iter()
             .map(|r| r.get::<String, _>("detail"))

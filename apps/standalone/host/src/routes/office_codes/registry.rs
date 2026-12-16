@@ -85,13 +85,16 @@ const PARAMETERS: &str =
     "WITH parameters AS (SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12), matches AS (";
 
 fn bind<'q>(
-    sql: &'q str,
+    sql: String,
     c: &'q Criteria,
     resolved: &'q Resolved,
     shift: Option<&'q str>,
     sscc: Option<&'q str>,
-) -> sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments<'q>> {
-    sqlx::query(sql)
+    limit: i64,
+    offset: i64,
+) -> sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments> {
+    // Only the fixed driver projections and predicates form the union.
+    sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(c.code_hash.as_deref())
         .bind(c.gtin.as_deref())
         .bind(resolved.shift_id.as_deref())
@@ -99,8 +102,8 @@ fn bind<'q>(
         .bind(resolved.pallet_id.as_deref())
         .bind(c.from.as_deref().unwrap_or(EARLIEST))
         .bind(c.to.as_deref().unwrap_or(LATEST))
-        .bind(0i64)
-        .bind(0i64)
+        .bind(limit)
+        .bind(offset)
         .bind(shift)
         .bind(sscc)
         .bind(resolved.warehouse_pallet_id.as_deref())
@@ -154,7 +157,7 @@ async fn cloud_items(
         cloud_hydration_sql(false),
         cloud_hydration_sql(true)
     );
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(serde_json::to_string(ids).map_err(ApiError::internal)?)
         .fetch_all(conn)
         .await
@@ -285,7 +288,7 @@ pub async fn search_codes(
         "{PARAMETERS}{union}) SELECT COUNT(*) AS n FROM (SELECT 1 FROM matches LIMIT 10001)"
     );
     let r = resolved.as_ref().unwrap_or(&empty);
-    let counted: i64 = bind(&sql, &c, r, shift.as_deref(), sscc.as_deref())
+    let counted: i64 = bind(sql, &c, r, shift.as_deref(), sscc.as_deref(), 0, 0)
         .fetch_one(&mut *tx)
         .await
         .map_err(ApiError::internal)?
@@ -294,8 +297,13 @@ pub async fn search_codes(
     let total =
         u32::try_from(counted.min(i64::from(CODE_SEARCH_CAP))).map_err(ApiError::internal)?;
     let offset = i64::from(c.page - 1) * i64::from(CODE_PAGE_SIZE);
-    let sql=format!("{PARAMETERS}{union}) SELECT source,key FROM matches ORDER BY at DESC,source DESC,key DESC LIMIT {} OFFSET {offset}",if offset<i64::from(total){50}else{0});
-    let keys: Vec<Match> = bind(&sql, &c, r, shift.as_deref(), sscc.as_deref())
+    let sql = format!("{PARAMETERS}{union}) SELECT source,key FROM matches ORDER BY at DESC,source DESC,key DESC LIMIT ?8 OFFSET ?9");
+    let limit = if offset < i64::from(total) {
+        i64::from(CODE_PAGE_SIZE)
+    } else {
+        0
+    };
+    let keys: Vec<Match> = bind(sql, &c, r, shift.as_deref(), sscc.as_deref(), limit, offset)
         .fetch_all(&mut *tx)
         .await
         .map_err(ApiError::internal)?
@@ -454,7 +462,7 @@ mod query_plans {
             cloud_hydration_sql(true),
         ] {
             let plan: Vec<(i64, i64, i64, String)> =
-                sqlx::query_as(&format!("EXPLAIN QUERY PLAN {sql}"))
+                sqlx::query_as(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
                     .bind("[]")
                     .fetch_all(&pool)
                     .await

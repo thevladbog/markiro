@@ -90,7 +90,7 @@ async fn the_migration_seeds_five_reasons_and_a_zero_counter() {
 
 /// Run one statement and return the error text, which must exist.
 async fn refused(app: &TestApp, statement: &str) -> String {
-    sqlx::query(statement)
+    sqlx::query(sqlx::AssertSqlSafe(statement))
         .execute(&app.state.pool)
         .await
         .expect_err(statement)
@@ -151,11 +151,11 @@ async fn the_tables_refuse_what_no_row_may_hold() {
     .await;
     assert!(error.contains("CHECK"), "{error}");
     // A draft with a header, then lines that break the rules.
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO disaggregation_documents (id, seq, doc_no, status, source, created_by, \
          created_at, updated_at, rev) VALUES ('d3', 3, 'DSG-26-0003', 'draft', 'manual', '{user}', \
          'at', 'at', 1)"
-    ))
+    )))
     .execute(&app.state.pool)
     .await
     .unwrap();
@@ -202,7 +202,7 @@ async fn the_tables_refuse_what_no_row_may_hold() {
         assert!(error.contains("CHECK"), "{what}: {error}");
     }
     // The same SSCC twice in one document.
-    sqlx::query(&line("l7", 7, digits, "|", "not_found"))
+    sqlx::query(sqlx::AssertSqlSafe(line("l7", 7, digits, "|", "not_found")))
         .execute(&app.state.pool)
         .await
         .unwrap();
@@ -211,10 +211,11 @@ async fn the_tables_refuse_what_no_row_may_hold() {
 }
 
 async fn plan_of(app: &TestApp, sql: &str) -> String {
-    let rows: Vec<(i64, i64, i64, String)> = sqlx::query_as(&format!("EXPLAIN QUERY PLAN {sql}"))
-        .fetch_all(&app.state.pool)
-        .await
-        .unwrap();
+    let rows: Vec<(i64, i64, i64, String)> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
+            .fetch_all(&app.state.pool)
+            .await
+            .unwrap();
     rows.into_iter()
         .map(|(_, _, _, detail)| detail)
         .collect::<Vec<_>>()
@@ -324,9 +325,9 @@ async fn the_migration_applies_to_a_database_with_shifts_in_it() {
                 .await
                 .unwrap();
         let columns = columns.join(", ");
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "INSERT OR REPLACE INTO main.{table} ({columns}) SELECT {columns} FROM source.{table}"
-        ))
+        )))
         .execute(&mut old)
         .await
         .unwrap();

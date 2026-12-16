@@ -38,16 +38,16 @@ pub async fn summary(conn: &mut SqliteConnection) -> Result<DemoDataSummary, Api
         format!("SELECT COUNT(*) FROM pallets WHERE shift_id IN ({DEMO_SHIFTS})"),
         format!("SELECT COUNT(*) FROM scans WHERE verdict = 'ok' AND shift_id IN ({DEMO_SHIFTS})"),
     ] {
-        let value: i64 = sqlx::query_scalar(&sql)
+        let value: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
             .fetch_one(&mut *conn)
             .await
             .map_err(ApiError::internal)?;
         counts.push(u32::try_from(value).map_err(ApiError::internal)?);
     }
-    let active: Vec<(String, i64, String)> = sqlx::query_as(&format!(
+    let active: Vec<(String, i64, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT number_month_key, number_seq, number_origin FROM shifts \
          WHERE status = 'active' AND id IN ({DEMO_SHIFTS}) ORDER BY number_seq"
-    ))
+    )))
     .fetch_all(&mut *conn)
     .await
     .map_err(ApiError::internal)?;
@@ -175,7 +175,7 @@ pub async fn delete_demo_data(
     }
     let rev = next_revision(&mut tx).await.map_err(ApiError::internal)?;
     for (sql, arg) in REMOVE {
-        let query = sqlx::query(sql);
+        let query = sqlx::query(*sql);
         let query = match arg {
             Arg::None => query,
             Arg::Prefix => query.bind(DEMO_PREFIX),

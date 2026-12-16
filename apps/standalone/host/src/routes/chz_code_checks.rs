@@ -141,7 +141,7 @@ async fn summaries_for(
          LEFT JOIN chz_code_checks c ON c.shift_id=s.shift_id AND c.environment=?2
          WHERE s.shift_id IN (SELECT value FROM json_each(?3))"
     );
-    let rows = sqlx::query_as::<_, Totals>(&sql)
+    let rows = sqlx::query_as::<_, Totals>(sqlx::AssertSqlSafe(sql))
         .bind(expiry_now)
         .bind(env.as_str())
         .bind(ids_json)
@@ -202,7 +202,7 @@ pub async fn problems(
          AND (r.reason NOT IN ({UNKNOWN}) OR r.expires_at <= ?3)"
     );
     let shift = shift.to_string();
-    let total: u32 = sqlx::query_scalar(&format!("SELECT COUNT(*){scope}"))
+    let total: u32 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*){scope}")))
         .bind(&shift)
         .bind(env.as_str())
         .bind(&now)
@@ -215,10 +215,10 @@ pub async fn problems(
         Option<String>,
         Option<String>,
         Option<String>,
-    )> = sqlx::query_as(&format!(
+    )> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT r.code_hash, '01' || s.gtin14 || '21' || s.serial, r.status, r.expires_at, r.reason
          {scope} ORDER BY r.code_hash LIMIT ?4 OFFSET ?5"
-    ))
+    )))
     .bind(&shift)
     .bind(env.as_str())
     .bind(&now)

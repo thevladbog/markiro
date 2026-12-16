@@ -3,8 +3,8 @@ name = "markiro-station"
 version = "0.1.0"
 description = "Markiro line station"
 edition = "2021"
-# storage/resolve.rs locks with `std::fs::File::lock`, stable since 1.89.
-rust-version = "1.89"
+# SQLx 0.9 requires Rust 1.94.
+rust-version = "1.94"
 license-file = "../../../LICENSE"
 publish = false
 
@@ -16,29 +16,29 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2.11", features = [] }
-tauri-plugin-sql = { version = "2", features = ["sqlite"] }
-tauri-plugin-updater = "=2.10.1"
+tauri = { version = "=2.13.0", features = [] }
+tauri-plugin-sql = { version = "=2.7.0", features = ["sqlite"] }
+tauri-plugin-updater = "=2.14.1"
 tauri-plugin-process = "2.3.1"
 tauri-plugin-single-instance = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sqlx = { version = "=0.8.6", default-features = false, features = ["runtime-tokio", "sqlite"] }
+sqlx = { version = "=0.9.1", default-features = false, features = ["runtime-tokio", "sqlite"] }
 semver = "1"
 uuid = { version = "1", features = ["v4"] }
 url = "2"
 serialport = "4"
-base64 = "0.22"
+base64 = "=0.23.1"
 futures-util = "=0.3.33"
-minisign-verify = "=0.2.5"
 reqwest = { version = "=0.13.4", default-features = false, features = ["json", "stream"] }
 tokio = { version = "=1.53.3", features = ["sync", "time"] }
 zeroize = "=1.9.0"
 
 [dev-dependencies]
+minisign-verify = "=0.3.0"
 futures-core = "=0.3.33"
 http = "=1.4.2"
-tauri = { version = "=2.11.5", features = ["test"] }
+tauri = { version = "=2.13.0", features = ["test"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [

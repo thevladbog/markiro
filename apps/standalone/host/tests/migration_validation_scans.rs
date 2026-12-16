@@ -68,7 +68,7 @@ async fn at_0019(foreign_keys: bool) -> (TempDir, SqlitePool) {
 
 async fn execute(pool: &SqlitePool, statements: &[&str]) {
     for statement in statements {
-        sqlx::query(statement)
+        sqlx::query(sqlx::AssertSqlSafe(*statement))
             .execute(pool)
             .await
             .unwrap_or_else(|error| panic!("{statement}: {error}"));
@@ -190,10 +190,12 @@ const GAPS: [&str; 15] = [
 
 /// The rowids of `table`, in order.
 async fn rowids(pool: &SqlitePool, table: &str) -> Vec<i64> {
-    sqlx::query_scalar(&format!("SELECT rowid FROM {table} ORDER BY rowid"))
-        .fetch_all(pool)
-        .await
-        .unwrap()
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT rowid FROM {table} ORDER BY rowid"
+    )))
+    .fetch_all(pool)
+    .await
+    .unwrap()
 }
 
 /// Every row of `table` by its key, its rowid first, each value as SQLite
@@ -211,9 +213,9 @@ async fn rows(pool: &SqlitePool, table: &str, key: &str) -> Vec<String> {
         .map(|column| format!("quote({column})"))
         .collect::<Vec<_>>()
         .join(" || '|' || ");
-    sqlx::query_scalar(&format!(
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT quote(rowid) || '|' || {quoted} FROM {table} ORDER BY {key}"
-    ))
+    )))
     .fetch_all(pool)
     .await
     .unwrap()
@@ -675,15 +677,19 @@ async fn the_rebuild_of_a_million_scans_takes() {
             .to_owned(),
     ];
     for statement in &fill {
-        sqlx::query(statement).execute(&pool).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(statement.as_str()))
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     let counts = |pool: SqlitePool| async move {
         let mut counts = Vec::new();
         for (table, _) in TABLES {
-            let count: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
-                .fetch_one(&pool)
-                .await
-                .unwrap();
+            let count: i64 =
+                sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}")))
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
             counts.push(count);
         }
         counts

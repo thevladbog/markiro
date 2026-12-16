@@ -1,9 +1,11 @@
+import { evidenceJson } from "./evidence-json";
 import { GrantEvidenceNativeService } from "./grant-evidence-native.service";
 import {
   BadRequestException,
   Body,
   Controller,
   Get,
+  Header,
   HttpCode,
   Post,
   Req,
@@ -196,6 +198,7 @@ export class KioskGrantsController {
   @HttpCode(200)
   @AllowSubscriptionRecovery("kiosk")
   @ApiOperation({ summary: "Retain negotiated pickup evidence and return durable reconciliation" })
+  @Header("Content-Type", "application/json; charset=utf-8")
   @ApiZodBody(grantEvidenceEnvelopeSchema)
   @ApiOkResponse({ schema: zodApiSchema(grantEvidenceReceiptSchema) })
   @ApiHttpErrors(400, 401, 403, 409, 413, 429)
@@ -203,6 +206,6 @@ export class KioskGrantsController {
     @Req() req: RequestWithKiosk & { rawBody?: Buffer },
     @Body(new ZodValidationPipe(grantEvidenceEnvelopeSchema)) body: GrantEvidenceEnvelope,
   ) {
-    return this.evidence.kioskOrder(identity(req), body, req.rawBody);
+    return this.evidence.kioskOrder(identity(req), body, req.rawBody).then(evidenceJson);
   }
 }

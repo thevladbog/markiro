@@ -518,7 +518,7 @@ async fn the_list_is_read_in_its_order_through_an_index() {
         ),
     ] {
         let plan: Vec<(i64, i64, i64, String)> =
-            sqlx::query_as(&format!("EXPLAIN QUERY PLAN {sql}"))
+            sqlx::query_as(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
                 .fetch_all(&admin.app.state.pool)
                 .await
                 .unwrap();

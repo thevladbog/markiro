@@ -468,10 +468,10 @@ fn both_office_roles_review_conflicts() {
 #[tokio::test]
 async fn the_lists_count_reads_the_losing_scan_by_its_key() {
     let admin = admin().await;
-    let plan: Vec<(i64, i64, i64, String)> = sqlx::query_as(&format!(
+    let plan: Vec<(i64, i64, i64, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "EXPLAIN QUERY PLAN {}",
         markiro_host::routes::office_conflicts::COUNT
-    ))
+    )))
     .fetch_all(&admin.app.state.pool)
     .await
     .unwrap();

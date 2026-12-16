@@ -131,7 +131,16 @@ it.skipIf(!process.env.PLATFORM_PROFILE_TEST_DATABASE_URL)(
       await http.get("/api/platform-auth/get-session").expect(200);
       await http.get("/health/live").expect(200);
       const document = await http.get("/openapi.json").expect(200);
-      expect(Object.keys(document.body.components.securitySchemes)).toEqual(["platformSession"]);
+      expect(Object.keys(document.body.components.securitySchemes).sort()).toEqual([
+        "platformSession",
+        "releasePublisherOidc",
+      ]);
+      expect(document.body.paths["/platform/tenants"].get.security).toEqual([
+        { platformSession: [] },
+      ]);
+      expect(document.body.paths["/release-publisher/intents"].post.security).toEqual([
+        { releasePublisherOidc: [] },
+      ]);
       const signup = await http
         .post("/api/platform-auth/sign-up/email")
         .set("Origin", env.SAAS_ADMIN_ORIGIN)

@@ -201,12 +201,13 @@ pub async fn validate_graph(
         ("cloud_history_pallets", m.counts.pallets),
         ("cloud_history_owners", m.counts.owners),
     ] {
-        let count: i64 =
-            sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table} WHERE batch_id=?"))
-                .bind(&m.checksum)
-                .fetch_one(&mut *conn)
-                .await
-                .map_err(ApiError::internal)?;
+        let count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT COUNT(*) FROM {table} WHERE batch_id=?"
+        )))
+        .bind(&m.checksum)
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(ApiError::internal)?;
         if count as u64 != expected {
             return Err(conflict("history_counts"));
         }

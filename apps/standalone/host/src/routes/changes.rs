@@ -200,9 +200,9 @@ async fn within_budget(
 /// revision alone is larger than a page, it comes whole.
 async fn page(conn: &mut SqliteConnection, since: i64, limit: u32) -> Result<Page, ApiError> {
     let limit = usize::try_from(limit).map_err(ApiError::internal)?;
-    let fetched: Vec<Key> = sqlx::query_as(&format!(
+    let fetched: Vec<Key> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{FEED_KEYS} ORDER BY rev, entity, id, deleted DESC LIMIT ?2"
-    ))
+    )))
     .bind(since)
     .bind(i64::try_from(limit + 1).map_err(ApiError::internal)?)
     .fetch_all(&mut *conn)
@@ -236,10 +236,10 @@ async fn page(conn: &mut SqliteConnection, since: i64, limit: u32) -> Result<Pag
         });
     }
     // ...unless that revision alone fills the page: send all of it.
-    let keys: Vec<Key> = sqlx::query_as(&format!(
+    let keys: Vec<Key> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT entity, id, rev, deleted FROM ({FEED_KEYS}) WHERE rev = ?2 \
          ORDER BY entity, id, deleted DESC"
-    ))
+    )))
     .bind(since)
     .bind(last)
     .fetch_all(&mut *conn)

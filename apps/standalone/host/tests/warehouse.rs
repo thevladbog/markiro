@@ -796,7 +796,7 @@ async fn every_query_of_a_lookup_searches_by_an_index() {
         ),
     ] {
         let plan: Vec<(i64, i64, i64, String)> =
-            sqlx::query_as(&format!("EXPLAIN QUERY PLAN {sql}"))
+            sqlx::query_as(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
                 .bind(bound)
                 .fetch_all(&admin.app.state.pool)
                 .await
@@ -1665,7 +1665,7 @@ async fn the_table_refuses_the_rows_no_record_may_leave() {
                 names.join(", "),
                 vec!["?"; names.len()].join(", ")
             );
-            let mut query = sqlx::query(&sql);
+            let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
             for name in &names {
                 query = match &row[name.as_str()] {
                     Value::Null => query.bind(None::<String>),
@@ -1789,9 +1789,9 @@ async fn every_query_of_a_record_searches_by_an_index() {
             "pallets USING INDEX sqlite_autoindex_pallets_1 (id=?)",
         ),
     ] {
-        let steps: Vec<String> = sqlx::query_as::<_, (i64, i64, i64, String)>(&format!(
+        let steps: Vec<String> = sqlx::query_as::<_, (i64, i64, i64, String)>(sqlx::AssertSqlSafe(format!(
             "EXPLAIN QUERY PLAN {sql}"
-        ))
+        )))
         .bind("a")
         .bind("b")
         .fetch_all(&admin.app.state.pool)

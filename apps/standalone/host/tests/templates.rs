@@ -749,9 +749,9 @@ async fn make_default(
         .unwrap();
     let rev = markiro_host::db::next_revision(&mut tx).await.unwrap();
     if let Some(column) = column {
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "UPDATE org_profile SET {column} = ?, rev = ? WHERE id = 1"
-        ))
+        )))
         .bind(id)
         .bind(rev)
         .execute(&mut *tx)

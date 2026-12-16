@@ -679,10 +679,11 @@ async fn a_host_takes_0015_and_0016_together_and_a_later_0013_and_0014_on_top() 
     assert!(after.iter().all(|(_, success)| *success), "{after:?}");
     assert_eq!(initialized(&mut early).await.as_deref(), Some(AT));
     for table in ["warehouse_reprints", "org_logo", "pallet_sheet_templates"] {
-        let rows: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
-            .fetch_one(&mut early)
-            .await
-            .unwrap();
+        let rows: i64 =
+            sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}")))
+                .fetch_one(&mut early)
+                .await
+                .unwrap();
         assert_eq!(rows, 0, "{table}");
     }
 
@@ -713,9 +714,9 @@ async fn a_host_takes_0015_and_0016_together_and_a_later_0013_and_0014_on_top() 
             version,
             Cow::Owned(format!("late {version}")),
             MigrationType::Simple,
-            Cow::Owned(format!(
+            sqlx::SqlSafeStr::into_sql_str(sqlx::AssertSqlSafe(format!(
                 "CREATE TABLE late_{version} (id INTEGER PRIMARY KEY);"
-            )),
+            ))),
             false,
         )
     };

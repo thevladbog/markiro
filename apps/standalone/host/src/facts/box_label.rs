@@ -32,11 +32,13 @@ pub async fn apply(
         LabelOutcome::Verified => "print_verified_at",
         LabelOutcome::Skipped => "print_skipped_at",
     };
-    sqlx::query(&format!("UPDATE boxes SET {column} = ? WHERE id = ?"))
-        .bind(&label.at)
-        .bind(&label.box_id)
-        .execute(&mut *conn)
-        .await
-        .map_err(ApiError::internal)?;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE boxes SET {column} = ? WHERE id = ?"
+    )))
+    .bind(&label.at)
+    .bind(&label.box_id)
+    .execute(&mut *conn)
+    .await
+    .map_err(ApiError::internal)?;
     Ok(Applied::accepted())
 }

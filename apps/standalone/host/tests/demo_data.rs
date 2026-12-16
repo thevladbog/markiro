@@ -23,7 +23,7 @@ async fn wizard(app: &TestApp, body: Value) -> (StatusCode, Value) {
 }
 
 async fn count(app: &TestApp, sql: &str) -> i64 {
-    sqlx::query_scalar(sql)
+    sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
         .fetch_one(&app.state.pool)
         .await
         .unwrap()

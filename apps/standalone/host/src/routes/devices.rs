@@ -167,11 +167,12 @@ async fn read_record(
     conn: &mut SqliteConnection,
     id: &str,
 ) -> Result<Option<DeviceRecord>, ApiError> {
-    let row: Option<DeviceRow> = sqlx::query_as(&format!("{DEVICES} WHERE id = ?"))
-        .bind(id)
-        .fetch_optional(conn)
-        .await
-        .map_err(ApiError::internal)?;
+    let row: Option<DeviceRow> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!("{DEVICES} WHERE id = ?")))
+            .bind(id)
+            .fetch_optional(conn)
+            .await
+            .map_err(ApiError::internal)?;
     row.map(record).transpose()
 }
 
@@ -182,10 +183,12 @@ pub async fn list_devices(
     context: OfficeContext,
 ) -> Result<Json<Vec<DeviceRecord>>, ApiError> {
     context.require_admin()?;
-    let rows: Vec<DeviceRow> = sqlx::query_as(&format!("{DEVICES} ORDER BY paired_at, id"))
-        .fetch_all(&state.pool)
-        .await
-        .map_err(ApiError::internal)?;
+    let rows: Vec<DeviceRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{DEVICES} ORDER BY paired_at, id"
+    )))
+    .fetch_all(&state.pool)
+    .await
+    .map_err(ApiError::internal)?;
     rows.into_iter()
         .map(record)
         .collect::<Result<Vec<_>, _>>()

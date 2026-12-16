@@ -107,11 +107,13 @@ pub async fn cancel(
         } else {
             "batch_id"
         };
-        sqlx::query(&format!("DELETE FROM {table} WHERE {key}=?"))
-            .bind(&r.batch_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(ApiError::internal)?;
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DELETE FROM {table} WHERE {key}=?"
+        )))
+        .bind(&r.batch_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(ApiError::internal)?;
     }
     let at = state.timestamp();
     let rev = next_revision(&mut tx).await.map_err(ApiError::internal)?;

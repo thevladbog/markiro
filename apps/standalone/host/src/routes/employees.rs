@@ -47,11 +47,12 @@ fn record(row: EmployeeRow) -> EmployeeRecord {
 }
 
 async fn read(conn: &mut SqliteConnection, id: &str) -> Result<Option<EmployeeRecord>, ApiError> {
-    let row: Option<EmployeeRow> = sqlx::query_as(&format!("{SELECT} WHERE id = ?"))
-        .bind(id)
-        .fetch_optional(conn)
-        .await
-        .map_err(ApiError::internal)?;
+    let row: Option<EmployeeRow> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!("{SELECT} WHERE id = ?")))
+            .bind(id)
+            .fetch_optional(conn)
+            .await
+            .map_err(ApiError::internal)?;
     Ok(row.map(record))
 }
 
@@ -114,10 +115,12 @@ pub async fn list_employees(
     context: OfficeContext,
 ) -> Result<Json<Vec<EmployeeRecord>>, ApiError> {
     context.require_admin()?;
-    let rows: Vec<EmployeeRow> = sqlx::query_as(&format!("{SELECT} ORDER BY archived, name, id"))
-        .fetch_all(&state.pool)
-        .await
-        .map_err(ApiError::internal)?;
+    let rows: Vec<EmployeeRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{SELECT} ORDER BY archived, name, id"
+    )))
+    .fetch_all(&state.pool)
+    .await
+    .map_err(ApiError::internal)?;
     Ok(Json(rows.into_iter().map(record).collect()))
 }
 

@@ -141,7 +141,7 @@ pub async fn state_of(
 
 async fn count(
     conn: &mut SqliteConnection,
-    sql: &str,
+    sql: &'static str,
     first: &str,
     second: Option<&str>,
 ) -> Result<u32, ApiError> {

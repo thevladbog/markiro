@@ -187,11 +187,13 @@ pub(crate) async fn detail(
     conn: &mut SqliteConnection,
     id: &str,
 ) -> Result<Option<DisaggregationDetail>, ApiError> {
-    let row: Option<DocumentRow> = sqlx::query_as(&format!("{DOCUMENTS_SQL} WHERE d.id = ?"))
-        .bind(id)
-        .fetch_optional(&mut *conn)
-        .await
-        .map_err(ApiError::internal)?;
+    let row: Option<DocumentRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{DOCUMENTS_SQL} WHERE d.id = ?"
+    )))
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(ApiError::internal)?;
     let Some(row) = row else {
         return Ok(None);
     };
@@ -358,7 +360,7 @@ pub async fn list_documents(
          AND (?5 IS NULL OR d.doc_no LIKE '%' || ?5 || '%' ESCAPE '\\') \
          ORDER BY d.created_at DESC, d.seq DESC LIMIT ?6"
     );
-    let rows: Vec<DocumentRow> = sqlx::query_as(&sql)
+    let rows: Vec<DocumentRow> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(status)
         .bind(&query.reason_id)
         .bind(from)

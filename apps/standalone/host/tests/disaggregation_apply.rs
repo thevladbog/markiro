@@ -34,7 +34,7 @@ fn id_of(detail: &Value) -> String {
 }
 
 async fn count(admin: &Admin, sql: &str) -> i64 {
-    sqlx::query_scalar(sql)
+    sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
         .fetch_one(&admin.app.state.pool)
         .await
         .unwrap()
@@ -719,11 +719,11 @@ async fn a_failing_apply_leaves_nothing_taken_apart() {
         ]),
     )
     .await;
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "CREATE TRIGGER fail_the_second_release BEFORE INSERT ON code_releases \
          WHEN NEW.box_id = '{}' BEGIN SELECT RAISE(ABORT, 'no'); END",
         box_id(2)
-    ))
+    )))
     .execute(&admin.app.state.pool)
     .await
     .unwrap();

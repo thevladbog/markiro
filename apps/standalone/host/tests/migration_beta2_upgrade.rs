@@ -46,7 +46,7 @@ async fn pool(path: &Path) -> SqlitePool {
 
 async fn execute(pool: &SqlitePool, statements: &[&str]) {
     for statement in statements {
-        sqlx::query(statement)
+        sqlx::query(sqlx::AssertSqlSafe(*statement))
             .execute(pool)
             .await
             .unwrap_or_else(|error| panic!("{statement}: {error}"));
@@ -296,8 +296,14 @@ async fn a_beta2_database_reaches_the_schema_a_new_one_has() {
         "license_clock",
     ] {
         let query = format!("SELECT count(*) FROM {table}");
-        let upgraded: i64 = sqlx::query_scalar(&query).fetch_one(&pool).await.unwrap();
-        let new: i64 = sqlx::query_scalar(&query).fetch_one(&fresh).await.unwrap();
+        let upgraded: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(query.as_str()))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let new: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(query.as_str()))
+            .fetch_one(&fresh)
+            .await
+            .unwrap();
         assert!(new > 0, "{table} has no seed in a new database");
         assert_eq!(upgraded, new, "{table}");
     }

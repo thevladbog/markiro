@@ -121,10 +121,10 @@ pub async fn usage(
     id: &str,
     purpose: TemplatePurpose,
 ) -> Result<Usage, ApiError> {
-    let organization: Option<i64> = sqlx::query_scalar(&format!(
+    let organization: Option<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT 1 FROM org_profile WHERE id = 1 AND {} = ?",
         org_column(purpose)
-    ))
+    )))
     .bind(id)
     .fetch_optional(&mut *conn)
     .await

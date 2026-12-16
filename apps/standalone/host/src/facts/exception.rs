@@ -86,21 +86,23 @@ pub async fn apply(
                 AND removed_at IS NULL AND displaced_at IS NULL";
     let taken_out: Vec<String> = match exception.exception {
         ExceptionKind::Reprint => Vec::new(),
-        ExceptionKind::Undo => {
-            sqlx::query_scalar(&format!("{live} AND code_hash = ? AND added_at = ?"))
+        ExceptionKind::Undo => sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "{live} AND code_hash = ? AND added_at = ?"
+        )))
+        .bind(&exception.box_id)
+        .bind(&exception.code_hash)
+        .bind(&exception.target_scanned_at)
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(ApiError::internal)?,
+        ExceptionKind::Clear => {
+            sqlx::query_scalar(sqlx::AssertSqlSafe(format!("{live} AND added_at <= ?")))
                 .bind(&exception.box_id)
-                .bind(&exception.code_hash)
-                .bind(&exception.target_scanned_at)
+                .bind(&exception.occurred_at)
                 .fetch_all(&mut *conn)
                 .await
                 .map_err(ApiError::internal)?
         }
-        ExceptionKind::Clear => sqlx::query_scalar(&format!("{live} AND added_at <= ?"))
-            .bind(&exception.box_id)
-            .bind(&exception.occurred_at)
-            .fetch_all(&mut *conn)
-            .await
-            .map_err(ApiError::internal)?,
         ExceptionKind::Disassemble => sqlx::query_scalar(live)
             .bind(&exception.box_id)
             .fetch_all(&mut *conn)
