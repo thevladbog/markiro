@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DeviceRecord, OfficeLine, OfficeShift } from "../src/host/protocol.js";
@@ -213,7 +213,9 @@ describe("the silent mark follows the Overview's own clock (the host's time, rea
 
     // The host's clock moves on by two minutes with the next poll; nothing else changed.
     session.api.getBackups.mockResolvedValue(backupsAt(new Date(NOW.getTime() + 2 * MIN)));
-    await vi.advanceTimersByTimeAsync(31_000);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(31_000);
+    });
     await waitFor(() => expect(screen.getByText(/Станция линии 1: нет связи 11 мин/)).toBeTruthy());
   });
 });

@@ -240,6 +240,12 @@ const OFFLINE: HostStatus = {
   seq: 2,
 };
 
+async function advanceToNextPoll() {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(31_000);
+  });
+}
+
 function panel(name: string): HTMLElement {
   const found = screen.getByRole("region", { name });
   return found;
@@ -345,12 +351,12 @@ describe("«Обзор» of the office", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Все (5)" }));
     const dialog = await screen.findByRole("dialog", { name: "Всё, что требует внимания" });
     session.api.listDevices.mockResolvedValue([]);
-    await vi.advanceTimersByTimeAsync(31_000);
+    await advanceToNextPoll();
     expect(await within(dialog).findByText("Сейчас нет предупреждений")).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Закрыть" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     session.api.listDevices.mockResolvedValue(silent.slice(0, 1));
-    await vi.advanceTimersByTimeAsync(31_000);
+    await advanceToNextPoll();
     await screen.findByText(/Станция 1: нет связи/);
     expect(screen.queryByRole("dialog")).toBeNull();
   });
@@ -457,7 +463,7 @@ describe("«Обзор» of the office", () => {
     const label = screen.getByText(/^Обновлено \d\d:\d\d:\d\d$/);
     expect(label.closest("[aria-live]")?.getAttribute("aria-live")).toBe("off");
     const before = session.api.listShifts.mock.calls.length;
-    await vi.advanceTimersByTimeAsync(31_000);
+    await advanceToNextPoll();
     await waitFor(() => expect(session.api.listShifts.mock.calls.length).toBeGreaterThan(before));
   });
 
@@ -637,13 +643,13 @@ describe("«Обзор» of the office", () => {
     const strip = await screen.findByRole("group", { name: "Показатели за сутки" });
     await waitFor(() => expect(within(strip).getByText("18 420")).toBeTruthy());
     session.api.listShifts.mockRejectedValue(new Error("down"));
-    await vi.advanceTimersByTimeAsync(31_000);
+    await advanceToNextPoll();
     await screen.findByText(/Показаны данные на 12:00/);
     expect(within(strip).getByText("18 420")).toBeTruthy();
     expect(screen.queryByText("Не удалось загрузить показатели")).toBeNull();
     expect(within(panel("Линии")).queryByText(/≈/)).toBeNull();
     session.api.listShifts.mockResolvedValue([RUNNING]);
-    await vi.advanceTimersByTimeAsync(31_000);
+    await advanceToNextPoll();
     await within(panel("Линии")).findByText("В работе");
   });
 
