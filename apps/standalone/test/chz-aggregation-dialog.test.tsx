@@ -147,13 +147,14 @@ it("offers the connection settings when this office has no saved profile", async
 it("previews the exact report before requiring an explicit signature", async () => {
   const { submitChzAggregation: submit } = open(initialView, "production");
   expect(screen.queryByRole("combobox", { name: "Контур Честного знака" })).toBeNull();
+  expect(screen.getByText("Рабочий").classList).toContain("mk-badge--steel");
   expect(screen.queryByRole("combobox", { name: "Сертификат УКЭП" })).toBeNull();
   const review = screen.getByRole("button", { name: "Продолжить" });
   await waitFor(() => expect(review).not.toHaveProperty("disabled", true));
   fireEvent.click(review);
   const confirm = await screen.findByRole("dialog", { name: "Отправить отчёт в Честный знак?" });
   expect(within(confirm).getByText("Кодов в коробах")).toBeTruthy();
-  expect(within(confirm).getByText("Рабочий")).toBeTruthy();
+  expect(within(confirm).getByText("Рабочий").classList).toContain("mk-badge--steel");
   expect(submit).not.toHaveBeenCalled();
   fireEvent.click(within(confirm).getByRole("button", { name: "Подписать и отправить" }));
   await waitFor(() =>

@@ -7,9 +7,11 @@
     "formats": [
       {
         "templateId": 20,
-        "name": "Короткий код"
+        "name": "Короткий код",
+        "serialLength": 5
       }
     ],
+    "paymentSelectable": true,
     "serialLength": 5
   },
   "reserve": {

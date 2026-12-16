@@ -45,6 +45,7 @@ it("starts from the configured office and lists only the problem codes of the se
   expect(badge.querySelector(".mk-badge--error")).toBeTruthy();
   fireEvent.mouseEnter(badge);
   const popover = await screen.findByRole("dialog", { name: "Проверка кодов в Честном знаке" });
+  expect(within(popover).getByText("Тестовый контур").classList).toContain("mk-badge--warn");
   fireEvent.click(within(popover).getByRole("button", { name: "Запустить проверку" }));
   await waitFor(() =>
     expect(session.api.runChzCodeCheck).toHaveBeenCalledWith(
@@ -57,7 +58,7 @@ it("starts from the configured office and lists only the problem codes of the se
   expect(
     await screen.findByRole("heading", { name: `Смена ${CLOSED.number}`, level: 2 }),
   ).toBeTruthy();
-  expect(screen.getByText("Тестовый контур")).toBeTruthy();
+  expect(screen.getByText("Тестовый контур").classList).toContain("mk-badge--warn");
   expect(await screen.findByText("Статус связан с оборотом")).toBeTruthy();
   expect(screen.getByText("Списан")).toBeTruthy();
   expect(screen.getByRole("link", { name: "010460068200001321S000001" })).toBeTruthy();

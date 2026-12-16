@@ -2599,6 +2599,7 @@
 
 .chz-check-details {
   display: grid;
+  justify-items: start;
   gap: var(--sp-1);
   color: var(--fg-2);
 }
@@ -2614,6 +2615,10 @@
 }
 
 .chz-registry-header__context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
   flex: 1 1 14rem;
   min-width: 0;
   overflow-wrap: anywhere;
@@ -2622,12 +2627,6 @@
 .chz-registry-header__context h2 {
   margin: 0;
   font: var(--text-h2);
-}
-
-.chz-registry-header__context p {
-  margin: var(--sp-1) 0 0;
-  color: var(--fg-2);
-  font: var(--text-body-sm);
 }
 
 .chz-registry-header__filters {

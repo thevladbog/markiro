@@ -767,7 +767,9 @@ fn protected_routes() -> Router<AppState> {
         )
         .route(
             "/v1/office/chz-orders",
-            post(crate::routes::office_chz_orders::reserve),
+            // 150,000 SELF_MADE serials of up to 19 characters, including JSON escaping.
+            post(crate::routes::office_chz_orders::reserve)
+                .layer(axum::extract::DefaultBodyLimit::max(8 * 1024 * 1024)),
         )
         .route(
             "/v1/office/chz-orders/options/{product_id}",

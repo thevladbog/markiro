@@ -102,7 +102,295 @@ async fn product_rules_come_from_live_catalog_and_reservation_retries_freeze_the
         .execute(&admin.app.state.pool)
         .await
         .unwrap();
-    assert_eq!(admin.call("GET", &path, None).await.0, StatusCode::CONFLICT);
+    let options = get(&admin, &path).await;
+    assert_eq!(options["productGroup"], "beer");
+    assert_eq!(options["formats"][0]["templateId"], 18);
+    assert_eq!(options["serialLength"], 6);
+    assert_eq!(get(&admin, &format!("{COLLECTION}/{id}")).await, reserved);
+    sqlx::query("UPDATE products SET chz_group_code = 11 WHERE id = ?")
+        .bind(&product)
+        .execute(&admin.app.state.pool)
+        .await
+        .unwrap();
+    let (status, error) = admin.call("GET", &path, None).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(
+        error["error"]["details"]["constraint"],
+        "unsupported_chz_group"
+    );
+}
+
+async fn start_two_code_receipt(
+    admin: &Admin,
+    path: &str,
+    order: &Value,
+) -> impl Fn(Value) -> Value {
+    let epoch = order["epoch"].clone();
+    let external = Uuid::new_v4();
+    let attempt = Uuid::new_v4();
+    post(
+        admin,
+        path,
+        json!({"kind":"beginSend","epoch":epoch,"attemptId":attempt}),
+        StatusCode::OK,
+    )
+    .await;
+    post(
+        admin,
+        path,
+        json!({"kind":"sendAccepted","epoch":epoch,"attemptId":attempt,"orderId":external}),
+        StatusCode::OK,
+    )
+    .await;
+    post(
+        admin,
+        path,
+        json!({
+            "kind":"recordStatus", "epoch":epoch,"orderId":external,"bufferStatus":"ACTIVE",
+            "availableCount":2,"expiresAt":null,"reportDueAt":null,"rejectionReason":null,
+        }),
+        StatusCode::OK,
+    )
+    .await;
+    let attempt = Uuid::new_v4();
+    post(admin,path,json!({
+            "kind":"beginReceive", "epoch":epoch,"orderId":external,"attemptId":attempt,"quantity":2,
+        }),StatusCode::OK).await;
+    let block = Uuid::new_v4();
+    move |codes: Value| {
+        json!({
+            "kind":"saveBlock","epoch":epoch,"orderId":external,"attemptId":attempt,"blockId":block,"codes":codes,
+        })
+    }
+}
+
+#[tokio::test]
+async fn all_catalog_groups_have_order_rules_or_an_explicit_refusal() {
+    let admin = admin().await;
+    let product = shift_setup(&admin).await.product;
+    let groups: Vec<(i64, String)> =
+        sqlx::query_as("SELECT code,alias FROM chz_product_groups ORDER BY code")
+            .fetch_all(&admin.app.state.pool)
+            .await
+            .unwrap();
+    let mut templates = std::collections::BTreeSet::new();
+    let mut supported = 0;
+    for (code, group) in groups {
+        sqlx::query("UPDATE products SET chz_group_code=? WHERE id=?")
+            .bind(code)
+            .bind(&product)
+            .execute(&admin.app.state.pool)
+            .await
+            .unwrap();
+        let path = format!("{COLLECTION}/options/{product}");
+        if matches!(
+            group.as_str(),
+            "pharma" | "tobacco" | "otp" | "ncp" | "alcohol" | "furs" | "pharmaraw"
+        ) {
+            let (status, error) = admin.call("GET", &path, None).await;
+            assert_eq!(status, StatusCode::CONFLICT);
+            assert_eq!(
+                error["error"]["details"]["constraint"],
+                "unsupported_chz_group"
+            );
+            continue;
+        }
+        let options = get(&admin, &path).await;
+        assert_eq!(options["productGroup"], group);
+        supported += 1;
+        let selectable = options["paymentSelectable"].as_bool().unwrap();
+        for format in options["formats"].as_array().unwrap() {
+            let template = format["templateId"].as_u64().unwrap();
+            assert!(templates.insert(template));
+            let length = match template {
+                18 | 28 => 6,
+                8 | 36 | 37 | 72 | 73 => 19,
+                20
+                | 26
+                | 27
+                | 32
+                | 38
+                | 41
+                | 46..=49
+                | 55
+                | 57..=59
+                | 64..=66
+                | 68
+                | 75
+                | 77
+                | 83
+                | 86 => 5,
+                _ => 12,
+            };
+            assert_eq!(format["serialLength"], length, "{group}/{template}");
+            let id = Uuid::new_v4();
+            let mut request = draft(id, &product);
+            request["templateId"] = json!(template);
+            let numbers = [
+                format!("A{template:0width$}", width = length - 1),
+                format!("B{template:0width$}", width = length - 1),
+            ];
+            request["serialNumbers"] = json!(numbers);
+            request["paymentType"] = if selectable { Value::Null } else { json!(2) };
+            post(&admin, COLLECTION, request.clone(), StatusCode::BAD_REQUEST).await;
+            request["paymentType"] = if selectable { json!(2) } else { Value::Null };
+            let order = post(&admin, COLLECTION, request.clone(), StatusCode::OK).await;
+            assert_eq!(order["paymentType"], request["paymentType"]);
+            assert_eq!(order["templateId"], template);
+            assert_eq!(order["serialNumbers"], request["serialNumbers"]);
+            let path = format!("{COLLECTION}/{id}");
+            let save = start_two_code_receipt(&admin, &path, &order).await;
+            let tail = match template {
+                16
+                | 18
+                | 20
+                | 23
+                | 25
+                | 28
+                | 29
+                | 32
+                | 37..=41
+                | 43
+                | 45
+                | 47
+                | 49
+                | 53
+                | 55
+                | 57
+                | 59
+                | 60
+                | 62
+                | 64
+                | 66
+                | 68
+                | 70
+                | 72
+                | 75
+                | 77
+                | 81
+                | 83
+                | 86 => "93VXQI".into(),
+                _ => format!(
+                    "91ABCD\u{1d}92{}",
+                    "x".repeat(if template == 1 { 88 } else { 44 })
+                ),
+            };
+            let codes = numbers.map(|serial| format!("0104600682000013215{serial}\u{1d}{tail}"));
+            let response = post(&admin, &path, save(json!(codes)), StatusCode::OK).await;
+            assert_eq!(response["order"]["status"], "complete");
+            let due = match group.as_str() {
+                "lp" | "shoes" | "perfumery" | "tires" | "electronics" => {
+                    json!("2026-12-20T21:00:00Z")
+                }
+                "milk" => json!("2026-10-21T21:00:00Z"),
+                "beer" | "nabeer" | "chemistry" => json!("2026-11-20T21:00:00Z"),
+                _ if selectable => json!("2026-10-21T21:00:00Z"),
+                _ => Value::Null,
+            };
+            assert_eq!(response["order"]["reportDueAt"], due, "{group}/{template}");
+        }
+    }
+    assert_eq!(supported, 44);
+    assert_eq!(templates.len(), 71);
+}
+
+#[tokio::test]
+async fn long_serials_fit_a_single_supported_order() {
+    let admin = admin().await;
+    let product = shift_setup(&admin).await.product;
+    sqlx::query("UPDATE products SET chz_group_code=6 WHERE id=?")
+        .bind(&product)
+        .execute(&admin.app.state.pool)
+        .await
+        .unwrap();
+    let mut request = draft(Uuid::new_v4(), &product);
+    request["templateId"] = json!(8);
+    request["paymentType"] = Value::Null;
+    let quantity = markiro_proto::chz_orders::MAX_ORDER_CODES;
+    request["quantity"] = json!(quantity);
+    request["serialNumbers"] = json!((0..quantity)
+        .map(|i| format!("{i:019}"))
+        .collect::<Vec<_>>());
+    let (status, order) = admin.call("POST", COLLECTION, Some(request)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        order["serialNumbers"].as_array().unwrap().len(),
+        quantity as usize
+    );
+}
+
+#[tokio::test]
+async fn beer_unit_orders_validate_both_serial_modes_and_keep_the_application_deadline() {
+    let admin = admin().await;
+    let product = shift_setup(&admin).await.product;
+    sqlx::query("UPDATE products SET chz_group_code = 15, name = 'Сидр' WHERE id = ?")
+        .bind(&product)
+        .execute(&admin.app.state.pool)
+        .await
+        .unwrap();
+    let id = Uuid::new_v4();
+    let mut request = draft(id, &product);
+    request["serialNumbers"] = json!([]);
+    post(&admin, COLLECTION, request.clone(), StatusCode::BAD_REQUEST).await;
+    request["templateId"] = json!(18);
+    request["serialNumbers"] = json!(["ABC12", "ABC34"]);
+    post(&admin, COLLECTION, request.clone(), StatusCode::BAD_REQUEST).await;
+
+    for own in [true, false] {
+        let id = Uuid::new_v4();
+        let path = format!("{COLLECTION}/{id}");
+        request["id"] = json!(id);
+        request["serialNumbers"] = if own {
+            json!(["ABC123", "ABC345"])
+        } else {
+            json!([])
+        };
+        let order = post(&admin, COLLECTION, request.clone(), StatusCode::OK).await;
+        assert_eq!(order["templateId"], 18);
+        assert_eq!(order["paymentType"], 2);
+        assert_eq!(order["productGroup"], "beer");
+        let save = start_two_code_receipt(&admin, &path, &order).await;
+        let (one, two) = if own {
+            ("5ABC123", "5ABC345")
+        } else {
+            ("5XYZ123", "5XYZ345")
+        };
+        let raw = |serial: &str| format!("010460068200001321{serial}\u{1d}93VXQI");
+        for bad in [
+            RAW.to_string(),
+            raw("5ABC123456789"),
+            raw(two).replace("93VXQI", "91VXQI"),
+        ] {
+            post(
+                &admin,
+                &path,
+                save(json!([raw(one), bad])),
+                StatusCode::BAD_REQUEST,
+            )
+            .await;
+        }
+        if own {
+            post(
+                &admin,
+                &path,
+                save(json!([raw(one), raw("5ABC456")])),
+                StatusCode::BAD_REQUEST,
+            )
+            .await;
+        }
+        let saved = post(
+            &admin,
+            &path,
+            save(json!([raw(one), raw(two)])),
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(saved["order"]["status"], "complete");
+        assert_eq!(saved["order"]["reportDueAt"], "2026-11-20T21:00:00Z");
+        let page = get(&admin, &format!("{path}/codes?after=1")).await;
+        assert_eq!(page["codes"][0]["raw"], raw(two));
+        assert_eq!(page["codes"][0]["cis"], format!("010460068200001321{two}"));
+    }
 }
 
 #[tokio::test]

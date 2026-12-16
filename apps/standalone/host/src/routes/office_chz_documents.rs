@@ -86,7 +86,8 @@ WITH documents AS (
                ) THEN 'application'
                WHEN o.received_count < o.quantity AND o.expires_at IS NOT NULL THEN 'receive'
                WHEN o.received_count >= o.quantity AND o.payment_type = 1
-                   AND o.product_group IN ('milk','chemistry') THEN 'none'
+                   AND o.product_group IN ('milk','chemistry','beer','nabeer','antiseptic','bio','wheelchairs',
+                                           'water','petfood','conserve','vegetableoil','vetpharma','seafood','softdrinks') THEN 'none'
                ELSE 'unknown'
            END,
            o.buffer_status, o.received_count, o.quantity, NULL, NULL

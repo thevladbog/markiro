@@ -50,6 +50,23 @@ describe("СУЗ wire contract", () => {
     expect(dates.get("to")).toBe(new Date(2026, 11, 9).toISOString());
   });
 
+  it("distinguishes paid beer codes from missing application deadlines", () => {
+    const beer = chzOrderSchema.parse({
+      ...fixture.order,
+      productGroup: "beer",
+      templateId: 18,
+      paymentType: 1,
+      receivedCount: fixture.order.quantity,
+      reportDueAt: null,
+      status: "complete",
+    });
+    expect(chzOrderDeadline(beer)).toEqual({ kind: "none", expiresAt: null });
+    expect(chzOrderDeadline({ ...beer, paymentType: 2 })).toEqual({
+      kind: "unknown",
+      expiresAt: null,
+    });
+  });
+
   it("reports the earliest relevant deadline while only part of the order is stored", () => {
     expect(chzOrderDeadline(chzOrderSchema.parse(fixture.order))).toEqual({
       kind: "application",

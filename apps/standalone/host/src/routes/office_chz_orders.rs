@@ -3,6 +3,7 @@ pub mod printing;
 use std::collections::HashSet;
 
 use axum::{extract::State, Json};
+use markiro_proto::chz_orders::rules::{unit_rules, Verification};
 use markiro_proto::chz_orders::{
     BufferStatus, CodesPage, CodesRow, Event, Format, Options, Order, OrderStatus, ReceiptDeadline,
     ReleaseMethod, Reserve, Transition, MAX_BLOCK_CODES, MAX_ORDER_CODES,
@@ -20,7 +21,6 @@ use crate::db::begin_write;
 use crate::error::{ApiError, ApiJson, ApiPath, ApiQuery};
 use crate::server::AppState;
 
-const SERIAL_LENGTH: usize = 5;
 const PAGE_SIZE: u32 = 1_000;
 
 #[derive(sqlx::FromRow)]
@@ -110,12 +110,12 @@ async fn profile(conn: &mut SqliteConnection, id: Uuid) -> Result<Profile, ApiEr
         .await
         .map_err(ApiError::internal)?
         .ok_or_else(|| ApiError::not_found("no eligible product"))?;
-    // СУЗ 3.0 §§4.4.1.1.8, 4.4.1.1.26 and the UNIT template table in §5.3.1.
-    let formats = match group.as_deref() {
-        Some("milk") => &[(20, "Короткий код")][..],
-        Some("chemistry") => &[(46, "Полный код"), (47, "Короткий код")][..],
-        _ => return Err(conflict("unsupported_chz_group")),
-    };
+    let rules = group.as_deref().and_then(unit_rules).ok_or_else(|| {
+        ApiError::conflict(
+            "unsupported_chz_group",
+            "UNIT orders are unavailable for this product group",
+        )
+    })?;
     let participant_inn = inn
         .as_deref()
         .and_then(crate::inn::normalize)
@@ -126,16 +126,23 @@ async fn profile(conn: &mut SqliteConnection, id: Uuid) -> Result<Profile, ApiEr
         options: Options {
             product_id: id,
             gtin: crate::validate::gtin14("gtin", &gtin)?,
-            product_group: group.unwrap_or_default(),
+            product_group: rules.group.to_owned(),
             participant_inn,
-            formats: formats
+            payment_selectable: rules.payment_selectable,
+            formats: rules
+                .formats
                 .iter()
-                .map(|&(template_id, name)| Format {
-                    template_id,
-                    name: name.into(),
+                .map(|format| Format {
+                    template_id: format.id,
+                    name: match format.verification {
+                        Verification::Ai93 => "Короткий код",
+                        Verification::Ai91And92(_) => "Полный код",
+                    }
+                    .into(),
+                    serial_length: format.serial_length,
                 })
                 .collect(),
-            serial_length: SERIAL_LENGTH,
+            serial_length: rules.formats[0].serial_length,
         },
         product_name,
     })
@@ -164,7 +171,7 @@ struct OrderRow {
     quantity: u32,
     template_id: u32,
     release_method: String,
-    payment_type: u32,
+    payment_type: Option<u32>,
     serial_numbers: String,
     status: String,
     order_id: Option<String>,
@@ -284,17 +291,17 @@ fn validate_request(request: &Reserve, options: &Options) -> Result<(), ApiError
     if !(1..=MAX_ORDER_CODES).contains(&request.quantity) {
         return Err(ApiError::validation("quantity", "invalid code quantity"));
     }
-    if !options
+    let Some(format) = options
         .formats
         .iter()
-        .any(|format| format.template_id == request.template_id)
-    {
+        .find(|f| f.template_id == request.template_id)
+    else {
         return Err(ApiError::validation(
             "templateId",
             "template is unavailable for this product group",
         ));
-    }
-    if !matches!(request.payment_type, 1 | 2) {
+    };
+    if !unit_rules(&options.product_group).is_some_and(|r| r.allows_payment(request.payment_type)) {
         return Err(ApiError::validation("paymentType", "invalid payment type"));
     }
     let serials = &request.serial_numbers;
@@ -304,7 +311,7 @@ fn validate_request(request: &Reserve, options: &Options) -> Result<(), ApiError
     let mut unique = HashSet::with_capacity(serials.len().min(MAX_ORDER_CODES as usize));
     if serials.len() != request.quantity as usize
         || serials.iter().any(|serial| {
-            serial.len() != SERIAL_LENGTH
+            serial.len() != format.serial_length
                 || !serial.bytes().all(serial_char)
                 || !unique.insert(serial)
         })
@@ -1016,14 +1023,17 @@ fn validate_code<'a>(
     let prefix = cis.starts_with("01")
         && cis.get(2..16) == Some(order.gtin.as_str())
         && cis.get(16..18) == Some("21");
-    let serial_valid = serial.len() == SERIAL_LENGTH + 1
+    let format = unit_rules(&order.product_group)
+        .and_then(|rules| rules.format(order.template_id))
+        .ok_or_else(|| ApiError::validation("codes", "unknown order format"))?;
+    let serial_valid = serial.len() == format.serial_length + 1
         && serial.bytes().all(serial_char)
         && (serials.is_empty()
             || serial
                 .strip_prefix('5')
                 .is_some_and(|number| serials.contains(number)));
-    let tail_valid = match order.template_id {
-        20 => {
+    let tail_valid = match format.verification {
+        Verification::Ai93 if format.id == 20 => {
             crypto_segment(parts.next(), "93", 4)
                 && parts.next().is_none_or(|part| {
                     part.strip_prefix("3103").is_some_and(|weight| {
@@ -1031,9 +1041,10 @@ fn validate_code<'a>(
                     })
                 })
         }
-        46 => crypto_segment(parts.next(), "91", 4) && crypto_segment(parts.next(), "92", 44),
-        47 => crypto_segment(parts.next(), "93", 4),
-        _ => false,
+        Verification::Ai91And92(length) => {
+            crypto_segment(parts.next(), "91", 4) && crypto_segment(parts.next(), "92", length)
+        }
+        Verification::Ai93 => crypto_segment(parts.next(), "93", 4),
     };
     if !prefix || !serial_valid || !tail_valid || parts.next().is_some() {
         return Err(ApiError::validation(
@@ -1066,13 +1077,11 @@ async fn block_report_due_at(
     received_at: Option<&str>,
     now: OffsetDateTime,
 ) -> Result<Option<String>, ApiError> {
-    if order.payment_type != 2 {
+    if order.payment_type == Some(1) {
         return Ok(None);
     }
-    let days = match order.product_group.as_str() {
-        "milk" => 30,
-        "chemistry" => 60,
-        _ => return Ok(None),
+    let Some(days) = unit_rules(&order.product_group).and_then(|r| r.application_days) else {
+        return Ok(None);
     };
     let started_at: Option<String> = sqlx::query_scalar(
         "SELECT started_at FROM chz_order_receive_attempts WHERE order_local_id=? AND attempt_id=?",

@@ -13,6 +13,7 @@ import {
 } from "../../host/chz-aggregation.js";
 import type { OfficeShift } from "../../host/protocol.js";
 import { useOfficeQuery } from "../office-query.js";
+import { Contour } from "./Contour.js";
 import { useOfficeSession } from "../office-session.js";
 import { LoadError, PageLoading } from "../page-state.js";
 import "./chz.css";
@@ -43,12 +44,10 @@ function ReportStatus({
   const tone = status === "processed" ? "ok" : status === "submitted" ? "info" : "warn";
   return (
     <Alert tone={tone}>
-      {inactive
-        ? t("office.chz.otherReport", {
-            environment: t("office.chz." + environment),
-            status: t("office.chz.status." + status),
-          })
-        : t("office.chz.status." + status)}
+      <div className="chz-contour-row">
+        {inactive && <Contour environment={environment} />}
+        {t("office.chz.status." + status)}
+      </div>
       {report.documentId !== null && (
         <div>{t("office.chz.document", { id: report.documentId })}</div>
       )}
@@ -111,7 +110,6 @@ export function ChzAggregationDialog({
     ready && canSend && !unsupportedGroup && Boolean(view.participantInn && view.productGroup);
   const canContinue = ready && connection !== null && !busy;
   const levelLabel = t("office.chz." + level);
-  const environmentLabel = t("office.chz." + environment);
 
   async function run(next: Operation) {
     if (inFlight.current || connection === null) return;
@@ -248,7 +246,7 @@ export function ChzAggregationDialog({
                 {
                   id: "environment",
                   term: t("office.chz.environment"),
-                  description: environmentLabel,
+                  description: <Contour environment={environment} compact />,
                 },
                 {
                   id: "confirmInn",
@@ -301,7 +299,10 @@ export function ChzAggregationDialog({
                 </Link>
               </Alert>
             ) : (
-              <span>{t("office.chz.selectedEnvironment", { environment: environmentLabel })}</span>
+              <div className="chz-contour-row">
+                {t("office.chzDocuments.form.target")}
+                <Contour environment={environment} compact />
+              </div>
             )}
             {status.isPending && <PageLoading />}
             {status.isError && (

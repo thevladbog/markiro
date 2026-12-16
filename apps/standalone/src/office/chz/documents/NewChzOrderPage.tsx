@@ -15,6 +15,7 @@ import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate } from "react-router";
 
+import { HostError } from "../../../host/client.js";
 import { ChzError } from "../../../host/chz-aggregation.js";
 import type { ChzOrder, CreateChzOrder } from "../../../host/chz-documents.js";
 import type { OfficeProduct } from "../../../host/protocol.js";
@@ -26,7 +27,12 @@ import { LoadError } from "../../page-state.js";
 import { groupLabel } from "../../products/product-list.js";
 import { activeFirstByName } from "../../records.js";
 import { CatalogStatus } from "../CatalogStatus.js";
-import { orderErrorText, readChzOrderConnection, useChzConnectionKey } from "../connection.js";
+import {
+  chzErrorCode,
+  orderErrorText,
+  readChzOrderConnection,
+  useChzConnectionKey,
+} from "../connection.js";
 import { orderFormat, serialNumbers } from "./model.js";
 import {
   Contour,
@@ -41,6 +47,13 @@ const MAX_ORDER_QUANTITY = 150_000;
 const RELEASE_METHODS = ["PRODUCTION", "IMPORT"] as const;
 const PAYMENT_TYPES = ["1", "2"] as const;
 const SERIAL_MODES = ["operator", "own"] as const;
+
+function unsupportedGroupHint(code: number) {
+  if ([3, 12, 16].includes(code)) return "office.chzDocuments.form.tobaccoOrder";
+  if (code === 7) return "office.chzDocuments.form.pharmaOrder";
+  if ([11, 14, 38].includes(code)) return "office.chzDocuments.form.checkGroup";
+  return "office.chzDocuments.form.checkHost";
+}
 
 interface ReviewedOrder {
   request: CreateChzOrder;
@@ -66,7 +79,7 @@ export function NewChzOrderPage() {
   const [productId, selectProduct] = useState<string>();
   const [quantityText, setQuantity] = useState("");
   const [releaseMethod, setReleaseMethod] = useState<CreateChzOrder["releaseMethod"]>("PRODUCTION");
-  const [paymentType, setPaymentType] = useState<(typeof PAYMENT_TYPES)[number]>("1");
+  const [paymentType, setPaymentType] = useState<(typeof PAYMENT_TYPES)[number]>("2");
   const [serialMode, setSerialMode] = useState<(typeof SERIAL_MODES)[number]>("operator");
   const [ownSerials, setOwnSerials] = useState("");
   const [selectedFormat, setFormat] = useState<string>("");
@@ -78,7 +91,7 @@ export function NewChzOrderPage() {
   );
   const product = availableProducts.find((item) => item.id === productId);
   const options = useOfficeQuery(
-    ["office", "chz-order-options", productId],
+    ["office", "chz-order-options", productId, product?.chzProductGroupCode, product?.gtin14],
     (api, token) => api.getChzOrderOptions(token, productId ?? ""),
     { enabled: product !== undefined && product.chzProductGroupCode !== null },
   );
@@ -88,15 +101,23 @@ export function NewChzOrderPage() {
   const quantityDigits = quantityText.replace(/[\u0020\u00a0\u202f]/gu, "");
   const quantity = /^\d+$/u.test(quantityDigits) ? Number(quantityDigits) : 0;
   const validQuantity = quantity > 0 && quantity <= MAX_ORDER_QUANTITY;
-  const serialLength = rules?.serialLength ?? 0;
+  const chosenFormat = formats.find((option) => option.templateId === templateId);
+  const serialLength =
+    chosenFormat === undefined ? 0 : (chosenFormat.serialLength ?? rules?.serialLength ?? 0);
+  const paymentSelectable = rules?.paymentSelectable !== false;
+  const optionsError = options.error instanceof HostError ? options.error : null;
+  const unsupported = chzErrorCode(options.error) === "unsupported_chz_group";
+  const groupCode = product?.chzProductGroupCode;
   const serials =
     serialMode === "own" ? serialNumbers(ownSerials, quantity, serialLength) : { numbers: [] };
-  const error = "error" in serials ? serials.error : undefined;
+  const error = serialLength > 0 && "error" in serials ? serials.error : undefined;
   const formatHint =
     templateId === 46 || templateId === 47
       ? t(`office.chzDocuments.form.formatHint.${templateId}`)
       : undefined;
   const participantInn = rules?.participantInn ?? null;
+  const missingInn =
+    optionsError?.field === "participantInn" || (rules !== undefined && !participantInn);
   const orderReady =
     connection !== null &&
     product !== undefined &&
@@ -118,7 +139,6 @@ export function NewChzOrderPage() {
   function openReview() {
     if (!orderReady || !("numbers" in serials) || templateId === undefined) return;
     setSaveError(undefined);
-    const format = formats.find((option) => option.templateId === templateId);
     setReview({
       request: {
         id: crypto.randomUUID(),
@@ -128,14 +148,15 @@ export function NewChzOrderPage() {
         quantity,
         templateId,
         releaseMethod,
-        paymentType: paymentType === "1" ? 1 : 2,
+        paymentType: !paymentSelectable ? null : paymentType === "1" ? 1 : 2,
         serialNumbers: serials.numbers,
       },
       productName: product.name,
       gtin: rules.gtin,
       productGroup: rules.productGroup,
       participantInn: rules.participantInn,
-      formatName: formats.length > 1 && format !== undefined ? formatLabel(format) : undefined,
+      formatName:
+        formats.length > 1 && chosenFormat !== undefined ? formatLabel(chosenFormat) : undefined,
     });
   }
 
@@ -146,14 +167,20 @@ export function NewChzOrderPage() {
     try {
       order = await session.call((token) => session.api.createChzOrder(token, review.request));
     } catch (failure) {
-      setSaveError(orderErrorText(t, failure));
+      setSaveError(
+        chzErrorCode(failure) === "unsupported_chz_group"
+          ? t("office.chzDocuments.form.unsupportedGroup")
+          : orderErrorText(t, failure),
+      );
       return;
     }
     let outcome: { submitNotice?: string; remoteOrderId?: string } = {};
     if (
       order.gtin !== review.gtin ||
       order.participantInn !== review.participantInn ||
-      order.productGroup !== review.productGroup
+      order.productGroup !== review.productGroup ||
+      order.templateId !== review.request.templateId ||
+      order.paymentType !== review.request.paymentType
     ) {
       outcome = { submitNotice: t("office.chzDocuments.error.reviewChanged") };
     } else if (order.status === "reserved") {
@@ -256,13 +283,26 @@ export function NewChzOrderPage() {
                   </Link>
                 </Alert>
               )}
-              {options.isError && product?.chzProductGroupCode != null && (
-                <LoadError error={options.error} onRetry={() => void options.refetch()} />
-              )}
+              {options.isError &&
+                product !== undefined &&
+                groupCode != null &&
+                !missingInn &&
+                (unsupported ? (
+                  <Alert tone="warn" title={t("office.chzDocuments.form.unsupportedGroup")}>
+                    {t(unsupportedGroupHint(groupCode))}{" "}
+                    <Link to={`/products?product=${encodeURIComponent(product.id)}`}>
+                      {t("office.chzDocuments.openProduct")}
+                    </Link>
+                  </Alert>
+                ) : optionsError?.code === "conflict" ? (
+                  <Alert tone="error">{t("office.chzDocuments.form.optionsConflict")}</Alert>
+                ) : (
+                  <LoadError error={options.error} onRetry={() => void options.refetch()} />
+                ))}
               {rules !== undefined && formats.length === 0 && (
                 <Alert tone="warn">{t("office.chzDocuments.form.noFormatRule")}</Alert>
               )}
-              {rules !== undefined && !participantInn && (
+              {missingInn && (
                 <Alert tone="warn">
                   {t("office.chzDocuments.form.missingInn")}{" "}
                   <Link to="/org">{t("office.chzDocuments.openOrg")}</Link>
@@ -308,15 +348,17 @@ export function NewChzOrderPage() {
                   }))}
                   onValueChange={(value) => setSerialMode(value)}
                 />
-                <Select
-                  label={t("office.chzDocuments.form.payment")}
-                  value={paymentType}
-                  options={PAYMENT_TYPES.map((value) => ({
-                    value,
-                    label: t(`office.chzDocuments.payment.${value}`),
-                  }))}
-                  onValueChange={(value) => setPaymentType(value)}
-                />
+                {paymentSelectable && !unsupported && (
+                  <Select
+                    label={t("office.chzDocuments.form.payment")}
+                    value={paymentType}
+                    options={PAYMENT_TYPES.map((value) => ({
+                      value,
+                      label: t(`office.chzDocuments.payment.${value}`),
+                    }))}
+                    onValueChange={(value) => setPaymentType(value)}
+                  />
+                )}
                 {formats.length > 1 && (
                   <Combobox
                     label={t("office.chzDocuments.form.format")}
@@ -335,7 +377,12 @@ export function NewChzOrderPage() {
                               `office.chzDocuments.form.formatHint.${format.templateId}`,
                             ),
                           }
-                        : {}),
+                        : {
+                            description: t("office.chzDocuments.form.formatDetails", {
+                              id: format.templateId,
+                              length: format.serialLength ?? rules?.serialLength,
+                            }),
+                          }),
                     }))}
                   />
                 )}
@@ -357,7 +404,11 @@ export function NewChzOrderPage() {
                           length: serialLength,
                         })
                       : serialLength === 0
-                        ? t("office.chzDocuments.form.chooseProductForSerials")
+                        ? t(
+                            formats.length > 1
+                              ? "office.chzDocuments.form.chooseFormatForSerials"
+                              : "office.chzDocuments.form.chooseProductForSerials",
+                          )
                         : t("office.chzDocuments.form.ownSerialsHint", { length: serialLength })}
                   </p>
                 </div>
@@ -396,6 +447,19 @@ export function NewChzOrderPage() {
                 <Link to="/chz">{t("office.chzDocuments.form.changeContour")}</Link>
               )}
             </div>
+            {rules !== undefined && (!paymentSelectable || paymentType === "2") && (
+              <div className="chz-documents__form-block">
+                <p className="chz-documents__summary-text">
+                  {t(
+                    !paymentSelectable
+                      ? "office.chzDocuments.form.noPaymentChoice"
+                      : rules.productGroup === "chemistry"
+                        ? "office.chzDocuments.form.applicationReport"
+                        : "office.chzDocuments.form.externalApplicationReport",
+                  )}
+                </p>
+              </div>
+            )}
           </Card>
         </div>
         <div className="chz-documents__footer">
@@ -473,7 +537,10 @@ export function NewChzOrderPage() {
               {
                 id: "payment",
                 term: t("office.chzDocuments.form.payment"),
-                description: t(`office.chzDocuments.payment.${review.request.paymentType}`),
+                description:
+                  review.request.paymentType === null
+                    ? t("office.chzDocuments.form.noPaymentChoice")
+                    : t(`office.chzDocuments.payment.${review.request.paymentType}`),
               },
             ]}
           />

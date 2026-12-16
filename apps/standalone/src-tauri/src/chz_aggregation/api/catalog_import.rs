@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use super::ChzClient;
 
 // Limit the amount of preview data returned to the webview in one call.
-// Each True API request is still limited to 25 GTINs.
+// Each NK request is limited to 25 GTINs. product/info accepts up to 1000.
 const MAX_SELECTION: usize = 250;
 const REQUEST_SIZE: usize = 25;
 
@@ -91,11 +91,83 @@ impl ChzClient {
                     for gtin in &gtins[results.len()..] {
                         results.push(json!({"gtin":gtin,"issue":"notLoaded","reason":reason}));
                     }
-                    break;
+                    return Ok(results);
                 }
             }
         }
+        self.complete_groups(token, &mut results).await;
         Ok(results)
+    }
+
+    // True API §5.6.1 returns the group for a specific GTIN, but only for
+    // goods ready for both marking and turnover. A failure of this optional
+    // lookup must not discard the National Catalogue cards already found.
+    async fn complete_groups(&self, token: &str, results: &mut [Value]) {
+        let mut pending = HashMap::new();
+        let mut gtins = Vec::new();
+        for row in results {
+            let Some(card) = row.get("card") else {
+                continue;
+            };
+            if !card["group"].is_null()
+                || card["canIssue"] == false
+                || card["canIntroduce"] == false
+            {
+                continue;
+            }
+            let Some(gtin) = row["gtin"].as_str() else {
+                continue;
+            };
+            gtins.push(gtin.to_owned());
+            pending.insert(gtin.to_owned(), row);
+        }
+        if gtins.is_empty() {
+            return;
+        }
+        let Ok(response) = self
+            .http
+            .post(format!("{}/api/v4/true-api/product/info", self.origin))
+            .bearer_auth(token)
+            .json(&json!({"gtins":gtins}))
+            .send()
+            .await
+        else {
+            return;
+        };
+        if response.status().as_u16() != 200 {
+            return;
+        }
+        let Ok(bytes) = bounded(response, 16 * 1024 * 1024).await else {
+            return;
+        };
+        let Ok(reply) = serde_json::from_slice::<Value>(&bytes) else {
+            return;
+        };
+        let products = items(&reply, "results");
+        if products.len() > gtins.len()
+            || !reply["errorCode"].is_null()
+            || !reply["errorMessage"].is_null()
+        {
+            return;
+        }
+        for (gtin, row) in pending {
+            let mut matching = products.iter().filter(|p| p["gtin"] == gtin);
+            let Some(product) = matching.next() else {
+                continue;
+            };
+            if matching.next().is_some()
+                || product["goodMarkFlag"] == false
+                || product["goodTurnFlag"] == false
+            {
+                continue;
+            }
+            if let Some(id) = product["productGroupId"]
+                .as_u64()
+                .filter(|id| (1..=u32::MAX as u64).contains(id))
+            {
+                row["card"]["group"] = json!(id);
+            }
+        }
     }
 
     async fn lookup_batch(
@@ -198,7 +270,12 @@ fn group_index(rows: &[Value]) -> GroupIndex {
         let Some(id) = row["cat_id"].as_u64() else {
             continue;
         };
-        let codes = if row["category_active"] == true {
+        // §10.7 makes the activity flag optional. An explicitly inactive
+        // or malformed category cannot supply a marking group.
+        let codes = if row
+            .get("category_active")
+            .is_none_or(|active| active == true)
+        {
             items(row, "gismt_codes")
                 .iter()
                 .map(Value::as_u64)
@@ -351,6 +428,93 @@ pub(crate) async fn photo(raw: &str) -> Result<Value, &'static str> {
 mod tests {
     use super::*;
     #[tokio::test]
+    async fn catalog_import_resolves_missing_groups_by_exact_gtin_once_for_the_selection() {
+        use wiremock::{
+            matchers::{body_json, header, method, path},
+            Mock, MockServer, ResponseTemplate,
+        };
+        let server = MockServer::start().await;
+        let gtins: Vec<_> = (1..=7).map(|i| format!("{i:014}")).collect();
+        let rows: Vec<_> = gtins
+            .iter()
+            .enumerate()
+            .map(|(i, gtin)| {
+                json!({
+                    "identified_by":[{"type":"gtin", "value":gtin}],
+                    "good_name":"Из каталога", "good_status":"published",
+                    "good_mark_flag":true,"good_turn_flag":i!=5,
+                    "categories":[{"cat_id":i+1}]
+                })
+            })
+            .collect();
+        Mock::given(path("/api/v3/true-api/nk/feed-product"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"result":rows})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(path("/api/v3/true-api/nk/categories"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"result":[
+                {"cat_id":1,"category_active":true,"gismt_codes":[8,15]},
+                {"cat_id":2,"gismt_codes":[13]},
+                {"cat_id":3,"category_active":true,"gismt_codes":[8]},
+                {"cat_id":4,"category_active":false,"gismt_codes":[35]}
+            ]})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/v4/true-api/product/info"))
+            .and(header("Authorization", "Bearer synthetic"))
+            .and(body_json(
+                json!({"gtins":[gtins[0],gtins[3],gtins[4],gtins[6]]}),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"results":[
+                {"gtin":gtins[4],"productGroupId":13},
+                {"gtin":gtins[0],"productGroupId":15,"name":"Другое название"},
+                {"gtin":gtins[4],"productGroupId":8},
+                {"gtin":"00000000000099","productGroupId":35}
+            ]})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let client = ChzClient::at_origin(&server.uri()).unwrap();
+        let rows = client.import_cards("synthetic", &gtins).await.unwrap();
+        assert_eq!(rows[0]["card"]["group"], 15);
+        assert_eq!(rows[0]["card"]["name"], "Из каталога");
+        assert_eq!(rows[1]["card"]["group"], 13);
+        assert_eq!(rows[2]["card"]["group"], 8);
+        for row in &rows[3..] {
+            assert!(row["card"]["group"].is_null());
+        }
+    }
+
+    #[tokio::test]
+    async fn catalog_import_keeps_the_card_if_group_lookup_is_unavailable() {
+        use wiremock::{matchers::path, Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        let gtin = "04600682000013";
+        Mock::given(path("/api/v3/true-api/nk/feed-product"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"result":[{
+                "identified_by":[{"type":"gtin","value":gtin}], "good_name":"Кефир"
+            }]})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(path("/api/v4/true-api/product/info"))
+            .respond_with(ResponseTemplate::new(429))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let client = ChzClient::at_origin(&server.uri()).unwrap();
+        let rows = client
+            .import_cards("synthetic", &[gtin.to_owned()])
+            .await
+            .unwrap();
+        assert_eq!(rows[0]["card"]["name"], "Кефир");
+        assert!(rows[0]["card"]["group"].is_null());
+    }
+
+    #[tokio::test]
     async fn catalog_import_splits_one_authorized_selection_and_keeps_completed_batches() {
         use wiremock::{
             matchers::{header, path, query_param},
@@ -382,6 +546,11 @@ mod tests {
             .mount(&server)
             .await;
         let client = ChzClient::at_origin(&server.uri()).unwrap();
+        Mock::given(path("/api/v4/true-api/product/info"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(0)
+            .mount(&server)
+            .await;
         let result = client.import_cards("synthetic", &gtins).await.unwrap();
         assert_eq!(result.len(), 26);
         assert!(result[..25]

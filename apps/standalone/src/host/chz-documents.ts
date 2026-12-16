@@ -116,13 +116,22 @@ export const chzOrderOptionsSchema = z.object({
   gtin: z.string(),
   productGroup: z.string(),
   participantInn: z.string(),
-  formats: z.array(z.object({ templateId: z.number().int(), name: z.string() })),
+  // Hosts predating multi-length groups only return the top-level length.
+  formats: z.array(
+    z.object({
+      templateId: z.number().int().positive(),
+      name: z.string(),
+      serialLength: z.number().int().positive().optional(),
+    }),
+  ),
+  paymentSelectable: z.boolean().optional(),
   serialLength: count,
 });
 export type ChzOrderOptions = z.infer<typeof chzOrderOptionsSchema>;
 
 const releaseMethod = z.enum(["PRODUCTION", "IMPORT"]);
-const paymentType = z.union([z.literal(1), z.literal(2)]);
+// null means the UNIT order has no paymentType field in СУЗ.
+const paymentType = z.union([z.literal(1), z.literal(2)]).nullable();
 export const chzOrderParameters = z.object({
   id: z.uuid(),
   productId: z.uuid(),
@@ -190,7 +199,22 @@ export function chzOrderDeadline(order: ChzOrder): {
   if (
     !canReceive &&
     order.paymentType === 1 &&
-    ["milk", "chemistry"].includes(order.productGroup)
+    [
+      "milk",
+      "chemistry",
+      "beer",
+      "nabeer",
+      "antiseptic",
+      "bio",
+      "wheelchairs",
+      "water",
+      "petfood",
+      "conserve",
+      "vegetableoil",
+      "vetpharma",
+      "seafood",
+      "softdrinks",
+    ].includes(order.productGroup)
   ) {
     return { kind: "none", expiresAt: null };
   }

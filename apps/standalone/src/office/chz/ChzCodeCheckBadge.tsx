@@ -8,6 +8,7 @@ import { Badge, Button } from "@markiro/ui";
 
 import type { OfficeShift } from "../../host/protocol.js";
 import { useOfficeMutation } from "../office-query.js";
+import { Contour } from "./Contour.js";
 import { useOfficeSession } from "../office-session.js";
 import { chzErrorCode, readChzConnection, useChzConnectionKey } from "./connection.js";
 import { chzProblemsHref, codeCheckQueryKey, useChzCodeCheckSummaries } from "./code-checks.js";
@@ -155,7 +156,7 @@ export function ChzCodeCheckBadge({
           >
             <strong>{t("office.chz.codeCheck.title")}</strong>
             <div className="chz-check-details" aria-live="polite">
-              <span>{t(`office.chz.${environment}`)}</span>
+              <Contour environment={environment} />
               <span>
                 {t(`office.chz.codeCheck.detail.${isError ? "unavailable" : state}`, {
                   total: summary?.total ?? 0,

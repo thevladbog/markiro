@@ -386,7 +386,14 @@ mod tests {
     async fn the_parser_agrees_with_real_files_of_a_scratch_database() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("host.db");
-        let writer = markiro_host::db::open(&path).await.unwrap();
+        // Use the host's SQLite settings on an empty scratch database. Migrations
+        // alone can bring the log close enough to an auto-checkpoint to restart
+        // it in the middle of the sample.
+        let writer = sqlx::SqlitePool::connect_with(
+            markiro_host::db::options(&path).create_if_missing(true),
+        )
+        .await
+        .unwrap();
         sqlx::query("CREATE TABLE IF NOT EXISTS scratch_wal (id INTEGER PRIMARY KEY, v BLOB)")
             .execute(&writer)
             .await
