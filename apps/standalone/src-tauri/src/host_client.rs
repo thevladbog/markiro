@@ -177,7 +177,10 @@ impl PinnedClient {
         if credentials.office_token.is_some()
             && (route == "/v1/office/chz-orders" || route.starts_with("/v1/office/chz-orders/"))
         {
-            request = request.header(markiro_proto::chz_orders::NULLABLE_PAYMENT_HEADER, "1");
+            request = request.header(
+                markiro_proto::chz_orders::ORDER_SCHEMA_HEADER,
+                markiro_proto::chz_orders::ORDER_SCHEMA_V2,
+            );
         }
         if let Some(limit) = limit {
             request = request.timeout(limit);
@@ -615,7 +618,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn office_advertises_nullable_payment_only_on_order_requests() {
+    async fn office_advertises_v2_only_on_order_requests() {
         use wiremock::{matchers::method, Mock, MockServer, ResponseTemplate};
         let server = MockServer::start().await;
         Mock::given(method("GET"))
@@ -648,14 +651,11 @@ mod tests {
         let requests = server.received_requests().await.unwrap();
         assert_eq!(requests.len(), 4);
         for req in &requests[..3] {
-            assert_eq!(
-                req.headers.get("x-markiro-chz-nullable-payment").unwrap(),
-                "1"
-            );
+            assert_eq!(req.headers.get("x-markiro-chz-order-schema").unwrap(), "2");
         }
         assert!(!requests[3]
             .headers
-            .contains_key("x-markiro-chz-nullable-payment"));
+            .contains_key("x-markiro-chz-order-schema"));
     }
 
     #[test]

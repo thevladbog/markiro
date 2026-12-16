@@ -152,28 +152,33 @@ async fn profile(conn: &mut SqliteConnection, id: Uuid) -> Result<Profile, ApiEr
     })
 }
 
-// The office schema predating this capability requires a numeric paymentType.
-// Refuse incompatible operations before mutation, including retries, without
-// locking older stations out of unrelated work on the same host.
-fn check_payment_compatibility(
-    headers: &HeaderMap,
-    has_payment_type: bool,
-) -> Result<(), ApiError> {
-    if has_payment_type
+// V1 offices require a numeric paymentType and only read the top-level
+// serialLength. Don't expose a partial format list or silently choose one.
+fn check_options_compatibility(headers: &HeaderMap, options: &Options) -> Result<(), ApiError> {
+    let v1_compatible = options.payment_selectable
+        && options
+            .formats
+            .iter()
+            .all(|format| format.serial_length == options.serial_length);
+    check_order_schema(headers, v1_compatible)
+}
+
+// Existing orders store the chosen format. Numeric orders stay readable even
+// when creating a new order in the same group requires an updated office.
+fn check_order_schema(headers: &HeaderMap, v1_compatible: bool) -> Result<(), ApiError> {
+    if v1_compatible
         || headers
-            .get(markiro_proto::chz_orders::NULLABLE_PAYMENT_HEADER)
-            .is_some_and(|value| value == "1")
+            .get(markiro_proto::chz_orders::ORDER_SCHEMA_HEADER)
+            .is_some_and(|value| value == markiro_proto::chz_orders::ORDER_SCHEMA_V2)
     {
         return Ok(());
     }
     Err(ApiError::new(
         StatusCode::BAD_REQUEST,
         markiro_proto::codes::PROTOCOL_UNSUPPORTED,
-        "Update the office application to work with orders without a payment type",
+        "Update the office application to use this code order format",
     )
-    .with_details(
-        json!({"requiredCapability":"chz-orders-nullable-payment", "updateRequired":true}),
-    ))
+    .with_details(json!({"requiredCapability":"chz-orders-v2", "updateRequired":true})))
 }
 
 pub async fn options(
@@ -185,7 +190,7 @@ pub async fn options(
     context.require_admin()?;
     let mut conn = state.pool.acquire().await.map_err(ApiError::internal)?;
     let options = profile(&mut conn, id).await?.options;
-    check_payment_compatibility(&headers, options.payment_selectable)?;
+    check_options_compatibility(&headers, &options)?;
     Ok(Json(options))
 }
 
@@ -308,7 +313,7 @@ pub async fn get(
     let mut tx = state.pool.begin().await.map_err(ApiError::internal)?;
     let site = Site::read(&mut tx).await?;
     let (order, _) = read(&mut tx, &id.to_string(), &site).await?;
-    check_payment_compatibility(&headers, order.payment_type.is_some())?;
+    check_order_schema(&headers, order.payment_type.is_some())?;
     Ok(Json(order))
 }
 
@@ -383,12 +388,12 @@ pub async fn reserve(
         {
             return Err(conflict("chz_order_request"));
         }
-        check_payment_compatibility(&headers, existing.payment_type.is_some())?;
+        check_order_schema(&headers, existing.payment_type.is_some())?;
         return Ok(Json(view(&mut tx, existing, &site).await?));
     }
     site.require_writable(&mut tx).await?;
     let profile = profile(&mut tx, request.product_id).await?;
-    check_payment_compatibility(&headers, profile.options.payment_selectable)?;
+    check_options_compatibility(&headers, &profile.options)?;
     validate_request(&request, &profile.options)?;
     let at = format_timestamp(state.clock.now());
     sqlx::query(
@@ -439,7 +444,7 @@ pub async fn cancel_reserve(
     let site = Site::read(&mut tx).await?;
     let id = id.to_string();
     let (order, restored) = read(&mut tx, &id, &site).await?;
-    check_payment_compatibility(&headers, order.payment_type.is_some())?;
+    check_order_schema(&headers, order.payment_type.is_some())?;
     if order.status == OrderStatus::Cancelled {
         return Ok(Json(order));
     }
@@ -536,7 +541,7 @@ pub async fn transition(
     site.require_writable(&mut tx).await?;
     let id = id.to_string();
     let (mut order, restored) = read(&mut tx, &id, &site).await?;
-    check_payment_compatibility(&headers, order.payment_type.is_some())?;
+    check_order_schema(&headers, order.payment_type.is_some())?;
     let now = state.clock.now();
     let change = apply(&mut tx, &site, &id, &order, restored, event, now).await?;
     if let Some((event, outcome, details)) = change.audit {

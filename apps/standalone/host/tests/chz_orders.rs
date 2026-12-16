@@ -32,7 +32,7 @@ async fn current_office(
     body: Option<Value>,
 ) -> (StatusCode, Value) {
     let builder = support::app::with_session(request(method, path), &admin.key, &admin.token)
-        .header("x-markiro-chz-nullable-payment", "1");
+        .header("x-markiro-chz-order-schema", "2");
     let request = match body {
         Some(body) => support::app::json(builder, body),
         None => empty(builder),
@@ -97,6 +97,58 @@ async fn legacy_offices_read_numeric_orders_but_must_update_before_using_nullabl
         current_office(&admin, "DELETE", &path, None).await.0,
         StatusCode::OK
     );
+}
+
+#[tokio::test]
+async fn legacy_offices_cannot_order_formats_with_different_serial_lengths() {
+    let admin = admin().await;
+    let product = shift_setup(&admin).await.product;
+    let options = format!("{COLLECTION}/options/{product}");
+    for (group, template) in [("sweets", 67), ("meat", 74), ("toys", 34)] {
+        sqlx::query("UPDATE products SET chz_group_code=(SELECT code FROM chz_product_groups WHERE alias=?) WHERE id=?")
+            .bind(group).bind(&product).execute(&admin.app.state.pool).await.unwrap();
+        let id = Uuid::new_v4();
+        let mut body = draft(id, &product);
+        body["templateId"] = json!(template);
+        body["serialNumbers"] = json!(["ABC123456789", "DEF123456789"]);
+        for (status, response) in [
+            admin.call("GET", &options, None).await,
+            admin.call("POST", COLLECTION, Some(body.clone())).await,
+        ] {
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{group}");
+            assert_eq!(response["error"]["code"], "protocol_unsupported");
+            assert_eq!(response["error"]["details"]["updateRequired"], true);
+        }
+        let path = format!("{COLLECTION}/{id}");
+        assert_eq!(
+            admin.call("GET", &path, None).await.0,
+            StatusCode::NOT_FOUND
+        );
+        let formats = get(&admin, &options).await["formats"].clone();
+        let lengths: std::collections::BTreeSet<_> = formats
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["serialLength"].as_u64().unwrap())
+            .collect();
+        assert_eq!(lengths, std::collections::BTreeSet::from([5, 12]));
+        let order = post(&admin, COLLECTION, body, StatusCode::OK).await;
+        assert_eq!(
+            admin.call("GET", &path, None).await,
+            (StatusCode::OK, order)
+        );
+        assert_eq!(admin.call("DELETE", &path, None).await.0, StatusCode::OK);
+    }
+    // A choice of templates is safe when they all use the same length.
+    sqlx::query("UPDATE products SET chz_group_code=35 WHERE id=?")
+        .bind(&product)
+        .execute(&admin.app.state.pool)
+        .await
+        .unwrap();
+    let (status, reply) = admin.call("GET", &options, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(reply["formats"].as_array().unwrap().len(), 2);
+    assert_eq!(reply["serialLength"], 5);
 }
 
 #[tokio::test]
