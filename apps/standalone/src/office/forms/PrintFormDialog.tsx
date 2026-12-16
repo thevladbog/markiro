@@ -326,7 +326,9 @@ export function PrintFormDialog({
         formTarget(target, shift.id),
       );
       refreshFiles();
-      if (alive.current) setHostCopy(kept === null ? null : t(kept));
+      // The host may have kept a copy while the user was closing the dialog.
+      if (!alive.current) return;
+      setHostCopy(kept === null ? null : t(kept));
       if (how === "print") {
         try {
           await print(html);

@@ -15,6 +15,7 @@ import {
 } from "../src/host/protocol.js";
 import { OfficeFilesError } from "../src/office/exports/office-files.js";
 import type { PrintForm } from "../src/office/forms/form-printer-context.js";
+import * as printForm from "../src/office/forms/print-form.js";
 import { renderForm } from "../src/office/forms/render-form.js";
 import { ORG_PROFILE, renderOffice, type FakeOfficeSession } from "./support/office.js";
 import { fakeOfficeFiles, type FakeOfficeFiles } from "./support/office-files.js";
@@ -974,20 +975,52 @@ describe("the rest of the dialog's guards (plan О-Ф)", () => {
     const print = vi.fn<PrintForm>();
     const files = fakeOfficeFiles();
     await openCard(formSession(SHIFT), SHIFT, print, files);
+    // Hold each progress frame until the dialog closes, even on a busy runner.
+    const drawing = deferred<void>();
+    const saving = deferred<void>();
+    const paint = vi.spyOn(printForm, "paint");
+    try {
+      paint.mockReturnValueOnce(drawing.promise);
+      fireEvent.click(await formButton(BOX_FORM));
+      let dialog = await readyDialog(BOX_FORM);
+      fireEvent.click(within(dialog).getByRole("button", { name: "Печать" }));
+      await within(dialog).findByText("Рисуем форму…");
+      closeDialog(dialog);
+      await act(async () => drawing.resolve(undefined));
+      expect(print).not.toHaveBeenCalled();
+
+      paint.mockResolvedValueOnce(undefined).mockReturnValueOnce(saving.promise);
+      fireEvent.click(screen.getByRole("button", { name: BOX_FORM }));
+      dialog = await readyDialog(BOX_FORM);
+      fireEvent.click(within(dialog).getByRole("button", { name: "Открыть в браузере" }));
+      await within(dialog).findByText("Сохраняем форму и открываем браузер…");
+      closeDialog(dialog);
+      await act(async () => saving.resolve(undefined));
+      expect(files.save).not.toHaveBeenCalled();
+      expect(files.openFile).not.toHaveBeenCalled();
+    } finally {
+      paint.mockRestore();
+    }
+  });
+
+  it("does not print if the dialog closed while the host was keeping the form", async () => {
+    const session = formSession(SHIFT);
+    const saved = deferred<void>();
+    session.api.beginExportFile.mockImplementationOnce(async (_token, begin) => {
+      await saved.promise;
+      return { id: begin.id, chunkCount: 1, receivedChunks: 1, ready: true };
+    });
+    const print = vi.fn<PrintForm>();
+    await openCard(session, SHIFT, print, fakeOfficeFiles());
     fireEvent.click(await formButton(BOX_FORM));
-    let dialog = await readyDialog(BOX_FORM);
+    const dialog = await readyDialog(BOX_FORM);
     fireEvent.click(within(dialog).getByRole("button", { name: "Печать" }));
-    await within(dialog).findByText("Рисуем форму…");
-    closeDialog(dialog);
-    await afterPaint();
+    await waitFor(() => expect(session.api.beginExportFile).toHaveBeenCalledTimes(1));
     expect(print).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: BOX_FORM }));
-    dialog = await readyDialog(BOX_FORM);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Открыть в браузере" }));
-    await within(dialog).findByText("Сохраняем форму и открываем браузер…");
     closeDialog(dialog);
-    await afterPaint();
-    expect(files.save).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog", { name: BOX_FORM })).toBeNull();
+    await act(async () => saved.resolve(undefined));
+    expect(print).not.toHaveBeenCalled();
   });
 
   it("prints the shift's placards on the paper chosen, or saves them for the browser in a folder of their own", async () => {
