@@ -15,13 +15,13 @@ describe("WorkScreen · labels scanned in packing order", () => {
     const work = renderWork(at);
     await work.scanner.listening();
     await work.settled();
-    await work.press("К смене");
+    await work.press("Показатели смены");
     expect(work.view.container.querySelector(".label-panel--verify")).toBeNull();
     await work.scan(km("Z1"));
     await work.settled();
     await work.press("Сканируйте SSCC короба");
     expect(work.view.container.querySelector(".label-panel--verify")?.textContent).toContain(
-      "Сканируйте SSCC короба",
+      "Отсканируйте этикетку короба",
     );
     expect(rows(at.db, "SELECT sscc FROM floor_boxes")).toHaveLength(0);
   });
@@ -159,12 +159,27 @@ describe("WorkScreen · labels scanned in packing order", () => {
       let i = 0;
       for (const step of order.endsWith("P") ? pair + pair + "P" : order + pair) {
         await work.settled();
-        const prompt = work.view.container.querySelector(".label-panel--verify");
+        const prompt = work.view.container.querySelector<HTMLElement>(".label-panel--verify");
         if (step === "M") expect(prompt).toBeNull();
-        else
-          expect(prompt?.textContent).toContain(
-            step === "P" ? "Сканируйте SSCC палеты" : "Сканируйте SSCC короба",
-          );
+        else {
+          if (!prompt) throw new Error("Missing scan prompt");
+          const stage = within(prompt);
+          expect(
+            stage.getByRole("heading", {
+              name: step === "P" ? "Отсканируйте этикетку палеты" : "Отсканируйте этикетку короба",
+            }),
+          ).toBeTruthy();
+          expect(stage.getByText(/штрихкод.*\(00\)/)).toBeTruthy();
+          const steps = stage.getAllByRole("listitem");
+          expect(steps).toHaveLength(order.length);
+          const current = steps.filter((s) => s.getAttribute("aria-current") === "step");
+          expect(current).toHaveLength(1);
+          expect(current[0]?.textContent).toContain(step === "P" ? "Палета" : "Короб");
+          expect(current[0]?.textContent).toContain("Сейчас");
+          if (step === "B" && order.startsWith("P"))
+            expect(steps[0]?.textContent).toContain("Принята");
+          if (!pallets) expect(prompt.textContent).not.toMatch(/палет/i);
+        }
         if (step === "P") await work.scan("]C100" + buildSscc(1, PREFIX, 50));
         else if (step === "B") {
           box++;

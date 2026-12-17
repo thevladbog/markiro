@@ -11,6 +11,7 @@ import {
   unresolvedLabel,
 } from "./pool.js";
 import type { PoolStock } from "../../host/pools.js";
+import { PoolScanPrompt } from "./PoolScanPrompt.js";
 import { poolOrderText } from "../../lib/pool-policy.js";
 import {
   parseScannedSscc,
@@ -3047,57 +3048,20 @@ export function WorkScreen(props: WorkScreenProps) {
         work sits in it too, over the instruments.
       */}
       <div className="work-screen__overlays work-screen__alerts" aria-live="polite">
-        {scanPrompt && shift.snapshot.ssccPool && (
-          <div className="work-screen__stage work-screen__label-stage" data-centred="true">
-            <div className="label-panel-root">
-              <section
-                className="work-screen__label label-panel label-panel--info label-panel--verify"
-                aria-labelledby="pool-scan-title"
-              >
-                <header className="label-panel__header">
-                  <h2 id="pool-scan-title">{t("pool." + scanPrompt)}</h2>
-                </header>
-                <div className="label-panel__body">
-                  <div className="label-panel__stage">
-                    <div className="label-panel__scanner" aria-hidden="true">
-                      <span />
-                    </div>
-                    <p className="label-panel__message">
-                      {t("floor.work.title", { number: shift.copy.number })}
-                    </p>
-                    <p>
-                      {t(
-                        shift.snapshot.ssccPool.source === "general"
-                          ? "pool.general"
-                          : "pool.shift",
-                      )}{" "}
-                      · {poolOrderText(shift.snapshot.ssccPool.order, t)}
-                    </p>
-                    {stock && (
-                      <p>
-                        {t("pool.stock", { count: stock.boxes })}
-                        {pallets ? t("pool.stockPallet", { count: stock.pallets }) : ""}
-                      </p>
-                    )}
-                    {!props.online && <p>{t("pool.offlineHelp")}</p>}
-                    <p className="label-panel__waiting">
-                      <span aria-hidden="true" />
-                      {t("floor.print.check.waiting")}
-                    </p>
-                  </div>
-                </div>
-                <footer className="label-panel__footer">
-                  <Button
-                    size="floor"
-                    variant="secondary"
-                    onClick={() => setHiddenPrompt(scanPrompt)}
-                  >
-                    {t("pool.work")}
-                  </Button>
-                </footer>
-              </section>
-            </div>
-          </div>
+        {scanPrompt && progress && shift.snapshot.ssccPool && (
+          <PoolScanPrompt
+            step={scanPrompt}
+            policy={shift.snapshot.ssccPool}
+            shiftNumber={shift.copy.number}
+            completed={{
+              P: !!progress.pallet,
+              B: !!progress.box || progress.fullPallet,
+              M: progress.enough || progress.fullPallet,
+            }}
+            stock={stock}
+            online={props.online}
+            onShowShift={() => setHiddenPrompt(scanPrompt)}
+          />
         )}
         {stop?.kind === "system_error" &&
           card(
