@@ -10,9 +10,9 @@ export const agreementStatusSchema = z.enum(["draft", "in_review", "sent", "sign
 export type AgreementStatus = z.infer<typeof agreementStatusSchema>;
 
 /**
- * Free movement among the editable statuses: a client asking for changes
- * after the agreement was sent is the normal path, not an exception. Nothing
- * returns from `signed`, because the printed document is frozen there.
+ * Sent records still accept attachments. The API locks the terms until
+ * withdrawal and refuses to withdraw an order with recorded payments.
+ * Signed and terminated records keep the captured evidence.
  */
 export const AGREEMENT_TRANSITIONS = {
   draft: ["in_review", "sent"],
@@ -103,8 +103,93 @@ export const agreementSignatorySchema = z
   })
   .strict();
 
+const requiredText = z.string().trim().min(1).max(500);
+const orderAmount = z.string().regex(/^\d{1,12}([.,]\d{1,2})?$/);
+const quota = z.number().int().positive().max(100000);
+export const agreementOrderSchema = z
+  .object({
+    tenantId: platformTenantIdSchema,
+    invoiceId: platformUuidSchema,
+    site: requiredText,
+    contact: requiredText,
+    email: z.email().max(254),
+    handheld: z.boolean(),
+    plan: z.enum(["start", "line", "shop", "factory"]),
+    factory: z
+      .object({ lines: quota, stations: quota, office: quota, price: orderAmount })
+      .strict()
+      .optional(),
+    extraStations: z.number().int().min(0).max(10000).optional(),
+    extraLines: z.number().int().min(0).max(10000).optional(),
+    extras: requiredText,
+    adjustments: requiredText,
+    discount: orderAmount.optional(),
+    services: requiredText,
+  })
+  .strict()
+  .refine(
+    (v) =>
+      (v.plan === "factory") === Boolean(v.factory) &&
+      (v.plan === "line" || v.plan === "shop" || (!v.extraStations && !v.extraLines)),
+  );
+export type AgreementOrder = z.infer<typeof agreementOrderSchema>;
+
+export const orderSnapshotSchema = z
+  .object({
+    order: agreementOrderSchema,
+    number: requiredText,
+    issued: z.iso.date(),
+    due: z.iso.date(),
+    total: requiredText,
+    lines: z
+      .array(
+        z
+          .object({ name: z.string(), amount: z.string(), quantity: z.number().int().positive() })
+          .strict(),
+      )
+      .min(1),
+    offer: z
+      .object({
+        code: requiredText,
+        revision: requiredText,
+        url: z.url(),
+        sha256: z.string().regex(/^[a-f0-9]{64}$/),
+      })
+      .strict(),
+  })
+  .strict();
+export type OrderSnapshot = z.infer<typeof orderSnapshotSchema>;
+
+export const agreementProofSchema = z
+  .object({
+    documentId: platformUuidSchema,
+    sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  })
+  .strict();
+export type AgreementProof = z.infer<typeof agreementProofSchema>;
+const channelSchema = z.enum(["email", "edo", "paper"]);
+export type AgreementChannel = z.infer<typeof channelSchema>;
+export const agreementDispatchSchema = agreementProofSchema.extend({
+  at: platformTimestampSchema,
+  channel: channelSchema,
+});
+
+export const individualOrderSchema = z
+  .object({
+    site: requiredText,
+    plan: requiredText,
+    limits: requiredText,
+    period: requiredText,
+    price: requiredText,
+    activation: requiredText,
+    services: requiredText,
+  })
+  .strict();
+export type IndividualOrder = z.infer<typeof individualOrderSchema>;
+
 export const agreementTermsSchema = z
   .object({
+    scope: individualOrderSchema.optional(),
     disputeVenue: z.string().trim().min(1).max(500).nullable(),
     penaltyRatePercent: z
       .string()
@@ -118,15 +203,15 @@ export const agreementTermsSchema = z
   .strict();
 
 /**
- * Russian-only or the two-column Russian/English form. There is deliberately
- * no standalone `en`: the stored document is the copy that gets signed, and
- * two originals under one agreement number cannot be told apart afterwards.
+ * The editable project is Russian or bilingual. The operator separately
+ * records the agreed and signed PDF files.
  */
 export const agreementDocumentFormSchema = z.enum(["ru", "ru_en"]);
 export type AgreementDocumentForm = z.infer<typeof agreementDocumentFormSchema>;
 
 const agreementSummarySchema = z
   .object({
+    scenario: z.enum(["individual", "offer"]).optional(),
     id: platformUuidSchema,
     number: z.string(),
     status: agreementStatusSchema,
@@ -151,11 +236,7 @@ const agreementDocumentSchema = z
     mediaType: z.string(),
     sha256: z.string().regex(/^[0-9a-f]{64}$/),
     byteSize: z.number().int().positive(),
-    /**
-     * The agreement has been edited since this document was rendered, so the
-     * file no longer matches the record. Always false for an attachment,
-     * which is not rendered from anything.
-     */
+    /** The rendered or uploaded copy belongs to an earlier revision. */
     stale: z.boolean(),
     createdAt: platformTimestampSchema,
   })
@@ -164,6 +245,9 @@ export type AgreementDocument = z.infer<typeof agreementDocumentSchema>;
 
 const agreementDetailSchema = agreementSummarySchema
   .extend({
+    orderSnapshot: orderSnapshotSchema.optional(),
+    dispatch: agreementDispatchSchema.optional(),
+    evidence: agreementProofSchema.optional(),
     city: z.string().nullable(),
     counterparty: agreementRequisitesSchema,
     contractor: agreementRequisitesSchema,
@@ -177,12 +261,12 @@ const agreementDetailSchema = agreementSummarySchema
   .strict();
 export type AgreementDetail = z.infer<typeof agreementDetailSchema>;
 
-const createBody = z
+const individualBody = z
   .object({
     number: z.string().trim().min(1).max(120).optional(),
-    conclusionDate: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/)
+    conclusionDate: z.iso
+      .date()
+      .refine((date) => date >= "1980-01-01" && date <= "2107-12-31")
       .optional(),
     city: z.string().trim().min(1).max(200).optional(),
     documentForm: agreementDocumentFormSchema.optional(),
@@ -191,14 +275,17 @@ const createBody = z
     terms: agreementTermsSchema.optional(),
   })
   .strict();
-export type CreateAgreementInput = z.infer<typeof createBody>;
+export type CreateAgreementInput = z.infer<typeof individualBody>;
+const createBody = z.union([individualBody, z.object({ order: agreementOrderSchema }).strict()]);
+export type CreateDealInput = z.infer<typeof createBody>;
 
 const updateBody = z
   .object({
+    order: agreementOrderSchema.optional(),
     number: z.string().trim().min(1).max(120).optional(),
-    conclusionDate: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/)
+    conclusionDate: z.iso
+      .date()
+      .refine((date) => date >= "1980-01-01" && date <= "2107-12-31")
       .nullable()
       .optional(),
     city: z.string().trim().min(1).max(200).nullable().optional(),
@@ -213,10 +300,25 @@ export type UpdateAgreementInput = z.infer<typeof updateBody>;
 const transitionBody = z
   .object({
     status: agreementStatusSchema,
+    proof: agreementProofSchema.optional(),
+    channel: channelSchema.optional(),
     terminationReason: z.string().trim().min(1).max(1_000).optional(),
   })
   .strict()
   .superRefine((value, context) => {
+    if ((value.status === "sent") !== Boolean(value.channel))
+      context.addIssue({
+        code: "custom",
+        path: ["channel"],
+        message: "Only dispatch requires a delivery channel",
+      });
+    if ((value.status === "signed" || value.status === "sent") !== Boolean(value.proof)) {
+      context.addIssue({
+        code: "custom",
+        path: ["proof"],
+        message: "Dispatch and signature require the reviewed document",
+      });
+    }
     if (value.status === "terminated" && !value.terminationReason) {
       context.addIssue({
         code: "custom",

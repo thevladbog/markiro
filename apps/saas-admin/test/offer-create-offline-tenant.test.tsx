@@ -104,7 +104,7 @@ describe("offer editor: tenant without cabinet", () => {
     renderSaasApp({ initialEntry: `/billing-requests/${REQUEST_ID}/offers/new` });
     // The composer is rendered with the request's locked tenant, and the
     // button is absent because the tenant is bound, not because it is loading.
-    expect(await screen.findByText(`Тенант заявки · ${TENANT_ID}`)).toBeDefined();
+    expect((await screen.findByText("Тенант заявки · Первый завод")).title).toBe(TENANT_ID);
     expect(screen.getByRole("button", { name: "Создать черновик предложения" })).toBeDefined();
     expect(screen.queryByRole("button", { name: BUTTON })).toBeNull();
   });
@@ -141,6 +141,7 @@ describe("offer editor: tenant without cabinet", () => {
 
     const trigger = await screen.findByRole("button", { name: BUTTON });
     await user.click(trigger);
+    expect(screen.getByRole("dialog", { name: "Тенант без кабинета" })).toBeDefined();
     await user.type(screen.getByLabelText("Название"), "Первый завод");
     await user.type(screen.getByLabelText("Slug"), "first-factory");
     await user.click(screen.getByRole("button", { name: "Создать тенанта" }));

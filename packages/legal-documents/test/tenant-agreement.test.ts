@@ -231,3 +231,29 @@ describe("referredAs", () => {
     expect(referredAs(withName(""))).toBe("именуемый");
   });
 });
+
+it("places the agreed order in both versions of appendix 1 without signing a project", () => {
+  const scope = {
+    plan: "Особый состав 77",
+    site: "Казань 88",
+    period: "01.03.2027 / 01.03.2028",
+    activation: "После оплаты",
+    price: "101234 руб.",
+    limits: "14 линий",
+    services: "Монтаж 3 дня",
+  };
+  for (const locale of ["ru", "en"] as const) {
+    const content = buildTenantAgreement(
+      {
+        customer: ORG_CUSTOMER,
+        terms: { scope, penaltyRatePercent: null, penaltyCapPercent: null, disputeVenue: null },
+      },
+      locale,
+    );
+    const appendix = JSON.stringify(
+      content.sections.filter((s) => s.id.startsWith("prilozhenie-1") && s.id !== "prilozhenie-10"),
+    );
+    for (const value of Object.values(scope)) expect(appendix).toContain(value);
+    expect(JSON.stringify(content.sections[0])).toContain(locale === "ru" ? "ПРОЕКТ" : "DRAFT");
+  }
+});

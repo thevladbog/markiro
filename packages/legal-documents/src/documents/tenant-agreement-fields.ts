@@ -23,6 +23,9 @@ export interface AgreementSignatory {
 }
 
 export interface AgreementTerms {
+  readonly scope?: Readonly<
+    Record<"site" | "plan" | "period" | "activation" | "limits" | "price" | "services", string>
+  >;
   readonly disputeVenue: string | null;
   readonly penaltyRatePercent: string | null;
   readonly penaltyCapPercent: string | null;

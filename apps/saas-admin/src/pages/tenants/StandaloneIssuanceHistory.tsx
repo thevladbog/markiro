@@ -1,6 +1,7 @@
+import { DetailTable, type DetailColumn } from "../../components/DetailTable.js";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Alert, Button, Modal, Table, type TableColumn } from "@markiro/ui";
+import { Alert, Button, Modal } from "@markiro/ui";
 import type { StandaloneIssuanceSummary, StandaloneSite } from "@markiro/platform-contracts";
 
 import { downloadStandaloneLicense, getStandaloneIssuances } from "./standalone-api.js";
@@ -26,7 +27,7 @@ export function StandaloneIssuanceHistory({
     mutationFn: (licenseId: string) => downloadStandaloneLicense(tenantId, site.id, licenseId),
     onSuccess: (file) => saveLicenseFile(file.fileName, file.compact),
   });
-  const columns: TableColumn<StandaloneIssuanceSummary>[] = [
+  const columns: DetailColumn<StandaloneIssuanceSummary>[] = [
     {
       key: "sequence",
       title: t("tenants.detail.standalone.history.sequence"),
@@ -105,7 +106,7 @@ export function StandaloneIssuanceHistory({
           {t("tenants.detail.standalone.loadError")}
         </Alert>
       ) : (
-        <Table
+        <DetailTable
           columns={columns}
           rows={query.data.items}
           getRowKey={(row) => row.licenseId}

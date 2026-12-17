@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { postServiceUsage } from "./api.js";
+import { useNavigationGuard } from "../../layout/NavigationGuard.js";
 import { serviceAttemptNotice, type ServiceAttempt } from "./attempt-state.js";
 
 export function PostUsageForm({
@@ -68,6 +69,7 @@ export function PostUsageForm({
       if (notice !== "uncertain") setAttempt(null);
     },
   });
+  useNavigationGuard(false, mutation.isPending);
   const locked = attempt?.notice === "uncertain" || mutation.isPending;
   return (
     <form
@@ -77,23 +79,28 @@ export function PostUsageForm({
       }}
     >
       <h3>{t("servicePeriods.usage.title")}</h3>
-      <Select
-        label={t("servicePeriods.usage.classification")}
-        value={classification}
-        disabled={locked}
-        onValueChange={setClassification}
-        options={[
-          { value: "customer_service", label: t("servicePeriods.classification.customer_service") },
-          { value: "product_defect", label: t("servicePeriods.classification.product_defect") },
-        ]}
-      />
-      <Input
-        label={t("servicePeriods.usage.minutes")}
-        value={minutes}
-        disabled={locked}
-        onChange={(event) => setMinutes(event.target.value)}
-        inputMode="numeric"
-      />
+      <div className="form-grid">
+        <Select
+          label={t("servicePeriods.usage.classification")}
+          value={classification}
+          disabled={locked}
+          onValueChange={setClassification}
+          options={[
+            {
+              value: "customer_service",
+              label: t("servicePeriods.classification.customer_service"),
+            },
+            { value: "product_defect", label: t("servicePeriods.classification.product_defect") },
+          ]}
+        />
+        <Input
+          label={t("servicePeriods.usage.minutes")}
+          value={minutes}
+          disabled={locked}
+          onChange={(event) => setMinutes(event.target.value)}
+          inputMode="numeric"
+        />
+      </div>
       <Input
         label={t("servicePeriods.usage.reference")}
         value={reference}
@@ -106,7 +113,11 @@ export function PostUsageForm({
         disabled={locked}
         onChange={(event) => setDescription(event.target.value)}
       />
-      {validation ? <Alert tone="error">{t("servicePeriods.validation")}</Alert> : null}
+      {validation ? (
+        <Alert tone="error">{t("servicePeriods.validation")}</Alert>
+      ) : mutation.isError && !attempt ? (
+        <Alert tone="error">{t("servicePeriods.rejected")}</Alert>
+      ) : null}
       {attempt?.notice === "uncertain" ? (
         <Alert tone="error">{t("servicePeriods.uncertain")}</Alert>
       ) : null}

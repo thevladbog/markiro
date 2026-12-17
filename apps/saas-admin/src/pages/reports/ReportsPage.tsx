@@ -1,5 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import "./reports.css";
+import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -11,9 +12,7 @@ import {
   RadioGroup,
   SectionHeader,
   Select,
-  StatusChip,
-  Table,
-  type TagPhase,
+  UiSymbol,
 } from "@markiro/ui";
 import {
   isPlatformEvidenceReportType,
@@ -25,7 +24,8 @@ import {
 import { ServerProfileNotice } from "../../components/ServerProfileNotice.js";
 import { usePlatformPrincipal } from "../../auth/PlatformAuthBoundary.js";
 import { listTenants } from "../tenants/api.js";
-import { createReport, downloadReport, listReportOptions, listReports } from "./api.js";
+import { ReportHistory } from "./ReportHistory.js";
+import { createReport, listReportOptions } from "./api.js";
 import { ReportProductSelect } from "./ReportProductSelect.js";
 import { ReportTimezoneSelect } from "./ReportTimezoneSelect.js";
 
@@ -40,31 +40,22 @@ const isoToday = () =>
 type PlatformReportType = PlatformReportInput["reportType"];
 type PlatformReportPrivacy = PlatformReportInput["privacy"];
 
-/**
- * Фактический union — `platformReportStatusSchema`
- * (`packages/platform-contracts/src/platform-reports.ts`): пять значений.
- * Раньше `queued` и `processing` вместе схлопывались в один и тот же `info`
- * — по образцу экспортов смен и инвентаризации
- * (`docs/superpowers/specs/2026-09-19-tag-semantics-and-geometry-design.md`):
- * в очереди → `planned`, выполняется → `running`, готов → `done`, упал →
- * `failed`. `expired` — отчёт истёк и больше не скачивается, запись
- * осталась (`retired`), это не системная ошибка.
- */
-function reportStatusPhase(status: PlatformReport["status"]): TagPhase {
-  switch (status) {
-    case "queued":
-      return "planned";
-    case "processing":
-      return "running";
-    case "ready":
-      return "done";
-    case "failed":
-      return "failed";
-    case "expired":
-      return "retired";
-  }
+const TENANT_LIMIT = 10;
+function useReportOptions(
+  userId: string,
+  kind: "lines" | "operators",
+  tenantIds: string[],
+  search: string,
+  enabled: boolean,
+) {
+  return useInfiniteQuery({
+    queryKey: ["platform", userId, "report-options", tenantIds, kind, search],
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => listReportOptions({ tenantIds, kind, search, offset: pageParam }),
+    getNextPageParam: (page) => page.nextOffset ?? undefined,
+    enabled,
+  });
 }
-
 export function ReportsPage() {
   const { t, i18n } = useTranslation();
   const calendarProps = {
@@ -79,9 +70,8 @@ export function ReportsPage() {
   const queryClient = useQueryClient();
   const canRead = principal.capabilities.includes("reports.read");
   const canCreate = principal.capabilities.includes("reports.create");
-  const canDownload = principal.capabilities.includes("reports.download");
   const canIdentify = principal.capabilities.includes("reports.identified");
-  const [tenantPage, setTenantPage] = useState(1);
+  const [tenantSearch, setTenantSearch] = useState("");
   const [reportType, setReportType] = useState<PlatformReportType>("shifts");
   const [tenantIds, setTenantIds] = useState<string[]>([]);
   const [initialDate] = useState(isoToday);
@@ -97,105 +87,71 @@ export function ReportsPage() {
   const [operatorId, setOperatorId] = useState("");
   const [gtin14, setGtin14] = useState("");
   const [optionSearch, setOptionSearch] = useState("");
-  const [optionOffsets, setOptionOffsets] = useState({ lines: 0, operators: 0 });
   const [historyOffset, setHistoryOffset] = useState(0);
-  const [submitError, setSubmitError] = useState(false);
-  const [validationError, setValidationError] = useState(false);
-  const [actionError, setActionError] = useState(false);
-  const [deadlineNow, setDeadlineNow] = useState(() => Date.now());
-  const [deliveryAttempt, setDeliveryAttempt] = useState<{
-    input: PlatformReportInput;
-    key: string;
-  } | null>(null);
+  const [validationError, setValidationError] = useState<"filters" | "period" | null>(null);
 
-  const tenants = useQuery({
-    queryKey: ["platform", principal.userId, "report-tenants", tenantPage],
-    queryFn: () => listTenants({ page: tenantPage, limit: 50 }),
+  const tenants = useInfiniteQuery({
+    queryKey: ["platform", principal.userId, "report-tenants"],
+    initialPageParam: 1,
+    queryFn: ({ pageParam }) => listTenants({ page: pageParam, limit: 50 }),
+    getNextPageParam: (page) => (page.page * page.limit < page.total ? page.page + 1 : undefined),
     enabled: canRead,
   });
-  const history = useQuery({
-    queryKey: ["platform", principal.userId, "reports", historyOffset],
-    queryFn: () => listReports(historyOffset),
-    enabled: canRead,
-    refetchInterval: (query) =>
-      query.state.data?.items.some((report) => ["queued", "processing"].includes(report.status))
-        ? 3_000
-        : false,
-  });
-  const useReportOption = (kind: "lines" | "operators", enabled: boolean) =>
-    useQuery({
-      queryKey: [
-        "platform",
-        principal.userId,
-        "report-options",
-        tenantIds,
-        kind,
-        optionSearch,
-        optionOffsets[kind],
-      ],
-      queryFn: () =>
-        listReportOptions({ tenantIds, kind, search: optionSearch, offset: optionOffsets[kind] }),
-      enabled,
-    });
-  const optionQueries = {
-    lines: useReportOption(
-      "lines",
-      canRead &&
-        tenantIds.length > 0 &&
-        reportType !== "commerceml" &&
-        !isPlatformEvidenceReportType(reportType),
-    ),
-    operators: useReportOption(
-      "operators",
-      canIdentify &&
-        tenantIds.length > 0 &&
-        ["shifts", "shift_operators"].includes(reportType) &&
-        privacy !== "aggregate",
-    ),
+  const directory = new Map(
+    (tenants.data?.pages ?? [])
+      .flatMap((page) => page.items)
+      .map((tenant) => [tenant.id, tenant.name]),
+  );
+  const matches = [...directory].filter(([, name]) =>
+    name.toLowerCase().includes(tenantSearch.toLowerCase().trim()),
+  );
+  const changeTenant = (id: string, checked: boolean) => {
+    if (checked && tenantIds.length >= TENANT_LIMIT) return;
+    setLineId("");
+    setProductId("");
+    setOperatorId("");
+    setOptionSearch("");
+    setTenantIds((current) =>
+      checked ? [...current, id] : current.filter((value) => value !== id),
+    );
   };
+  const linesEnabled =
+    canRead &&
+    canCreate &&
+    tenantIds.length > 0 &&
+    reportType !== "commerceml" &&
+    !isPlatformEvidenceReportType(reportType);
+  const operatorsEnabled =
+    linesEnabled &&
+    canIdentify &&
+    ["shifts", "shift_operators"].includes(reportType) &&
+    privacy !== "aggregate";
+  const lines = useReportOptions(principal.userId, "lines", tenantIds, optionSearch, linesEnabled);
+  const operators = useReportOptions(
+    principal.userId,
+    "operators",
+    tenantIds,
+    optionSearch,
+    operatorsEnabled,
+  );
   const create = useMutation({
     mutationFn: ({ input, key }: { input: PlatformReportInput; key: string }) =>
       createReport(input, key),
+    onError: () => {
+      document.getElementById("report-selection-title")?.focus();
+    },
     onSuccess: async () => {
-      setSubmitError(false);
-      setValidationError(false);
+      setValidationError(null);
+      setHistoryOffset(0);
       await queryClient.invalidateQueries({ queryKey: ["platform", principal.userId, "reports"] });
-    },
-    onError: () => setSubmitError(true),
-  });
-  const download = useMutation({
-    mutationFn: downloadReport,
-    onSuccess: async ({ url }) => {
-      setActionError(false);
-      window.location.assign(url);
-      await queryClient.invalidateQueries({ queryKey: ["platform", principal.userId, "reports"] });
-    },
-    onError: async () => {
-      setActionError(true);
-      await queryClient.invalidateQueries({ queryKey: ["platform", principal.userId, "reports"] });
+      document.getElementById("reports-history-title")?.focus();
     },
   });
-
-  useEffect(() => {
-    const nextExpiry = history.data?.items
-      .filter((report) => report.status === "ready")
-      .map((report) => new Date(report.expiresAt).getTime())
-      .filter((expiresAt) => expiresAt > Date.now())
-      .sort((left, right) => left - right)[0];
-    if (nextExpiry === undefined) return;
-    const timer = window.setTimeout(() => setDeadlineNow(Date.now()), nextExpiry - Date.now() + 10);
-    return () => window.clearTimeout(timer);
-  }, [deadlineNow, history.data?.items]);
-
-  const selectedNames = useMemo(
-    () => new Map((tenants.data?.items ?? []).map((tenant) => [tenant.id, tenant.name])),
-    [tenants.data?.items],
-  );
 
   if (!canRead) {
     return (
       <section className="platform-page">
-        <SectionHeader eyebrow="PLATFORM / REPORTS" title={t("reports.title")} />
+        <SectionHeader title={t("reports.title")} />
         <Alert tone="error">{t("reports.forbidden")}</Alert>
       </section>
     );
@@ -209,12 +165,15 @@ export function ReportsPage() {
     setProductId("");
     setOperatorId("");
     setGtin14("");
-    setOptionOffsets({ lines: 0, operators: 0 });
+    setOptionSearch("");
+    setValidationError(null);
     if (!(["shifts", "shift_operators"] as PlatformReportType[]).includes(next)) {
       setPeriodBasis("events");
     }
   };
+  const deliveryAttempt = create.variables;
   const submit = () => {
+    if (!canCreate || !tenantIds.length || create.isPending) return;
     const input: Record<string, unknown> = {
       reportType,
       tenantIds,
@@ -232,431 +191,425 @@ export function ReportsPage() {
     if (gtin14) input.gtin14 = gtin14;
     const parsed = platformReportInputSchema.safeParse(input);
     if (!parsed.success) {
-      setValidationError(true);
+      document.getElementById("report-period")?.focus();
+      setValidationError(
+        parsed.error.issues.some(
+          (issue) => issue.path[0] === "fromDate" || issue.path[0] === "toDate",
+        )
+          ? "period"
+          : "filters",
+      );
       return;
     }
+    setValidationError(null);
     const attempt = { input: parsed.data, key: crypto.randomUUID() };
-    setDeliveryAttempt(attempt);
     create.mutate(attempt);
   };
   const retry = (report: PlatformReport) => {
     const attempt = { input: report.parameters, key: crypto.randomUUID() };
-    setDeliveryAttempt(attempt);
     create.mutate(attempt);
   };
 
   return (
-    <section className="platform-page reports-page">
+    <section className="registry-page reports-page">
       <SectionHeader
-        eyebrow="PLATFORM / REPORTS"
         title={t("reports.title")}
         description={t("reports.description")}
+        actions={
+          canCreate && (
+            <a className="commerce-primary" href="#new-report">
+              {t("reports.new")}
+            </a>
+          )
+        }
       />
       <ServerProfileNotice kind="productionReports" />
-      <form
-        className="report-form"
-        onSubmit={(event) => {
-          event.preventDefault();
-          submit();
-        }}
-      >
-        <fieldset>
-          <legend>{t("reports.sections.report")}</legend>
-          <Select<PlatformReportType>
-            label={t("reports.fields.template")}
-            value={reportType}
-            onValueChange={changeType}
-            options={(
-              [
-                "shifts",
-                "shift_operators",
-                "inventories",
-                "summary",
-                "commerceml",
-                "usage",
-                "quality",
-                "commercial",
-              ] as const
-            ).map((value) => ({ value, label: t(`reports.types.${value}`) }))}
-          />
-          <div className="report-tenants">
-            <span>{t("reports.fields.tenants")}</span>
-            {(tenants.data?.items ?? []).map((tenant) => (
-              <Checkbox
-                key={tenant.id}
-                label={tenant.name}
-                checked={tenantIds.includes(tenant.id)}
-                onCheckedChange={(checked) => {
-                  setLineId("");
-                  setProductId("");
-                  setOperatorId("");
-                  setOptionOffsets({ lines: 0, operators: 0 });
-                  setTenantIds((current) =>
-                    checked
-                      ? [...current, tenant.id].slice(0, 10)
-                      : current.filter((id) => id !== tenant.id),
-                  );
-                }}
-              />
-            ))}
-            <div className="report-pagination">
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={tenantPage === 1}
-                onClick={() => setTenantPage((page) => page - 1)}
-              >
-                {t("reports.previous")}
-              </Button>
-              <span>{tenantPage}</span>
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={
-                  (tenants.data?.items.length ?? 0) === 0 ||
-                  tenantPage * 50 >= (tenants.data?.total ?? 0)
-                }
-                onClick={() => setTenantPage((page) => page + 1)}
-              >
-                {t("reports.next")}
-              </Button>
-            </div>
-            {tenants.isPending ? <span role="status">{t("reports.loadingTenants")}</span> : null}
-            {tenants.error ? <Alert tone="error">{t("reports.tenantError")}</Alert> : null}
+      {create.isSuccess && (
+        <Alert tone="ok" role="status">
+          {t("reports.accepted")}
+        </Alert>
+      )}
+      <ReportHistory
+        offset={historyOffset}
+        onChange={setHistoryOffset}
+        tenantNames={directory}
+        onRepeat={retry}
+        creating={create.isPending}
+      />
+      {canCreate && (
+        <section className="report-creation" aria-labelledby="new-report">
+          <div className="report-heading">
+            <h2 id="new-report" tabIndex={-1}>
+              {t("reports.new")}
+            </h2>
+            <a className="commerce-link" href="#reports-history-title">
+              {t("reports.toHistory")} <span aria-hidden="true">↑</span>
+            </a>
           </div>
-        </fieldset>
-        <fieldset className="report-form__grid">
-          <legend>{t("reports.sections.period")}</legend>
-          <DatePicker
-            {...calendarProps}
-            label={t("reports.fields.from")}
-            name="fromDate"
-            value={fromDate}
-            onValueChange={(value) => setFromDate(value ?? "")}
-          />
-          <DatePicker
-            {...calendarProps}
-            label={t("reports.fields.to")}
-            name="toDate"
-            value={toDate}
-            onValueChange={(value) => setToDate(value ?? "")}
-          />
-          <ReportTimezoneSelect value={timezone} onValueChange={setTimezone} />
-          {isPlatformEvidenceReportType(reportType) ? null : (
-            <Select<"events" | "production_date">
-              label={t("reports.fields.basis")}
-              value={periodBasis}
-              onValueChange={setPeriodBasis}
-              options={[
-                { value: "events", label: t("reports.basis.events") },
-                ...(["shifts", "shift_operators"].includes(reportType)
-                  ? [
-                      {
-                        value: "production_date" as const,
-                        label: t("reports.basis.production_date"),
-                      },
-                    ]
-                  : []),
-              ]}
-            />
-          )}
-        </fieldset>
-        <fieldset className="report-form__grid">
-          <legend>{t("reports.sections.filters")}</legend>
-          {isPlatformEvidenceReportType(reportType) ? (
-            <p className="report-help">{t("reports.noFilters")}</p>
-          ) : reportType === "commerceml" ? (
-            <Select
-              label={t("reports.fields.outcome")}
-              value={outcome}
-              onValueChange={setOutcome}
-              options={[
-                { value: "", label: t("reports.any") },
-                ...["ok", "warn", "error"].map((value) => ({
-                  value,
-                  label: t(`reports.outcomes.${value}`),
-                })),
-              ]}
-            />
-          ) : (
-            <>
-              <Input
-                label={t("reports.fields.optionSearch")}
-                value={optionSearch}
-                onChange={(event) => {
-                  setOptionSearch(event.target.value);
-                  setOptionOffsets({ lines: 0, operators: 0 });
-                  setLineId("");
-                  setOperatorId("");
-                }}
-              />
-              <div className="report-option-field">
-                <Select
-                  label={t("reports.fields.line")}
-                  value={lineId}
-                  onValueChange={setLineId}
-                  options={[
-                    { value: "", label: t("reports.any") },
-                    ...(optionQueries.lines.data?.items ?? []).map((option) => ({
-                      value: option.id,
-                      label: option.name,
-                    })),
-                  ]}
+          <form
+            className="report-form record-layout"
+            onSubmit={(event) => {
+              event.preventDefault();
+              submit();
+            }}
+            onChange={() => setValidationError(null)}
+          >
+            <div className="record-main">
+              <fieldset>
+                <legend>{t("reports.sections.report")}</legend>
+                <Select<PlatformReportType>
+                  label={t("reports.fields.template")}
+                  value={reportType}
+                  onValueChange={changeType}
+                  options={(
+                    [
+                      "shifts",
+                      "shift_operators",
+                      "inventories",
+                      "summary",
+                      "commerceml",
+                      "usage",
+                      "quality",
+                      "commercial",
+                    ] as const
+                  ).map((value) => ({ value, label: t(`reports.types.${value}`) }))}
                 />
-                {optionQueries.lines.data?.nextOffset != null ? (
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    onClick={() => {
-                      setLineId("");
-                      setOptionOffsets((value) => ({
-                        ...value,
-                        lines: optionQueries.lines.data!.nextOffset!,
-                      }));
-                    }}
-                  >
-                    {t("reports.moreOptions")}
-                  </Button>
-                ) : null}
-              </div>
-              <ReportProductSelect
-                key={`${reportType}:${tenantIds.join(",")}`}
-                tenantIds={tenantIds}
-                value={productId}
-                onValueChange={setProductId}
-              />
-              <Input
-                label={t("reports.fields.gtin14")}
-                mono
-                inputMode="numeric"
-                pattern="[0-9]{14}"
-                value={gtin14}
-                onChange={(event) => setGtin14(event.target.value)}
-              />
-              {reportType !== "summary" ? (
-                <Select
-                  label={t("reports.fields.status")}
-                  value={status}
-                  onValueChange={setStatus}
-                  options={[
-                    { value: "", label: t("reports.any") },
-                    ...(reportType === "inventories"
-                      ? [
-                          "draft",
-                          "preparing",
-                          "ready",
-                          "cancelled",
-                          "running",
-                          "closed",
-                          "completed",
-                        ]
-                      : ["planned", "active", "closed"]
-                    ).map((value) => ({ value, label: t(`reports.filterStatuses.${value}`) })),
-                  ]}
+
+                <div
+                  className="report-tenants"
+                  role="group"
+                  aria-label={t("reports.fields.tenants")}
+                >
+                  <div className="report-heading">
+                    <strong>{t("reports.fields.tenants")}</strong>
+                    <span aria-live="polite">
+                      {t("reports.selectedCount", { count: tenantIds.length })}
+                    </span>
+                  </div>
+                  {(directory.size > 5 || tenantSearch) && (
+                    <Input
+                      label={t("reports.tenantSearch")}
+                      value={tenantSearch}
+                      onChange={(event) => setTenantSearch(event.target.value)}
+                    />
+                  )}
+                  {matches.length > 0 && (
+                    <div className="report-tenants__list">
+                      {matches.map(([id, name]) => {
+                        const checked = tenantIds.includes(id);
+                        return (
+                          <Checkbox
+                            key={id}
+                            label={name}
+                            checked={checked}
+                            disabled={!checked && tenantIds.length >= TENANT_LIMIT}
+                            onCheckedChange={(value) => changeTenant(id, value)}
+                          />
+                        );
+                      })}
+                    </div>
+                  )}
+                  {tenants.isSuccess && matches.length === 0 && (
+                    <div role="status" className="report-help">
+                      {t(tenantSearch ? "reports.noTenantMatches" : "reports.noTenants")}
+                    </div>
+                  )}
+                  {tenants.hasNextPage && !tenants.isFetchNextPageError && (
+                    <Button
+                      variant="secondary"
+                      disabled={tenants.isFetchingNextPage}
+                      onClick={() => void tenants.fetchNextPage()}
+                    >
+                      {t("reports.moreTenants")}
+                    </Button>
+                  )}
+                  {tenants.isPending && <span role="status">{t("reports.loadingTenants")}</span>}
+                  {tenants.error && (
+                    <Alert tone="error">
+                      {t("reports.tenantError")}{" "}
+                      <Button
+                        variant="secondary"
+                        onClick={() =>
+                          void (tenants.isFetchNextPageError
+                            ? tenants.fetchNextPage()
+                            : tenants.refetch())
+                        }
+                      >
+                        {t("panelState.retry")}
+                      </Button>
+                    </Alert>
+                  )}
+                </div>
+              </fieldset>
+              <fieldset className="report-form__grid">
+                <legend id="report-period" tabIndex={-1}>
+                  {t("reports.sections.period")}
+                </legend>
+                <DatePicker
+                  {...calendarProps}
+                  label={t("reports.fields.from")}
+                  name="fromDate"
+                  value={fromDate}
+                  onValueChange={(value) => {
+                    setFromDate(value ?? "");
+                    setValidationError(null);
+                  }}
                 />
-              ) : null}
-              {canIdentify &&
-              ["shifts", "shift_operators"].includes(reportType) &&
-              privacy !== "aggregate" ? (
-                <div className="report-option-field">
+                <DatePicker
+                  {...calendarProps}
+                  label={t("reports.fields.to")}
+                  name="toDate"
+                  value={toDate}
+                  onValueChange={(value) => {
+                    setToDate(value ?? "");
+                    setValidationError(null);
+                  }}
+                />
+                <ReportTimezoneSelect value={timezone} onValueChange={setTimezone} />
+                {isPlatformEvidenceReportType(reportType) ? null : (
+                  <Select<"events" | "production_date">
+                    label={t("reports.fields.basis")}
+                    value={periodBasis}
+                    onValueChange={setPeriodBasis}
+                    options={[
+                      { value: "events", label: t("reports.basis.events") },
+                      ...(["shifts", "shift_operators"].includes(reportType)
+                        ? [
+                            {
+                              value: "production_date" as const,
+                              label: t("reports.basis.production_date"),
+                            },
+                          ]
+                        : []),
+                    ]}
+                  />
+                )}
+                <p className="report-help report-wide">{t("reports.dateHelp")}</p>
+                {validationError === "period" && (
+                  <Alert tone="error">{t("reports.periodError")}</Alert>
+                )}
+              </fieldset>
+              <fieldset className="report-form__grid">
+                <legend>{t("reports.sections.filters")}</legend>
+                {isPlatformEvidenceReportType(reportType) ? (
+                  <p className="report-help">{t("reports.noFilters")}</p>
+                ) : reportType === "commerceml" ? (
                   <Select
-                    label={t("reports.fields.operator")}
-                    value={operatorId}
-                    onValueChange={setOperatorId}
+                    label={t("reports.fields.outcome")}
+                    value={outcome}
+                    onValueChange={setOutcome}
                     options={[
                       { value: "", label: t("reports.any") },
-                      ...(optionQueries.operators.data?.items ?? []).map((option) => ({
-                        value: option.id,
-                        label: option.name,
+                      ...["ok", "warn", "error"].map((value) => ({
+                        value,
+                        label: t(`reports.outcomes.${value}`),
                       })),
                     ]}
                   />
-                  {optionQueries.operators.data?.nextOffset != null ? (
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      onClick={() => {
+                ) : (
+                  <>
+                    <Input
+                      label={t("reports.fields.optionSearch")}
+                      disabled={!linesEnabled}
+                      maxLength={200}
+                      value={optionSearch}
+                      onChange={(event) => {
+                        setOptionSearch(event.target.value);
+                        setLineId("");
                         setOperatorId("");
-                        setOptionOffsets((value) => ({
-                          ...value,
-                          operators: optionQueries.operators.data!.nextOffset!,
-                        }));
                       }}
-                    >
-                      {t("reports.moreOptions")}
-                    </Button>
-                  ) : null}
-                </div>
-              ) : null}
-            </>
-          )}
-          {[optionQueries.lines, optionQueries.operators].some((query) => query.error) ? (
-            <Alert tone="error">{t("reports.optionError")}</Alert>
-          ) : null}
-        </fieldset>
-        <fieldset>
-          <legend>{t("reports.sections.privacy")}</legend>
-          <RadioGroup
-            aria-label={t("reports.sections.privacy")}
-            name="privacy"
-            value={privacy}
-            options={["pseudonymous", "aggregate", ...(canIdentify ? ["identified"] : [])].map(
-              (value) => ({ value, label: t(`reports.privacy.${value}`) }),
-            )}
-            onValueChange={(mode) => {
-              setPrivacy(mode as PlatformReportPrivacy);
-              if (mode === "aggregate") setOperatorId("");
-            }}
-          />
-          <p className="report-help">
-            {t(
-              isPlatformEvidenceReportType(reportType)
-                ? `reports.privacyHelpTenant.${privacy}`
-                : `reports.privacyHelp.${privacy}`,
-            )}
-          </p>
-        </fieldset>
-        {validationError ? <Alert tone="error">{t("reports.validationError")}</Alert> : null}
-        {submitError ? (
-          <Alert tone="error">
-            <span>{t("reports.createError")}</span>
-            {deliveryAttempt ? (
-              <Button
-                size="compact"
-                type="button"
-                variant="secondary"
-                onClick={() => create.mutate(deliveryAttempt)}
-              >
-                {t("reports.retryDelivery")}
-              </Button>
-            ) : null}
-          </Alert>
-        ) : null}
-        <Button
-          type="submit"
-          disabled={!canCreate || tenantIds.length === 0 || create.isPending}
-          loading={create.isPending}
-        >
-          {t("reports.create")}
-        </Button>
-      </form>
-      <details className="report-help">
-        <summary>{t("reports.help.title")}</summary>
-        <p>{t("reports.help.metrics")}</p>
-        <p>{t("reports.help.metadata")}</p>
-        <p>{t("reports.help.commerceml")}</p>
-        <p>{t("reports.help.evidence")}</p>
-      </details>
-      <section className="commerce-ledger" aria-labelledby="reports-history-title">
-        <header className="commerce-ledger__header">
-          <div>
-            <span className="commerce-ledger__eyebrow">HISTORY</span>
-            <h2 id="reports-history-title">{t("reports.history")}</h2>
-          </div>
-          <span className="commerce-ledger__count">{history.data?.items.length ?? 0}</span>
-        </header>
-        {history.error ? <Alert tone="error">{t("reports.loadError")}</Alert> : null}
-        {actionError ? <Alert tone="error">{t("reports.downloadError")}</Alert> : null}
-        <Table
-          columns={[
-            {
-              key: "template",
-              title: t("reports.fields.template"),
-              render: (report: PlatformReport) =>
-                t(`reports.types.${report.parameters.reportType}`),
-            },
-            {
-              key: "scope",
-              title: t("reports.fields.scope"),
-              render: (report: PlatformReport) =>
-                `${report.parameters.tenantIds.map((id) => selectedNames.get(id) ?? id).join(", ")} · ${report.parameters.fromDate}—${report.parameters.toDate} · ${t(`reports.privacy.${report.parameters.privacy}`)}`,
-            },
-            {
-              key: "status",
-              title: t("reports.fields.status"),
-              render: (report: PlatformReport) => (
-                <>
-                  <StatusChip
-                    phase={reportStatusPhase(report.status)}
-                    label={t(`reports.statuses.${report.status}`)}
+                    />
+                    <div className="report-option-field">
+                      <Select
+                        label={t("reports.fields.line")}
+                        disabled={!linesEnabled}
+                        value={lineId}
+                        onValueChange={setLineId}
+                        options={[
+                          { value: "", label: t("reports.any") },
+                          ...(lines.data?.pages.flatMap((page) => page.items) ?? []).map(
+                            (option) => ({
+                              value: option.id,
+                              label: option.name,
+                            }),
+                          ),
+                        ]}
+                      />
+                      {lines.hasNextPage ? (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          disabled={lines.isFetchingNextPage}
+                          onClick={() => void lines.fetchNextPage()}
+                        >
+                          {t("reports.moreOptions")}
+                        </Button>
+                      ) : null}
+                    </div>
+                    <ReportProductSelect
+                      key={`${reportType}:${tenantIds.join(",")}`}
+                      tenantIds={tenantIds}
+                      value={productId}
+                      onValueChange={setProductId}
+                    />
+                    <Input
+                      label={t("reports.fields.gtin14")}
+                      mono
+                      inputMode="numeric"
+                      pattern="[0-9]{14}"
+                      value={gtin14}
+                      onChange={(event) => setGtin14(event.target.value)}
+                    />
+                    {reportType !== "summary" ? (
+                      <Select
+                        label={t("reports.fields.status")}
+                        value={status}
+                        onValueChange={setStatus}
+                        options={[
+                          { value: "", label: t("reports.any") },
+                          ...(reportType === "inventories"
+                            ? [
+                                "draft",
+                                "preparing",
+                                "ready",
+                                "cancelled",
+                                "running",
+                                "closed",
+                                "completed",
+                              ]
+                            : ["planned", "active", "closed"]
+                          ).map((value) => ({
+                            value,
+                            label: t(`reports.filterStatuses.${value}`),
+                          })),
+                        ]}
+                      />
+                    ) : null}
+                    {canIdentify &&
+                    ["shifts", "shift_operators"].includes(reportType) &&
+                    privacy !== "aggregate" ? (
+                      <div className="report-option-field">
+                        <Select
+                          label={t("reports.fields.operator")}
+                          disabled={!operatorsEnabled}
+                          value={operatorId}
+                          onValueChange={setOperatorId}
+                          options={[
+                            { value: "", label: t("reports.any") },
+                            ...(operators.data?.pages.flatMap((page) => page.items) ?? []).map(
+                              (option) => ({
+                                value: option.id,
+                                label: option.name,
+                              }),
+                            ),
+                          ]}
+                        />
+                        {operators.hasNextPage ? (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            disabled={operators.isFetchingNextPage}
+                            onClick={() => void operators.fetchNextPage()}
+                          >
+                            {t("reports.moreOptions")}
+                          </Button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </>
+                )}
+                {(linesEnabled && lines.error) || (operatorsEnabled && operators.error) ? (
+                  <Alert tone="error">{t("reports.optionError")}</Alert>
+                ) : null}
+              </fieldset>
+            </div>
+            <div className="record-side">
+              <div className="record-task">
+                <fieldset>
+                  <legend>{t("reports.sections.privacy")}</legend>
+                  <RadioGroup
+                    aria-label={t("reports.sections.privacy")}
+                    name="privacy"
+                    value={privacy}
+                    options={[
+                      "pseudonymous",
+                      "aggregate",
+                      ...(canIdentify ? ["identified"] : []),
+                    ].map((value) => ({ value, label: t(`reports.privacy.${value}`) }))}
+                    onValueChange={(mode) => {
+                      setPrivacy(mode as PlatformReportPrivacy);
+                      if (mode === "aggregate") setOperatorId("");
+                    }}
                   />
-                  {report.errorCode ? (
-                    <small>{t(`reports.errors.${report.errorCode}`)}</small>
-                  ) : null}
-                </>
-              ),
-            },
-            {
-              key: "created",
-              title: t("reports.fields.created"),
-              render: (report: PlatformReport) => (
-                <>
-                  <time>{new Date(report.createdAt).toLocaleString()}</time>
-                  <small>
-                    {t("reports.expires")}: {new Date(report.expiresAt).toLocaleString()}
-                  </small>
-                </>
-              ),
-            },
-            {
-              key: "rows",
-              title: t("reports.fields.rows"),
-              render: (report: PlatformReport) => report.rowCount ?? "—",
-            },
-            {
-              key: "actions",
-              title: t("reports.fields.actions"),
-              render: (report: PlatformReport) => (
-                <div className="report-actions">
-                  {report.status === "ready" &&
-                  new Date(report.expiresAt).getTime() > Math.max(deadlineNow, Date.now()) &&
-                  canDownload ? (
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      onClick={() => {
-                        if (new Date(report.expiresAt).getTime() <= Date.now()) {
-                          setDeadlineNow(Date.now());
-                          setActionError(true);
-                          return;
-                        }
-                        download.mutate(report.id);
-                      }}
-                    >
-                      {t("reports.download")}
-                    </Button>
-                  ) : null}
-                  {["failed", "expired"].includes(report.status) && canCreate ? (
-                    <Button type="button" variant="secondary" onClick={() => retry(report)}>
-                      {t("reports.retry")}
-                    </Button>
-                  ) : null}
+                  <p className="report-help">
+                    {t(
+                      isPlatformEvidenceReportType(reportType)
+                        ? `reports.privacyHelpTenant.${privacy}`
+                        : `reports.privacyHelp.${privacy}`,
+                    )}
+                  </p>
+                </fieldset>
+
+                <div role="group" className="report-selection" aria-label={t("reports.selected")}>
+                  <h3 id="report-selection-title" tabIndex={-1}>
+                    {t("reports.selected")}
+                  </h3>
+                  {tenantIds.length === 0 && <p className="report-help">{t("reports.choose")}</p>}
+                  {tenantIds.map((id) => {
+                    const name = directory.get(id) ?? id;
+                    return (
+                      <div key={id}>
+                        <span>{name}</span>
+                        <Button
+                          variant="ghost"
+                          size="compact"
+                          aria-label={t("reports.removeTenant", { name })}
+                          onClick={() => changeTenant(id, false)}
+                        >
+                          <UiSymbol name="close" />
+                        </Button>
+                      </div>
+                    );
+                  })}
                 </div>
-              ),
-            },
-          ]}
-          rows={history.data?.items ?? []}
-          empty={t("reports.empty")}
-        />
-        <div className="report-pagination">
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={historyOffset === 0}
-            onClick={() => setHistoryOffset(Math.max(0, historyOffset - 50))}
-          >
-            {t("reports.previous")}
-          </Button>
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={history.data?.nextOffset == null}
-            onClick={() => setHistoryOffset(history.data?.nextOffset ?? historyOffset)}
-          >
-            {t("reports.next")}
-          </Button>
-        </div>
-      </section>
+                {validationError === "filters" ? (
+                  <Alert tone="error">{t("reports.validationError")}</Alert>
+                ) : null}
+                {create.isError ? (
+                  <Alert tone="error">
+                    <span>{t("reports.createError")}</span>
+                    {deliveryAttempt ? (
+                      <Button
+                        size="compact"
+                        type="button"
+                        variant="secondary"
+                        disabled={create.isPending}
+                        onClick={() => create.mutate(deliveryAttempt)}
+                      >
+                        {t("reports.retryDelivery")}
+                      </Button>
+                    ) : null}
+                  </Alert>
+                ) : null}
+                <Button
+                  type="submit"
+                  disabled={!canCreate || tenantIds.length === 0 || create.isPending}
+                  loading={create.isPending}
+                >
+                  {t("reports.create")}
+                </Button>
+              </div>
+              <details className="report-help">
+                <summary>{t("reports.help.title")}</summary>
+                <p>{t("reports.help.metrics")}</p>
+                <p>{t("reports.help.metadata")}</p>
+                <p>{t("reports.help.commerceml")}</p>
+                <p>{t("reports.help.evidence")}</p>
+              </details>
+            </div>
+          </form>
+        </section>
+      )}
     </section>
   );
 }

@@ -12,6 +12,7 @@ import { useAuthClient } from "../../auth/client.js";
 import { clearPlatformChallenge, isPlatformChallengePending } from "../../auth/challenge.js";
 import { platformReturnPath } from "../../auth/return-path.js";
 import { AuthFrame } from "./AuthFrame.js";
+import { OneTimeCode } from "./OneTimeCode.js";
 
 const codeSchema = z.object({ code: z.string().regex(/^\d{6}$/) });
 const passwordSchema = z.object({ password: z.string().min(8) });
@@ -40,55 +41,75 @@ export function TwoFactor() {
     resolver: zodResolver(passwordSchema),
     defaultValues: { password: "" },
   });
-  const recoveryNotice = (location.state as { recoveryComplete?: unknown } | null)
-    ?.recoveryComplete;
+  const state: unknown = location.state;
+  const recoveryNotice =
+    state !== null &&
+    typeof state === "object" &&
+    "recoveryComplete" in state &&
+    state.recoveryComplete === true;
 
   const beginEnrollment = passwordForm.handleSubmit(async ({ password }) => {
     setSubmitError(null);
-    const result = await auth.twoFactor.enable({ password });
-    passwordForm.reset();
-    if (!result.data || result.error) {
-      setSubmitError(result.error?.message ?? t("auth.twoFactor.enrollmentError"));
-      return;
+    try {
+      const result = await auth.twoFactor.enable({ password });
+      if (!result.data || result.error) {
+        setSubmitError("auth.twoFactor.enrollmentError");
+        return;
+      }
+      setEnrollment(result.data);
+    } catch {
+      setSubmitError("auth.boundary.networkBody");
+    } finally {
+      passwordForm.reset();
     }
-    setEnrollment(result.data);
   });
 
   const verify = codeForm.handleSubmit(async ({ code }) => {
     setSubmitError(null);
-    const result = await auth.twoFactor.verifyTotp({ code, trustDevice: false });
-    if (result.error) {
-      if (result.error.code === "INVALID_TWO_FACTOR_COOKIE") {
-        clearPlatformChallenge();
-        void navigate("/login", { replace: true, state: { from: returnPath } });
+    try {
+      const result = await auth.twoFactor.verifyTotp({ code, trustDevice: false });
+      if (result.error) {
+        if (result.error.code === "INVALID_TWO_FACTOR_COOKIE") {
+          clearPlatformChallenge();
+          void navigate("/login", {
+            replace: true,
+            state: { from: returnPath, challengeExpired: true },
+          });
+          return;
+        }
+        codeForm.resetField("code");
+        codeForm.setError("code", { type: "server" }, { shouldFocus: true });
         return;
       }
-      setSubmitError(result.error.message ?? t("auth.twoFactor.codeError"));
-      return;
+      clearPlatformChallenge();
+      codeForm.reset();
+      await session.refetch?.();
+      setEnrollment(null);
+      void navigate(returnPath, { replace: true });
+    } catch {
+      setSubmitError("auth.boundary.networkBody");
     }
-    clearPlatformChallenge();
-    codeForm.reset();
-    setEnrollment(null);
-    await session.refetch?.();
-    void navigate(returnPath, { replace: true });
   });
 
-  const title =
-    mode === "challenge" ? t("auth.twoFactor.challengeTitle") : t("auth.twoFactor.enrollTitle");
-
+  const challenge = mode === "challenge";
   return (
-    <AuthFrame eyebrow={t("auth.twoFactor.eyebrow")} wide={Boolean(enrollment)}>
-      <div className="auth-copy">
-        <h1>{title}</h1>
-        <p>
-          {mode === "challenge"
-            ? t("auth.twoFactor.challengeBody")
-            : t("auth.twoFactor.enrollBody")}
-        </p>
-      </div>
-      {recoveryNotice ? <Alert tone="info">{t("auth.recovery.completed")}</Alert> : null}
-      {submitError ? <Alert tone="error">{submitError}</Alert> : null}
-      {mode === "enroll" && !enrollment ? (
+    <AuthFrame
+      title={t(challenge ? "auth.twoFactor.code" : "auth.twoFactor.enrollTitle")}
+      description={
+        challenge
+          ? t("auth.twoFactor.challengeBody")
+          : enrollment
+            ? undefined
+            : t("auth.twoFactor.enrollBody")
+      }
+      wide={!challenge && Boolean(enrollment)}
+    >
+      {recoveryNotice && !challenge && !enrollment ? (
+        <Alert tone="info">{t("auth.recovery.completed")}</Alert>
+      ) : null}
+      {!challenge && enrollment ? <Enrollment enrollment={enrollment} /> : null}
+      {submitError ? <Alert tone="error">{t(submitError)}</Alert> : null}
+      {!challenge && !enrollment ? (
         <form className="auth-form" onSubmit={(event) => void beginEnrollment(event)} noValidate>
           <Input
             label={t("auth.password")}
@@ -103,62 +124,22 @@ export function TwoFactor() {
             {t("auth.twoFactor.createKey")}
           </Button>
         </form>
-      ) : null}
-      {enrollment ? (
-        <section className="enrollment-secrets" aria-label={t("auth.twoFactor.secretSurface")}>
-          <div className="enrollment-key-row">
-            <QRCodeSVG
-              className="enrollment-qr"
-              value={enrollment.totpURI}
-              size={184}
-              level="M"
-              marginSize={4}
-              role="img"
-              aria-label={t("auth.twoFactor.qrAlt")}
-            />
-            <div className="enrollment-manual">
-              <span className="enrollment-meta">{t("auth.twoFactor.manualTitle")}</span>
-              <p>{t("auth.twoFactor.manualHelp")}</p>
-              <code className="enrollment-uri">{enrollment.totpURI}</code>
-              <p className="enrollment-notice">{t("auth.twoFactor.keyOnce")}</p>
-            </div>
-          </div>
-          <div className="backup-codes-panel">
-            <div className="backup-codes-header">
-              <h2>{t("auth.twoFactor.backupTitle")}</h2>
-              <span className="enrollment-meta">{t("auth.twoFactor.backupMeta")}</span>
-            </div>
-            <ul className="backup-codes">
-              {enrollment.backupCodes.map((code) => (
-                <li key={code}>{code}</li>
-              ))}
-            </ul>
-          </div>
-        </section>
-      ) : null}
-      {mode === "challenge" || enrollment ? (
-        <form className="auth-form" onSubmit={(event) => void verify(event)} noValidate>
-          <Input
-            label={t("auth.twoFactor.code")}
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            maxLength={6}
-            mono
-            {...(codeForm.formState.errors.code ? { error: t("auth.validation.code") } : {})}
-            {...codeForm.register("code")}
-          />
+      ) : (
+        <form className="auth-form auth-verify" onSubmit={(event) => void verify(event)} noValidate>
+          {!challenge ? <h2>{t("auth.twoFactor.code")}</h2> : null}
+          <OneTimeCode control={codeForm.control} />
           <Button type="submit" fullWidth loading={codeForm.formState.isSubmitting}>
-            {t("auth.twoFactor.verify")}
+            {t(challenge ? "auth.login.submit" : "auth.twoFactor.verify")}
           </Button>
         </form>
-      ) : null}
-      {mode === "challenge" ? (
-        <div className="auth-link-group">
-          <Link className="auth-link" to="/recovery">
+      )}
+      {challenge ? (
+        <div className="auth-links">
+          <Link className="auth-link" to="/recovery" state={{ from: returnPath }}>
             {t("auth.twoFactor.useBackup")}
           </Link>
           <Link
-            className="auth-link"
+            className="auth-link auth-link--muted"
             to="/login"
             state={{ from: returnPath }}
             onClick={clearPlatformChallenge}
@@ -168,5 +149,49 @@ export function TwoFactor() {
         </div>
       ) : null}
     </AuthFrame>
+  );
+}
+
+function Enrollment({ enrollment }: { enrollment: EnrollmentSecrets }) {
+  const { t } = useTranslation();
+  const key = URL.canParse(enrollment.totpURI)
+    ? new URL(enrollment.totpURI).searchParams.get("secret")
+    : null;
+  return (
+    <section className="enrollment" aria-label={t("auth.twoFactor.secretSurface")}>
+      <div>
+        <h2>{t("auth.twoFactor.scan")}</h2>
+        <p>{t("auth.twoFactor.manualHelp")}</p>
+        <QRCodeSVG
+          className="enrollment-qr"
+          value={enrollment.totpURI}
+          size={184}
+          level="M"
+          marginSize={4}
+          role="img"
+          aria-label={t("auth.twoFactor.qrAlt")}
+        />
+        <details>
+          <summary>{t("auth.twoFactor.manualTitle")}</summary>
+          {key ? (
+            <>
+              <p>{t("auth.twoFactor.secretLabel")}</p>
+              <code>{key}</code>
+            </>
+          ) : null}
+          <p>{t("auth.twoFactor.uriLabel")}</p>
+          <code>{enrollment.totpURI}</code>
+        </details>
+      </div>
+      <div>
+        <h2>{t("auth.twoFactor.backupTitle")}</h2>
+        <p>{t("auth.twoFactor.keyOnce")}</p>
+        <ul className="backup-codes">
+          {enrollment.backupCodes.map((code) => (
+            <li key={code}>{code}</li>
+          ))}
+        </ul>
+      </div>
+    </section>
   );
 }

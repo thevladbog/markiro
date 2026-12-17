@@ -34,6 +34,7 @@ import {
   type TenantSubscription,
   type TenantSubscriptionAddon,
 } from "./api.js";
+import { useCommerceFormat } from "../commerce/format.js";
 import { tenantErrorMessageKey } from "./errorMessages.js";
 import { useUnsavedChanges } from "./useUnsavedChanges.js";
 
@@ -109,18 +110,21 @@ function SubscriptionCard({
   subscription: TenantSubscription | null;
   financialVisible: boolean;
 }) {
+  const { money } = useCommerceFormat();
   const { t, i18n } = useTranslation();
   const language = i18n.resolvedLanguage?.startsWith("en") ? "en" : "ru";
   if (!subscription) {
     return (
-      <Card className="subscription-card" title={title} titleAs="h2">
+      <section className="subscription-card">
+        <h2>{title}</h2>
         <p className="tenant-muted">{t("tenants.detail.subscription.none")}</p>
-      </Card>
+      </section>
     );
   }
   const version = subscription.planVersion;
   return (
-    <Card className="subscription-card" title={title} titleAs="h2">
+    <section className="subscription-card">
+      <h2>{title}</h2>
       <div className="subscription-card__heading">
         <strong>{versionLabel(version, language)}</strong>
         <StatusChip
@@ -128,7 +132,7 @@ function SubscriptionCard({
           label={t(`tenants.status.${subscription.status}`)}
         />
       </div>
-      <dl className="tenant-facts">
+      <dl className="record-facts">
         {subscription.commercialPeriod ? (
           <div>
             <dt>{t("commercial.purchasedPeriod")}</dt>
@@ -154,11 +158,11 @@ function SubscriptionCard({
         {financialVisible && version.unitPrice ? (
           <div>
             <dt>{t("tenants.detail.subscription.price")}</dt>
-            <dd className="mono">{t("catalog.money", { value: version.unitPrice })}</dd>
+            <dd className="mono">{money(version.unitPrice)}</dd>
           </div>
         ) : null}
       </dl>
-    </Card>
+    </section>
   );
 }
 
@@ -171,6 +175,7 @@ function AddonList({
   addons: TenantSubscriptionAddon[];
   financialVisible: boolean;
 }) {
+  const { money } = useCommerceFormat();
   const { t, i18n } = useTranslation();
   const language = i18n.resolvedLanguage?.startsWith("en") ? "en" : "ru";
   return (
@@ -197,9 +202,7 @@ function AddonList({
                 </span>
                 <span>{t(`tenants.sources.${addon.source}`)}</span>
                 {financialVisible && addon.addonVersion.unitPrice ? (
-                  <span className="mono">
-                    {t("catalog.money", { value: addon.addonVersion.unitPrice })}
-                  </span>
+                  <span className="mono">{money(addon.addonVersion.unitPrice)}</span>
                 ) : null}
               </div>
             </li>
@@ -215,14 +218,12 @@ export function SubscriptionPanel({
   canDirectAssign,
   capabilities,
   financialVisible,
-  accountant,
   offlineTenant = false,
 }: {
   detail: TenantDetail;
   canDirectAssign: boolean;
   capabilities: readonly PlatformCapability[];
   financialVisible: boolean;
-  accountant: boolean;
   /** A tenant without a cabinet: only offline-flagged items are assignable (spec 2026-10-16). */
   offlineTenant?: boolean;
 }) {
@@ -530,9 +531,6 @@ export function SubscriptionPanel({
         />
       </section>
 
-      {offlineTenant ? null : (
-        <EntitlementsPanel tenantId={detail.tenant.id} capabilities={capabilities} />
-      )}
       <div className="addon-grid">
         <AddonList
           title={t("tenants.detail.addons.active")}
@@ -546,7 +544,9 @@ export function SubscriptionPanel({
         />
       </div>
 
-      {accountant ? <Alert tone="info">{t("tenants.assignment.accountantNotice")}</Alert> : null}
+      {offlineTenant ? null : (
+        <EntitlementsPanel tenantId={detail.tenant.id} capabilities={capabilities} />
+      )}
 
       {canDirectAssign ? (
         <Card className="assignment-card" title={t("tenants.assignment.title")} titleAs="h2">
@@ -683,7 +683,8 @@ export function SubscriptionPanel({
         </Card>
       ) : null}
 
-      <Card className="history-card" title={t("tenants.detail.historyTitle")} titleAs="h2">
+      <section className="tenant-history">
+        <h2>{t("tenants.detail.historyTitle")}</h2>
         {detail.events.length === 0 ? (
           <p className="tenant-muted">{t("tenants.detail.historyEmpty")}</p>
         ) : (
@@ -704,7 +705,7 @@ export function SubscriptionPanel({
             ))}
           </ol>
         )}
-      </Card>
+      </section>
 
       <ConfirmDialog
         open={confirmation !== null}

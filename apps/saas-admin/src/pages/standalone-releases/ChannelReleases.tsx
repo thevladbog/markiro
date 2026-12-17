@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -11,6 +11,8 @@ import { Alert, Button, StatusChip } from "@markiro/ui";
 
 import { formatMegabytes, formatReleaseDateTime } from "./releaseFormat.js";
 
+const HISTORY_PAGE_SIZE = 5;
+
 export interface PointerMove {
   operationId: string;
   expectedRevision: string;
@@ -20,30 +22,72 @@ export interface PointerMove {
   direction: "promote" | "rollback";
 }
 
-function copyText(value: string) {
-  try {
-    void navigator.clipboard?.writeText(value).catch(() => undefined);
-  } catch {
-    // Clipboard permissions are optional; the full hash stays in the title.
-  }
+function ReleaseDigest({
+  label,
+  value,
+  copyLabel,
+}: {
+  label: string;
+  value: string;
+  copyLabel: string;
+}) {
+  const { t } = useTranslation();
+  const [result, setResult] = useState<"copied" | "copyError" | null>(null);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setResult("copied");
+    } catch {
+      setResult("copyError");
+    }
+  };
+  return (
+    <div className="releases-entry__checksum">
+      <dt>{label}</dt>
+      <dd className="releases-sha">
+        <code className="releases-hash" title={value}>
+          {value}
+        </code>
+        <Button
+          size="compact"
+          variant="secondary"
+          aria-label={copyLabel}
+          onClick={() => void copy()}
+          onBlur={() => setResult(null)}
+        >
+          {t("standaloneReleases.list.copy")}
+        </Button>
+        <span role="status">{result && t(`standaloneReleases.list.${result}`)}</span>
+      </dd>
+    </div>
+  );
 }
 
 export function ChannelReleases({
   view,
+  search,
   busy,
   onMove,
   onRegisterPending,
 }: {
   view: StandaloneReleaseChannelView;
+  search: string;
   busy: boolean;
   onMove: (move: PointerMove) => void;
-  onRegisterPending: (version: string) => void;
+  onRegisterPending: (intentId: string) => void;
 }) {
   const { t, i18n } = useTranslation();
   const language = i18n.resolvedLanguage ?? i18n.language;
   const headingId = useId();
   const { channel, latest } = view;
+  const [limit, setLimit] = useState(HISTORY_PAGE_SIZE);
+  const matches = view.releases.filter(
+    (release) =>
+      release.version.includes(search) ||
+      release.notes.some((note) => note.toLowerCase().includes(search)),
+  );
 
+  const visible = matches.slice(0, limit);
   const action = (release: StandaloneRelease) => {
     if (release.version === latest) {
       return <StatusChip phase="active" label={t("standaloneReleases.list.latestBadge")} />;
@@ -78,13 +122,15 @@ export function ChannelReleases({
   };
 
   return (
-    <section className="commerce-ledger releases-channel" aria-labelledby={headingId}>
-      <header className="commerce-ledger__header">
+    <section className="releases-channel" aria-labelledby={headingId}>
+      <header className="releases-channel__heading">
         <h2 id={headingId}>{t(`standaloneReleases.channelTitle.${channel}`)}</h2>
-        <span className="commerce-ledger__count">
-          {latest === null
-            ? t("standaloneReleases.list.noLatest")
-            : t("standaloneReleases.list.latest", { version: latest })}
+        <span className="releases-channel__latest">
+          {!view.latestReadable
+            ? t("standaloneReleases.list.latestUnknown")
+            : latest === null
+              ? t("standaloneReleases.list.noLatest")
+              : t("standaloneReleases.list.latest", { version: latest })}
         </span>
       </header>
       <div className="releases-channel__alerts">
@@ -113,10 +159,16 @@ export function ChannelReleases({
         ) : null}
       </div>
       <div className="releases-history">
-        {view.releases.length === 0 ? (
-          <p className="releases-muted">{t("standaloneReleases.list.empty")}</p>
+        {visible.length === 0 ? (
+          <p className="releases-muted" role="status">
+            {t(
+              view.releases.length
+                ? "standaloneReleases.list.noMatch"
+                : "standaloneReleases.list.empty",
+            )}
+          </p>
         ) : (
-          view.releases.map((release) => (
+          visible.map((release) => (
             <article className="releases-entry" key={release.version} aria-label={release.version}>
               <header className="releases-entry__header">
                 <h3 className="releases-entry__version">{release.version}</h3>
@@ -145,7 +197,6 @@ export function ChannelReleases({
                   className="releases-entry__changes"
                   aria-label={t("standaloneReleases.list.notes")}
                 >
-                  <h4>{t("standaloneReleases.list.notes")}</h4>
                   <ul className="releases-notes">
                     {release.notes.map((note, index) => (
                       <li key={index}>{note}</li>
@@ -155,10 +206,10 @@ export function ChannelReleases({
               ) : null}
               <footer className="releases-entry__footer">
                 <span className="releases-files">
-                  <a href={release.installer.url} rel="noreferrer">
+                  <a className="commerce-link" href={release.installer.url} rel="noreferrer">
                     {t("standaloneReleases.list.installerLink")}
                   </a>
-                  <a href={release.manifest.url} rel="noreferrer">
+                  <a className="commerce-link" href={release.manifest.url} rel="noreferrer">
                     {t("standaloneReleases.list.manifestLink")}
                   </a>
                 </span>
@@ -167,7 +218,11 @@ export function ChannelReleases({
                   <dl className="releases-entry__meta">
                     <div>
                       <dt>{t("standaloneReleases.list.registeredAt")}</dt>
-                      <dd>{formatReleaseDateTime(release.registeredAt, language)}</dd>
+                      <dd>
+                        <time dateTime={release.registeredAt}>
+                          {formatReleaseDateTime(release.registeredAt, language)}
+                        </time>
+                      </dd>
                     </div>
                     <div>
                       <dt>{t("standaloneReleases.list.kid")}</dt>
@@ -175,27 +230,27 @@ export function ChannelReleases({
                         <code>{release.kid}</code>
                       </dd>
                     </div>
-                    <div className="releases-entry__checksum">
-                      <dt>{t("standaloneReleases.list.sha256")}</dt>
-                      <dd className="releases-sha">
-                        <code
-                          className="releases-hash releases-hash--full"
-                          title={release.installer.sha256}
-                        >
-                          {release.installer.sha256}
-                        </code>
-                        <Button
-                          size="compact"
-                          variant="secondary"
-                          aria-label={t("standaloneReleases.list.copyShaFor", {
-                            version: release.version,
-                          })}
-                          onClick={() => copyText(release.installer.sha256)}
-                        >
-                          {t("standaloneReleases.list.copy")}
-                        </Button>
-                      </dd>
-                    </div>
+                    <ReleaseDigest
+                      label={t("standaloneReleases.list.source")}
+                      value={release.sourceSha}
+                      copyLabel={t("standaloneReleases.list.copySource", {
+                        version: release.version,
+                      })}
+                    />
+                    <ReleaseDigest
+                      label={t("standaloneReleases.list.sha256")}
+                      value={release.installer.sha256}
+                      copyLabel={t("standaloneReleases.list.copyShaFor", {
+                        version: release.version,
+                      })}
+                    />
+                    <ReleaseDigest
+                      label={t("standaloneReleases.list.manifestSha")}
+                      value={release.manifest.sha256}
+                      copyLabel={t("standaloneReleases.list.copyManifest", {
+                        version: release.version,
+                      })}
+                    />
                   </dl>
                 </details>
               </footer>
@@ -203,6 +258,19 @@ export function ChannelReleases({
           ))
         )}
       </div>
+      {matches.length > visible.length && (
+        <footer className="registry-footer">
+          <span aria-live="polite">
+            {t("standaloneReleases.list.count", { visible: visible.length, total: matches.length })}
+          </span>
+          <Button
+            variant="secondary"
+            onClick={() => setLimit((current) => current + HISTORY_PAGE_SIZE)}
+          >
+            {t("standaloneReleases.list.more")}
+          </Button>
+        </footer>
+      )}
     </section>
   );
 }

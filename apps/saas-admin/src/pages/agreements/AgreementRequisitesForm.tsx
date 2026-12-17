@@ -1,3 +1,5 @@
+import { WrappingInput } from "../../components/WrappingInput.js";
+import { useState } from "react";
 import type { AgreementRequisitesInput } from "@markiro/platform-contracts";
 import { Field, Input, Select } from "@markiro/ui";
 import { useTranslation } from "react-i18next";
@@ -94,12 +96,19 @@ export function AgreementRequisitesForm({
   value,
   onChange,
   disabled = false,
+  showErrors = false,
 }: {
   value: RequisitesDraft;
   onChange: (next: RequisitesDraft) => void;
   disabled?: boolean;
+  showErrors?: boolean;
 }) {
   const { t } = useTranslation();
+  const digitError = (text: string, length: number, optional = false) =>
+    showErrors && !(optional && !text.trim()) && (text.length !== length || !/^\d+$/.test(text))
+      ? { error: t("agreements.deal.digits", { length }) }
+      : {};
+  const [query, setQuery] = useState("");
   const set = <K extends keyof RequisitesDraft>(key: K, next: RequisitesDraft[K]) =>
     onChange({ ...value, [key]: next });
 
@@ -122,10 +131,10 @@ export function AgreementRequisitesForm({
           />
 
           {!disabled && (
-            <div className="agreement-group__wide">
+            <div>
               <OrganizationSuggestField
-                value={value.inn}
-                onValueChange={(next) => set("inn", next)}
+                value={query}
+                onValueChange={setQuery}
                 onSelect={(suggestion) =>
                   onChange({
                     ...value,
@@ -146,7 +155,7 @@ export function AgreementRequisitesForm({
 
           <div className="agreement-group__wide">
             <Field label={t("agreements.fields.name")} htmlFor="agreement-name">
-              <Input
+              <WrappingInput
                 id="agreement-name"
                 value={value.name}
                 disabled={disabled}
@@ -154,8 +163,17 @@ export function AgreementRequisitesForm({
               />
             </Field>
           </div>
-
-          <Field label={t("agreements.fields.inn")} htmlFor="agreement-inn">
+        </div>
+        <div className="agreement-group__grid agreement-group__grid--three">
+          <Field
+            label={t("agreements.fields.inn")}
+            htmlFor="agreement-inn"
+            {...digitError(
+              value.inn,
+              value.kind === "legal_entity" ? 10 : 12,
+              value.kind === "individual",
+            )}
+          >
             <Input
               id="agreement-inn"
               value={value.inn}
@@ -167,7 +185,11 @@ export function AgreementRequisitesForm({
 
           {value.kind === "legal_entity" && (
             <>
-              <Field label={t("agreements.fields.kpp")} htmlFor="agreement-kpp">
+              <Field
+                label={t("agreements.fields.kpp")}
+                htmlFor="agreement-kpp"
+                {...digitError(value.kpp, 9)}
+              >
                 <Input
                   id="agreement-kpp"
                   value={value.kpp}
@@ -176,7 +198,11 @@ export function AgreementRequisitesForm({
                   onChange={(event) => set("kpp", event.target.value)}
                 />
               </Field>
-              <Field label={t("agreements.fields.ogrn")} htmlFor="agreement-ogrn">
+              <Field
+                label={t("agreements.fields.ogrn")}
+                htmlFor="agreement-ogrn"
+                {...digitError(value.ogrn, 13)}
+              >
                 <Input
                   id="agreement-ogrn"
                   value={value.ogrn}
@@ -189,7 +215,11 @@ export function AgreementRequisitesForm({
           )}
 
           {value.kind === "sole_proprietor" && (
-            <Field label={t("agreements.fields.ogrnip")} htmlFor="agreement-ogrnip">
+            <Field
+              label={t("agreements.fields.ogrnip")}
+              htmlFor="agreement-ogrnip"
+              {...digitError(value.ogrnip, 15)}
+            >
               <Input
                 id="agreement-ogrnip"
                 value={value.ogrnip}
@@ -208,7 +238,7 @@ export function AgreementRequisitesForm({
           <div className="agreement-group__wide">
             {disabled ? (
               <Field label={t("agreements.fields.address")} htmlFor="agreement-address">
-                <Input id="agreement-address" value={value.address} disabled />
+                <WrappingInput id="agreement-address" value={value.address} disabled />
               </Field>
             ) : (
               <AddressSuggestField
@@ -264,7 +294,7 @@ export function AgreementRequisitesForm({
 
           <div className="agreement-group__wide">
             <Field label={t("agreements.fields.bankName")} htmlFor="agreement-bank">
-              <Input
+              <WrappingInput
                 id="agreement-bank"
                 value={value.bankName}
                 disabled={disabled}
@@ -272,8 +302,13 @@ export function AgreementRequisitesForm({
               />
             </Field>
           </div>
-
-          <Field label={t("agreements.fields.bic")} htmlFor="agreement-bic">
+        </div>
+        <div className="agreement-group__grid agreement-group__grid--three">
+          <Field
+            label={t("agreements.fields.bic")}
+            htmlFor="agreement-bic"
+            {...digitError(value.bic, 9, true)}
+          >
             <Input
               id="agreement-bic"
               value={value.bic}
@@ -283,7 +318,11 @@ export function AgreementRequisitesForm({
             />
           </Field>
 
-          <Field label={t("agreements.fields.settlementAccount")} htmlFor="agreement-rs">
+          <Field
+            label={t("agreements.fields.settlementAccount")}
+            htmlFor="agreement-rs"
+            {...digitError(value.settlementAccount, 20, true)}
+          >
             <Input
               id="agreement-rs"
               value={value.settlementAccount}
@@ -293,7 +332,11 @@ export function AgreementRequisitesForm({
             />
           </Field>
 
-          <Field label={t("agreements.fields.correspondentAccount")} htmlFor="agreement-ks">
+          <Field
+            label={t("agreements.fields.correspondentAccount")}
+            htmlFor="agreement-ks"
+            {...digitError(value.correspondentAccount, 20, true)}
+          >
             <Input
               id="agreement-ks"
               value={value.correspondentAccount}

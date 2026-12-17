@@ -19,8 +19,6 @@ import { DocumentSummary } from "../src/pages/documents/DocumentSummary.js";
 import { createLineFromCatalog } from "../src/pages/documents/documentDraft.js";
 import type { TenantListItem } from "../src/pages/tenants/api.js";
 
-const globalCss = readFileSync("src/global.css", "utf8");
-
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
@@ -197,6 +195,34 @@ async function selectCombobox(
 }
 
 describe("DocumentComposer", () => {
+  it("gives a locked customer and a named line their own space with visible, short field labels", async () => {
+    await i18n.changeLanguage("ru");
+    const { container } = renderComposer({
+      kind: "offer",
+      editing: true,
+      lockedTenantName: "Молочная мастерская",
+      lockedTenantId: tenant.id,
+      initialDraft: {
+        tenantId: tenant.id,
+        applicationMode: "automatic",
+        date: "",
+        lines: [createLineFromCatalog(plan, "existing")],
+      },
+    });
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Редактирование предложения" }),
+    ).toBeDefined();
+    expect(screen.getByText("Клиент · Молочная мастерская")).toBeDefined();
+    expect(screen.getByText("Причина изменения цены")).toBeDefined();
+    expect(
+      screen.getByRole("textbox", { name: "Причина изменения цены Базовый тариф" }),
+    ).toBeDefined();
+    expect(screen.getByText("Комментарий")).toBeDefined();
+    expect(screen.getByText("Количество")).toBeDefined();
+    expect(screen.getByText("Активация")).toBeDefined();
+    expect(container.querySelector('input[type="date"]')).toBeNull();
+  });
+
   it("closes the date picker and blocks date changes when submission starts", async () => {
     await i18n.changeLanguage("ru");
     const user = userEvent.setup();
@@ -313,9 +339,10 @@ describe("DocumentComposer", () => {
         lines: [{ ...createLineFromCatalog(plan, "frozen"), agreedUnitPrice: "0.03" }],
       },
     });
-    expect(screen.getByText("0.02 ₽")).toBeDefined();
-    expect(screen.getByText("0.01 ₽")).toBeDefined();
-    expect(screen.getByText("0.03 ₽")).toBeDefined();
+    expect((await screen.findByText(`Клиент · ${tenant.name}`)).title).toBe(tenant.id);
+    expect(screen.getByText("0,02 ₽")).toBeDefined();
+    expect(screen.getByText("0,01 ₽")).toBeDefined();
+    expect(screen.getByText("0,03 ₽")).toBeDefined();
     expect((screen.getByLabelText("Цена Базовый тариф") as HTMLInputElement).disabled).toBe(true);
     expect(screen.queryByRole("combobox", { name: "Добавить позицию" })).toBeNull();
   });
@@ -336,12 +363,15 @@ describe("DocumentComposer", () => {
     expect(
       screen.getByText("Реквизиты и выбранный счёт фиксируются при выпуске документа."),
     ).toBeDefined();
+    const account = screen.getByRole("combobox", { name: "Расчётный счёт продавца" });
+    expect(account.textContent).toBe("•••• 0001 · Основной");
     await selectCombobox(
       user,
       "Расчётный счёт продавца",
-      "Резервный",
-      "Резервный · •••• 0002 · Банк резервный",
+      "Банк резервный",
+      "•••• 0002 · Резервный\\s*Банк резервный$",
     );
+    expect(account.textContent).toBe("•••• 0002 · Резервный");
     await selectCombobox(user, "Добавить позицию", "v3", "Базовый тариф · plan-basic · v3");
     await user.click(screen.getByRole("button", { name: "Создать черновик счёта" }));
 
@@ -390,11 +420,14 @@ describe("DocumentComposer", () => {
     await selectCombobox(user, "Добавить позицию", "Запуск", "Запуск · service-launch · v3");
 
     expect(container.querySelector("select:not([aria-hidden])")).toBeNull();
-    expect(container.querySelector(".document-lines-table")?.getAttribute("tabindex")).toBe("0");
+    expect(screen.getByRole("list", { name: "Позиции документа" })).toBeDefined();
+    expect(screen.getAllByRole("listitem")).toHaveLength(4);
+    expect(screen.getAllByRole("heading", { name: "Базовый тариф" })).toHaveLength(2);
+    expect(container.querySelector("table")).toBeNull();
     expect(screen.getAllByRole("combobox", { name: /Политика активации/ })).toHaveLength(3);
-    expect(screen.getByText("300.10 ₽")).toBeDefined();
-    expect(screen.getByText("60.00 ₽")).toBeDefined();
-    expect(screen.getByText("360.10 ₽")).toBeDefined();
+    expect(screen.getByText("300,10 ₽")).toBeDefined();
+    expect(screen.getByText("60,00 ₽")).toBeDefined();
+    expect(screen.getByText("360,10 ₽")).toBeDefined();
 
     await user.click(
       screen.getAllByRole("combobox", { name: "Политика активации Базовый тариф" })[1]!,
@@ -409,9 +442,9 @@ describe("DocumentComposer", () => {
 
     await user.click(screen.getAllByRole("button", { name: "Удалить Базовый тариф" })[0]!);
     await user.click(screen.getByRole("button", { name: "Переместить Запуск вверх" }));
-    expect(screen.getByText("153.00 ₽")).toBeDefined();
-    expect(screen.getByText("30.00 ₽")).toBeDefined();
-    expect(screen.getByText("183.00 ₽")).toBeDefined();
+    expect(screen.getByText("153,00 ₽")).toBeDefined();
+    expect(screen.getByText("30,00 ₽")).toBeDefined();
+    expect(screen.getByText("183,00 ₽")).toBeDefined();
     expect(
       (screen.getByRole("button", { name: "Переместить Базовый тариф вверх" }) as HTMLButtonElement)
         .disabled,
@@ -604,11 +637,13 @@ describe("DocumentComposer", () => {
       },
     });
 
-    const action = screen.getByRole("button", { name: "Переместить Базовый тариф вверх" });
+    expect(screen.queryByRole("button", { name: /Переместить/ })).toBeNull();
+    const action = screen.getByRole("button", { name: "Удалить Базовый тариф" });
 
-    expect(action.classList.contains("document-line__action")).toBe(true);
-    expect(globalCss).toMatch(/\.document-line__action\s*\{[^}]*width:\s*44px;/);
-    expect(globalCss).toMatch(/\.document-line__action\s*\{[^}]*min-width:\s*44px;/);
+    expect(action.classList.contains("draft-line__action")).toBe(true);
+    const editorCss = readFileSync("src/pages/documents/document-editor.css", "utf8");
+    expect(editorCss).toMatch(/\.draft-line__action\s*\{[^}]*width:\s*44px;/);
+    expect(editorCss).toMatch(/\.draft-line__action\s*\{[^}]*min-width:\s*44px;/);
   });
 
   it("sells a plan for an explicit date term at a whole-term price", async () => {
@@ -634,12 +669,12 @@ describe("DocumentComposer", () => {
       },
     });
     expect((screen.getByLabelText("Количество Лицензия") as HTMLInputElement).disabled).toBe(true);
-    fireEvent.change(screen.getByLabelText("Действует с, Лицензия"), {
-      target: { value: "2026-11-01" },
-    });
-    fireEvent.change(screen.getByLabelText("Действует по (включительно), Лицензия"), {
-      target: { value: "2027-05-27" },
-    });
+    vi.setSystemTime(new Date("2026-11-01T12:00:00Z"));
+    await user.click(screen.getByRole("button", { name: "Действует с, Лицензия" }));
+    await user.click(screen.getByRole("button", { name: /^1 ноября 2026/ }));
+    vi.setSystemTime(new Date("2027-05-27T12:00:00Z"));
+    await user.click(screen.getByRole("button", { name: "Действует по (включительно), Лицензия" }));
+    await user.click(screen.getByRole("button", { name: /^27 мая 2027/ }));
     const price = screen.getByLabelText("Цена Лицензия") as HTMLInputElement;
     await user.clear(price);
     await user.type(price, "70000");
@@ -686,9 +721,9 @@ describe("DocumentComposer", () => {
         ],
       },
     });
-    fireEvent.change(screen.getByLabelText("Действует с, Лицензия"), {
-      target: { value: "2026-11-01" },
-    });
+    vi.setSystemTime(new Date("2026-11-01T12:00:00Z"));
+    await user.click(screen.getByRole("button", { name: "Действует с, Лицензия" }));
+    await user.click(screen.getByRole("button", { name: /^1 ноября 2026/ }));
     await user.click(screen.getByRole("button", { name: "Создать черновик счёта" }));
     expect(props.onSubmit).not.toHaveBeenCalled();
     expect(screen.getAllByText("Укажите обе даты срока или очистите обе").length).toBeGreaterThan(
@@ -710,7 +745,10 @@ describe("DocumentComposer", () => {
     const price = screen.getByLabelText("Цена Запуск") as HTMLInputElement;
 
     await user.clear(price);
+    expect(screen.getByText("Итого").nextElementSibling?.textContent).toBe("—");
     await user.type(price, "125,5");
+    expect(price.value).toBe("125,5");
+    expect(screen.getByText("Итого").nextElementSibling?.textContent).toMatch(/^125,50\s₽$/);
     await user.type(screen.getByLabelText("Комментарий Запуск"), "Расширенная настройка линии");
 
     expect(price.value).toBe("125.50");

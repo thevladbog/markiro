@@ -251,11 +251,7 @@ function InvoiceEditor() {
   ) {
     return (
       <section className="catalog-page">
-        <SectionHeader
-          eyebrow="COMMERCE / INVOICES / NEW"
-          title={t("billing.newTitle")}
-          description={t("billing.newDescription")}
-        />
+        <SectionHeader title={t("billing.newTitle")} description={t("billing.newDescription")} />
         <Spinner label={t("shell.routeLoading")} />
       </section>
     );
@@ -263,11 +259,7 @@ function InvoiceEditor() {
   if (invalidSourceNavigation || staleSourceNavigation) {
     return (
       <section className="catalog-page">
-        <SectionHeader
-          eyebrow="COMMERCE / INVOICES / NEW"
-          title={t("billing.newTitle")}
-          description={t("billing.newDescription")}
-        />
+        <SectionHeader title={t("billing.newTitle")} description={t("billing.newDescription")} />
         <Alert tone="error">{t("billing.sourceUnavailable")}</Alert>
       </section>
     );
@@ -294,11 +286,7 @@ function InvoiceEditor() {
   ) {
     return (
       <section className="catalog-page">
-        <SectionHeader
-          eyebrow="COMMERCE / INVOICES / NEW"
-          title={t("billing.newTitle")}
-          description={t("billing.newDescription")}
-        />
+        <SectionHeader title={t("billing.newTitle")} description={t("billing.newDescription")} />
         <Alert tone="error">{t("documents.errors.loadInvoiceEditor")}</Alert>
       </section>
     );

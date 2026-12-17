@@ -1,3 +1,4 @@
+import { usePlatformPrincipal } from "../../auth/PlatformAuthBoundary.js";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -11,10 +12,11 @@ import {
   Select,
   Spinner,
   StatusChip,
-  Table,
   type TagPhase,
 } from "@markiro/ui";
 
+import { Registry, useRegistry } from "../commerce/Registry.js";
+import { useCommerceFormat } from "../commerce/format.js";
 import { listAgreements, type AgreementStatus, type AgreementSummary } from "./api.js";
 import { TenantLink, useTenantNames } from "./tenantNames.js";
 
@@ -35,132 +37,207 @@ export const AGREEMENT_STATUS_TO_PHASE: Record<AgreementStatus, TagPhase> = {
   terminated: "retired",
 };
 
+export function AgreementStatusChip({
+  status,
+  offer,
+}: {
+  status: AgreementStatus;
+  offer: boolean;
+}) {
+  const { t } = useTranslation();
+  const waiting = offer && status === "sent";
+  return (
+    <StatusChip
+      phase={waiting ? "attention" : AGREEMENT_STATUS_TO_PHASE[status]}
+      label={
+        waiting
+          ? t("agreements.deal.waiting")
+          : offer && status === "signed"
+            ? t("agreements.deal.accepted")
+            : t("agreements.statuses." + status)
+      }
+    />
+  );
+}
+
 export function AgreementsPage() {
   const { t } = useTranslation();
+  const { date } = useCommerceFormat();
   const navigate = useNavigate();
+  const canWrite = usePlatformPrincipal().capabilities.includes("agreements.write");
   const [status, setStatus] = useState<AgreementStatus | "">("");
+  const [basis, setBasis] = useState("");
   const [withoutTenant, setWithoutTenant] = useState(false);
   const [search, setSearch] = useState("");
-
   const query = {
-    ...(status === "" ? {} : { status }),
+    ...(status ? { status } : {}),
     ...(withoutTenant ? { withoutTenant: true } : {}),
-    ...(search.trim() === "" ? {} : { search: search.trim() }),
+    ...(search.trim() ? { search: search.trim() } : {}),
   };
   const agreements = useQuery({
     queryKey: ["platform", "agreements", query],
     queryFn: () => listAgreements(query),
   });
-
-  const tenantNames = useTenantNames(
-    agreements.data?.agreements.map((agreement) => agreement.tenantId) ?? [],
+  const page = useRegistry(
+    (agreements.data?.agreements ?? []).filter(
+      (row) => !basis || (row.scenario ?? "individual") === basis,
+    ),
   );
-
+  const names = useTenantNames(page.visible.map((row) => row.tenantId));
+  function reset() {
+    setBasis("");
+    setStatus("");
+    setWithoutTenant(false);
+    setSearch("");
+    page.setIndex(0);
+  }
   return (
-    <section className="catalog-page">
+    <section className="registry-page agreements-registry">
       <SectionHeader
-        eyebrow="COMMERCE / AGREEMENTS"
         title={t("agreements.title")}
-        description={t("agreements.description")}
         actions={
-          <Button type="button" onClick={() => void navigate("/agreements/new")}>
-            {t("agreements.create")}
-          </Button>
+          canWrite && (
+            <Button onClick={() => void navigate("/agreements/new")}>
+              {t("agreements.create")}
+            </Button>
+          )
         }
       />
-
-      <div className="page-filters" role="group" aria-label={t("agreements.filters.label")}>
-        <Select
-          id="agreements-status"
-          label={t("agreements.filters.status")}
-          value={status}
-          options={[
-            { value: "", label: t("agreements.filters.anyStatus") },
-            ...STATUSES.map((value) => ({ value, label: t(`agreements.statuses.${value}`) })),
-          ]}
-          onValueChange={(next) => setStatus(next)}
-        />
+      <div className="registry-filters" role="group" aria-label={t("agreements.filters.label")}>
         <Input
           id="agreements-search"
           label={t("agreements.filters.search")}
           value={search}
           placeholder={t("agreements.filters.searchPlaceholder")}
-          onChange={(event) => setSearch(event.target.value)}
+          maxLength={200}
+          onChange={(event) => {
+            setSearch(event.target.value);
+            page.setIndex(0);
+          }}
+        />
+        <Select
+          native
+          id="agreements-basis"
+          label={t("commerce.basis")}
+          value={basis}
+          onValueChange={(value) => {
+            setBasis(value);
+            page.setIndex(0);
+          }}
+          options={[
+            { value: "", label: t("commerce.all") },
+            { value: "offer", label: t("agreements.deal.offerBadge") },
+            { value: "individual", label: t("commerce.individual") },
+          ]}
+        />
+        <Select
+          id="agreements-status"
+          label={t("agreements.filters.status")}
+          value={status}
+          options={[
+            { value: "", label: t("commerce.all") },
+            ...STATUSES.map((value) => ({
+              value,
+              label:
+                value === "sent" && basis === "offer"
+                  ? t("agreements.deal.waiting")
+                  : value === "signed" && basis === "offer"
+                    ? t("agreements.deal.accepted")
+                    : t("agreements.statuses." + value),
+            })),
+          ]}
+          onValueChange={(value) => {
+            setStatus(value);
+            page.setIndex(0);
+          }}
         />
         <Checkbox
           checked={withoutTenant}
-          onCheckedChange={setWithoutTenant}
+          onCheckedChange={(v) => {
+            setWithoutTenant(v);
+            page.setIndex(0);
+          }}
           label={t("agreements.filters.withoutTenant")}
         />
       </div>
-
-      {agreements.isPending && <Spinner label={t("shell.routeLoading")} />}
-      {agreements.error && <Alert tone="error">{t("agreements.loadError")}</Alert>}
-
-      {agreements.data && (
-        <Table<AgreementSummary>
-          scrollLabel={t("agreements.title")}
+      {agreements.isPending ? (
+        <Spinner label={t("shell.routeLoading")} />
+      ) : agreements.error ? (
+        <Alert tone="error">{t("agreements.loadError")}</Alert>
+      ) : (
+        <Registry<AgreementSummary>
+          page={page}
+          name={t("agreements.title")}
           empty={t("agreements.list.empty")}
-          rows={[...agreements.data.agreements]}
-          getRowKey={(row) => row.id}
+          reset={basis || status || search.trim() || withoutTenant ? reset : undefined}
           columns={[
             {
               key: "number",
+              width: 136,
               title: t("agreements.columns.number"),
               mono: true,
-              render: (row) => <Link to={`/agreements/${row.id}`}>{row.number}</Link>,
+              render: (row) => <Link to={"/agreements/" + row.id}>{row.number}</Link>,
             },
             {
-              key: "counterparty",
-              title: t("agreements.columns.counterparty"),
-              wrap: true,
-              render: (row) => row.counterpartyName,
-            },
-            {
-              key: "inn",
-              title: t("agreements.columns.inn"),
-              mono: true,
-              render: (row) => row.counterpartyInn ?? "—",
-            },
-            {
-              key: "status",
-              title: t("agreements.columns.status"),
+              key: "company",
+              title: t("commerce.company"),
               render: (row) => (
-                <StatusChip
-                  phase={AGREEMENT_STATUS_TO_PHASE[row.status]}
-                  label={t(`agreements.statuses.${row.status}`)}
-                />
+                <>
+                  {row.counterpartyName}
+                  <small>
+                    {row.counterpartyInn && (
+                      <>
+                        {t("agreements.columns.inn")} {row.counterpartyInn} ·{" "}
+                      </>
+                    )}
+                    {row.tenantId ? (
+                      <TenantLink tenantId={row.tenantId} name={names.get(row.tenantId)} />
+                    ) : (
+                      <span>{t("agreements.list.noTenant")}</span>
+                    )}
+                  </small>
+                </>
               ),
             },
             {
-              key: "documentForm",
-              title: t("agreements.columns.documentForm"),
-              mono: true,
-              // A badge, not a sentence: the column is narrow and the value is
-              // one of two.
+              key: "basis",
+              width: 164,
+              title: t("commerce.basis"),
               render: (row) =>
-                t(
-                  row.documentForm === "ru_en"
-                    ? "agreements.documentForm.badgeRuEn"
-                    : "agreements.documentForm.badgeRu",
-                ),
-            },
-            {
-              key: "conclusionDate",
-              title: t("agreements.columns.conclusionDate"),
-              mono: true,
-              render: (row) => row.conclusionDate ?? "—",
-            },
-            {
-              key: "tenant",
-              title: t("agreements.columns.tenant"),
-              wrap: true,
-              render: (row) =>
-                row.tenantId ? (
-                  <TenantLink tenantId={row.tenantId} name={tenantNames.get(row.tenantId)} />
+                row.scenario === "offer" ? (
+                  t("agreements.deal.offerBadge")
                 ) : (
-                  <span className="agreement-muted">{t("agreements.list.noTenant")}</span>
+                  <>
+                    {t("commerce.individual")}
+                    <small>
+                      {t(
+                        row.documentForm === "ru_en"
+                          ? "agreements.documentForm.badgeRuEn"
+                          : "agreements.documentForm.badgeRu",
+                      )}
+                    </small>
+                  </>
                 ),
+            },
+            {
+              key: "date",
+              width: 115,
+              title: t("commerce.date"),
+              mono: true,
+              render: (row) => (
+                <>
+                  {date(row.conclusionDate ?? row.createdAt)}
+                  {!row.conclusionDate && <small>{t("commerce.created")}</small>}
+                </>
+              ),
+            },
+            {
+              key: "status",
+              width: 184,
+              title: t("agreements.columns.status"),
+              render: (row) => (
+                <AgreementStatusChip offer={row.scenario === "offer"} status={row.status} />
+              ),
             },
           ]}
         />

@@ -1,3 +1,4 @@
+import { DetailTable, type DetailColumn } from "../../components/DetailTable.js";
 import type {
   PlatformGrantActivationCancelRequest,
   PlatformGrantActivationConfirmRequest,
@@ -5,15 +6,7 @@ import type {
   PlatformGrantActivationPrepareRequest,
   PlatformGrantReadinessPreviewResponse,
 } from "@markiro/platform-contracts";
-import {
-  Alert,
-  Button,
-  Input,
-  StatusChip,
-  Table,
-  type TableColumn,
-  type TagPhase,
-} from "@markiro/ui";
+import { Alert, Button, Input, StatusChip, type TagPhase } from "@markiro/ui";
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -210,7 +203,7 @@ export function OfflineGrantActivationPanel({
     },
   });
 
-  const columns: TableColumn<PlatformGrantActivationPreparation>[] = [
+  const columns: DetailColumn<PlatformGrantActivationPreparation>[] = [
     {
       key: "cohort",
       title: t("catalog.offlineActivation.columns.cohort"),
@@ -264,7 +257,7 @@ export function OfflineGrantActivationPanel({
         </div>
       ) : null}
       {list.isError ? <Alert tone="error">{t("catalog.offlineActivation.loadError")}</Alert> : null}
-      {items.length ? <Table columns={columns} rows={items} empty="" /> : null}
+      {items.length ? <DetailTable columns={columns} rows={items} empty="" /> : null}
       {items.map((item) => {
         const actionable = item.state === "prepared" || item.state === "needs_review";
         if (!actionable) return null;

@@ -217,8 +217,7 @@ export function FileDropZone({
         type="file"
         accept={accept}
         multiple={multiple}
-        aria-hidden="true"
-        tabIndex={-1}
+        hidden
         disabled={isDisabled}
         data-testid="file-drop-input"
         className="mk-visually-hidden"

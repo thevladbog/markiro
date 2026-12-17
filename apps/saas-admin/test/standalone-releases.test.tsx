@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import i18n from "../src/i18n/index.js";
-import { ACCOUNTANT_ME, renderSaasApp, SUPPORT_ME } from "./render.js";
+import { ACCOUNTANT_ME, jsonResponse, renderSaasApp, SUPPORT_ME } from "./render.js";
 import {
   BETA_VIEW,
   SOURCE_SHA,
@@ -135,6 +135,7 @@ describe("standalone releases list", () => {
     const stable = await screen.findByRole("region", { name: "Стабильный канал" });
 
     expect(within(stable).getByText(/latest\.json канала не читается/)).toBeDefined();
+    expect(within(stable).queryByText("Последняя версия не опубликована")).toBeNull();
     for (const version of ["0.5.0", "0.4.0", "0.3.0"]) {
       expect(
         within(rowOf(stable, version)).getByRole("button", { name: "Сделать последней" }),
@@ -570,5 +571,111 @@ describe("standalone release upload", () => {
         sourceSha: SOURCE_SHA,
       }),
     );
+  });
+});
+
+describe("release workspace", () => {
+  it("keeps a long history compact and searches the whole channel", async () => {
+    const user = userEvent.setup();
+    const releases = Array.from({ length: 16 }, (_, index) =>
+      release("stable", `0.${16 - index}.0`),
+    );
+    installStandaloneReleasesApi({
+      list: { ...RELEASE_LIST, channels: [{ ...STABLE_VIEW, releases }, BETA_VIEW] },
+    });
+    await openPage();
+    const stable = within(await screen.findByRole("region", { name: "Стабильный канал" }));
+    expect(stable.queryByRole("article", { name: "0.1.0" })).toBeNull();
+    expect(stable.getByText("Последняя: 0.4.0")).toBeDefined();
+    const count = stable.getAllByRole("article").length;
+    await user.click(stable.getByRole("button", { name: "Показать ещё" }));
+    expect(stable.getAllByRole("article").length).toBeGreaterThan(count);
+    const search = screen.getByRole("searchbox", { name: "Поиск по выпускам" });
+    await user.type(search, "0.1.0");
+    expect(stable.getByRole("article", { name: "0.1.0" })).toBeDefined();
+    expect(stable.queryByRole("button", { name: "Показать ещё" })).toBeNull();
+  });
+  it("hides the cached list and upload on permission loss", async () => {
+    const user = userEvent.setup();
+    const api = installStandaloneReleasesApi();
+    await openPage();
+    const refresh = await screen.findByRole("button", { name: "Обновить выпуски" });
+    api.fetchMock.mockResolvedValueOnce(jsonResponse(403, { code: "platform_forbidden" }));
+    await user.click(refresh);
+    await screen.findByText("Недостаточно прав");
+    expect(screen.queryByTestId("file-drop-input")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Стабильный канал" })).toBeNull();
+    expect(api.writes()).toHaveLength(0);
+  });
+  it("filters history without hiding latest and pending releases", async () => {
+    const user = userEvent.setup();
+    const api = installStandaloneReleasesApi();
+    await openPage();
+    const search = await screen.findByRole("searchbox", { name: "Поиск по выпускам" });
+    await user.type(search, "  ИЗМЕНЕНИЯ 0.3 ");
+    const stable = channelSection("Стабильный канал");
+    expect(within(stable).getAllByRole("article")).toEqual([rowOf(stable, "0.3.0")]);
+    expect(within(stable).getByText("Последняя: 0.4.0")).toBeDefined();
+    expect(within(stable).getByText("0.6.0")).toBeDefined();
+    await user.clear(search);
+    expect(within(stable).getAllByRole("article")).toHaveLength(3);
+    expect(api.writes()).toHaveLength(0);
+  });
+  it("shows both file hashes and the source commit with clipboard feedback", async () => {
+    const user = userEvent.setup();
+    installStandaloneReleasesApi();
+    await openPage();
+    const row = within(
+      rowOf(await screen.findByRole("region", { name: "Стабильный канал" }), "0.5.0"),
+    );
+    await user.click(row.getByText("Технические сведения"));
+    expect(row.getByText(SOURCE_SHA)).toBeDefined();
+    expect(row.getByText("cd".repeat(32))).toBeDefined();
+    await user.click(row.getByRole("button", { name: "Копировать SHA-256 версии 0.5.0" }));
+    expect(await navigator.clipboard.readText()).toBe("ab".repeat(32));
+    expect(await row.findByText("Скопировано")).toBeDefined();
+  });
+  it("blocks the old pair while a replacement manifest is read and handles a read failure", async () => {
+    const user = userEvent.setup();
+    const api = installStandaloneReleasesApi();
+    await openPage();
+    await screen.findByTestId("file-drop-input");
+    await chooseFiles(user, [manifestFile(), installerFile()]);
+    const submit = screen.getByRole("button", { name: "Загрузить и проверить" });
+    await waitFor(() => expect(submit.hasAttribute("disabled")).toBe(false));
+    const next = manifestFile();
+    let rejectRead: (error: Error) => void = () => undefined;
+    const pending = new Promise<string>((_, reject) => {
+      rejectRead = reject;
+    });
+    vi.spyOn(next, "text").mockReturnValue(pending);
+    await chooseFiles(user, [next]);
+    expect(submit.hasAttribute("disabled")).toBe(true);
+    expect(screen.queryByText("0.7.0")).toBeNull();
+    await act(async () => rejectRead(new Error("read failed")));
+    await screen.findByText(/Не удалось прочитать файл/);
+    expect(submit.hasAttribute("disabled")).toBe(true);
+    await chooseFiles(user, [manifestFile()]);
+    await waitFor(() => expect(submit.hasAttribute("disabled")).toBe(false));
+    expect(api.writes()).toHaveLength(0);
+  });
+  it("keeps the selection on transient refresh errors and blocks stale channel actions", async () => {
+    const user = userEvent.setup();
+    const api = installStandaloneReleasesApi();
+    await openPage();
+    await screen.findByTestId("file-drop-input");
+    await chooseFiles(user, [manifestFile(), installerFile()]);
+    await screen.findByText("0.7.0");
+    const refresh = screen.getByRole("button", { name: "Обновить выпуски" });
+    api.fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await user.click(refresh);
+    await screen.findByText(/Не удалось обновить список выпусков/);
+    expect(screen.getByText("0.7.0")).toBeDefined();
+    const promote = screen.getByRole("button", { name: "Сделать последней" });
+    expect(promote.hasAttribute("disabled")).toBe(true);
+    await user.click(refresh);
+    await waitFor(() => expect(promote.hasAttribute("disabled")).toBe(false));
+    expect(screen.getByText("0.7.0")).toBeDefined();
+    expect(api.writes()).toHaveLength(0);
   });
 });

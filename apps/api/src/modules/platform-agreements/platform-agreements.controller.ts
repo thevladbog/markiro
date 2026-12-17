@@ -135,6 +135,8 @@ export class PlatformAgreementsController {
         id,
         body.status,
         body.terminationReason,
+        body.proof,
+        body.channel,
       ),
     );
   }

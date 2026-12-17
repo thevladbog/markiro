@@ -1,8 +1,8 @@
-import { cleanup, screen, waitFor } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ACCOUNTANT_ME, TENANT_ID, jsonResponse, renderSaasApp } from "./render.js";
+import { ACCOUNTANT_ME, SUPPORT_ME, TENANT_ID, jsonResponse, renderSaasApp } from "./render.js";
 
 const INVOICE_ID = "91111111-1111-4111-8111-111111111111";
 const REQUEST_ID = "11111111-1111-4111-8111-111111111121";
@@ -196,7 +196,7 @@ describe("generated billing acts", () => {
               {
                 entryId: USAGE_ENTRY_ID,
                 servicePeriodId: SERVICE_PERIOD_ID,
-                sequence: 1,
+                sequence: 37,
                 kind: "usage",
                 classification: "customer_service",
                 originalEntryId: null,
@@ -225,7 +225,9 @@ describe("generated billing acts", () => {
     expect(screen.getAllByText("15 000,00 ₽")).toHaveLength(2);
     expect(screen.getByRole("heading", { name: "Печатная форма" })).toBeDefined();
     expect(screen.getByRole("heading", { name: "Выполненные работы" })).toBeDefined();
+    expect(screen.getByText("37")).toBeDefined();
     expect(screen.getByText("SUP-42")).toBeDefined();
+    expect(screen.getByText("Фактически 45 мин · из пакета 45 мин")).toBeDefined();
     expect(screen.getByText("Консультация по интеграции")).toBeDefined();
     expect(screen.getByText("Чистый бланк")).toBeDefined();
     expect(screen.getByRole("button", { name: "Скачать PDF" })).toBeDefined();
@@ -313,6 +315,92 @@ describe("generated billing acts", () => {
     expect(screen.queryByText(TENANT_ID)).toBeNull();
   });
 
+  it("filters and pages acts by status, number, tenant and invoice", async () => {
+    const user = userEvent.setup();
+    const items = Array.from({ length: 8 }, (_, index) => ({
+      ...act(index === 7 ? "draft" : "issued"),
+      id: ACT_ID.slice(0, -1) + index,
+      number: "ACT-00" + index,
+    }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/me")) return jsonResponse(200, ACCOUNTANT_ME);
+        if (url.endsWith("/billing/acts")) return jsonResponse(200, { items });
+        if (url.endsWith("/invoices")) return jsonResponse(200, { items: [invoice] });
+        throw Error("Unexpected request");
+      }),
+    );
+    renderSaasApp({ initialEntry: "/billing-acts" });
+    await screen.findByRole("link", { name: "ACT-000" });
+    expect(screen.queryByText("ACT-007")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Дальше" }));
+    expect(screen.getByText("ACT-007")).toBeDefined();
+    await user.selectOptions(screen.getByRole("combobox", { name: "Статус" }), "draft");
+    const search = screen.getByRole("textbox", { name: "Поиск" });
+    for (const text of ["фабрика", "inv-000021", "ACT-007"]) {
+      await user.clear(search);
+      await user.type(search, text);
+      expect(screen.getByText("ACT-007")).toBeDefined();
+      expect(screen.queryByText("ACT-000")).toBeNull();
+    }
+    await user.type(search, "x");
+    await user.click(screen.getByRole("button", { name: "Сбросить фильтры" }));
+    expect(screen.getByText("ACT-000")).toBeDefined();
+  });
+
+  it.each(["offline", "wrongTenant"] as const)(
+    "keeps acts and ready PDFs available without trusting an unrelated invoice (%s)",
+    async (mode) => {
+      const user = userEvent.setup();
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL) => {
+          const path = String(input);
+          if (path.endsWith("/me")) return jsonResponse(200, ACCOUNTANT_ME);
+          if (path.endsWith("/billing/acts")) return jsonResponse(200, { items: [act("issued")] });
+          if (path.endsWith("/billing/acts/" + ACT_ID))
+            return jsonResponse(200, { ...act("issued"), requestId: null });
+          if (path.includes("/invoices") && mode === "offline") return jsonResponse(503, {});
+          if (path.endsWith("/invoices"))
+            return jsonResponse(200, { items: [{ ...invoice, tenantId: USER_ID }] });
+          if (path.endsWith("/invoices/" + INVOICE_ID))
+            return jsonResponse(200, { ...invoiceDetail, tenantId: USER_ID });
+          throw Error("Unexpected request");
+        }),
+      );
+      renderSaasApp({ initialEntry: "/billing-acts" });
+      await screen.findByText("Данные счетов недоступны");
+      expect(screen.queryByText(invoice.tenantName)).toBeNull();
+      expect(screen.queryByText(invoice.number)).toBeNull();
+      await user.click(screen.getByRole("link", { name: act("issued").number }));
+      await screen.findByText("Не удалось загрузить состав счёта-основания.");
+      expect(screen.queryByText("Настройка интеграции")).toBeNull();
+      expect(screen.queryByText(invoice.tenantName)).toBeNull();
+      const side = screen.getByRole("complementary", { name: "Печатная форма" });
+      expect(within(side).getByRole("button", { name: "Скачать PDF" })).toBeDefined();
+    },
+  );
+
+  it("does not fetch acts or invoices without billing access", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = String(input);
+        if (path.endsWith("/me")) return jsonResponse(200, SUPPORT_ME);
+        if (path.endsWith("/leads/summary")) return jsonResponse(200, { newCount: 0 });
+        calls.push(path);
+        return jsonResponse(403, {});
+      }),
+    );
+    renderSaasApp({ initialEntry: "/billing-acts" });
+    await screen.findByRole("alert");
+    expect(calls).toEqual([]);
+    expect(screen.queryByRole("link", { name: "Выпустить акт" })).toBeNull();
+  });
+
   it("selects an invoice by number, previews its data, and issues a generated PDF", async () => {
     const requests: Array<{ url: string; init?: RequestInit }> = [];
     vi.stubGlobal(
@@ -358,6 +446,7 @@ describe("generated billing acts", () => {
 
     expect(screen.getByLabelText("Начало периода").textContent).toContain("июля 2026");
     expect(screen.getByLabelText("Конец периода").textContent).toContain("июля 2026");
+    expect(screen.queryByText(/\d+ \/ (SOURCE|DOCUMENT|SERVICE WORK|PERIOD)/)).toBeNull();
     const signedPrint = screen.getByRole("checkbox", { name: "Добавить подпись и печать" });
     expect(signedPrint.hasAttribute("disabled")).toBe(false);
     await user.click(signedPrint);

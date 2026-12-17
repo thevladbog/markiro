@@ -24,6 +24,8 @@ describe("payments registry", () => {
         const path = String(input);
         const method = init.method ?? "GET";
         if (path.endsWith("/api/platform/me")) return jsonResponse(200, ACCOUNTANT_ME);
+        if (path.endsWith("/invoices/" + INVOICE_ID))
+          return invoiceResponse("issued", "INV-700003");
         if (path.endsWith("/api/platform/payments") && method === "GET") {
           return jsonResponse(200, { items: [] });
         }
@@ -73,6 +75,10 @@ describe("payments registry", () => {
     expect(screen.getByRole("link", { name: "Юридические данные" }).getAttribute("href")).toBe(
       `/tenants/${TENANT_ID}?tab=legal`,
     );
+    expect(screen.getByRole("tab", { name: "Для сверки" }).getAttribute("aria-selected")).toBe(
+      "true",
+    );
+    await user.click(screen.getByRole("tab", { name: "Импорт выписки" }));
     expect(screen.getByRole("button", { name: "Файл банковской выписки" }).className).toContain(
       "mk-file-drop",
     );
@@ -86,6 +92,7 @@ describe("payments registry", () => {
     await user.click(screen.getByRole("button", { name: "Импортировать" }));
     await waitFor(() => expect(calls.some((call) => call.method === "POST")).toBe(true));
 
+    await user.click(screen.getByRole("tab", { name: "Для сверки" }));
     await user.type(
       screen.getByLabelText("Причина решения REF-C"),
       "Проверено по банковской выписке",
@@ -120,6 +127,11 @@ describe("payments registry", () => {
       await user.click(option);
       const confirm = screen.getByRole("button", { name: "Подтвердить без добавления счёта" });
       expect(confirm.hasAttribute("disabled")).toBe(true);
+      const balance = await screen.findByText("Остаток к оплате");
+      expect(balance.parentElement?.textContent?.replace(/\s/g, "")).toContain(
+        status === "issued" ? "29900,00₽" : "19900,00₽",
+      );
+      expect(screen.getByLabelText("Причина решения REF-C")).toBeInstanceOf(HTMLTextAreaElement);
       await user.type(screen.getByLabelText("Причина решения REF-C"), "Проверено по договору");
       await user.click(confirm);
       await waitFor(() =>
@@ -134,6 +146,109 @@ describe("payments registry", () => {
       await waitFor(() => expect(screen.queryByRole("combobox")).toBeNull());
     },
   );
+
+  it("separates decided rows from the queue and opens the recorded payment using its own reference", async () => {
+    const paid = {
+      id: "93111111-1111-4111-8111-111111111111",
+      tenantId: TENANT_ID,
+      invoiceId: INVOICE_ID,
+      source: "bank_import",
+      paidAt: CREATED_AT,
+      amount: "100.00",
+      currency: "RUB",
+      bankReference: "BANK-7",
+      importRowId: IMPORT_ROW_ID,
+      platformUserId: "accountant",
+      idempotencyKey: "test-key",
+      createdAt: CREATED_AT,
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = String(input);
+        if (path.endsWith("/me")) return jsonResponse(200, ACCOUNTANT_ME);
+        if (path.endsWith("/payments/matches"))
+          return jsonResponse(200, { items: [{ ...unknownMatch(), status: "matched" }] });
+        if (path.endsWith("/payments")) return jsonResponse(200, { items: [paid] });
+        if (path.endsWith("/invoices")) return jsonResponse(200, { items: [] });
+        throw Error("Unexpected request");
+      }),
+    );
+    renderSaasApp({ initialEntry: "/payments" });
+    await screen.findByText("Платежей для сверки пока нет");
+    expect(screen.queryByLabelText("Причина решения REF-C")).toBeNull();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("tab", { name: "Распределены" }));
+    await user.click(await screen.findByRole("link", { name: "BANK-7" }));
+    expect(screen.getByRole("heading", { name: "Платёж BANK-7" })).toBeDefined();
+    expect(screen.getByRole("link", { name: "INV-700003" }).getAttribute("href")).toBe(
+      "/invoices/" + INVOICE_ID,
+    );
+    expect(document.body.textContent).not.toContain("test-key");
+  });
+
+  it("does not allow matching more than the remaining balance", async () => {
+    const calls = mockUnmatchedPayment("partially_paid");
+    const mock = vi.mocked(fetch);
+    const original = mock.getMockImplementation();
+    if (!original) throw Error("missing fixture");
+    mock.mockImplementation(async (input, init) => {
+      if (String(input).endsWith("/payments/matches"))
+        return jsonResponse(200, { items: [{ ...unknownMatch(), amount: "20000.01" }] });
+      return original(input, init);
+    });
+    renderSaasApp({ initialEntry: "/payments" });
+    const user = userEvent.setup();
+    const warning = await screen.findByText("Превышение остатка");
+    expect(warning.parentElement?.textContent).toContain("0,01");
+    await user.type(screen.getByLabelText("Причина решения REF-C"), "Сверка");
+    expect(
+      screen
+        .getByRole("button", { name: "Подтвердить без добавления счёта" })
+        .hasAttribute("disabled"),
+    ).toBe(true);
+    expect(calls).toEqual([]);
+  });
+
+  it("compares the receipt with the unpaid portion and clears the reason between receipts", async () => {
+    const calls = mockUnmatchedPayment("partially_paid");
+    const mock = vi.mocked(fetch);
+    const original = mock.getMockImplementation();
+    if (!original) throw Error("missing fixture");
+    const second = {
+      ...unknownMatch(),
+      id: "95111111-1111-4111-8111-111111111112",
+      bankReference: "REF-D",
+    };
+    mock.mockImplementation(async (input, init) => {
+      if (String(input).endsWith("/payments/matches"))
+        return jsonResponse(200, { items: [{ ...unknownMatch(), amount: "20000.00" }, second] });
+      return original(input, init);
+    });
+    renderSaasApp({ initialEntry: "/payments" });
+    const user = userEvent.setup();
+    await screen.findByText("Сумма совпадает");
+    expect(
+      screen
+        .getByText("Осталось оплатить")
+        .parentElement?.querySelector("strong")
+        ?.textContent?.replace(/\s/g, ""),
+    ).toBe("20000,00₽");
+    await user.type(screen.getByLabelText("Причина решения REF-C"), "Сверено");
+    expect(
+      screen
+        .getByRole("button", { name: "Подтвердить без добавления счёта" })
+        .hasAttribute("disabled"),
+    ).toBe(false);
+    await user.selectOptions(screen.getByRole("combobox", { name: "Поступление" }), second.id);
+    expect(screen.getByLabelText("Причина решения REF-D").matches(":enabled")).toBe(true);
+    expect(
+      screen
+        .getByRole("button", { name: "Подтвердить без добавления счёта" })
+        .hasAttribute("disabled"),
+    ).toBe(true);
+    expect(calls).toEqual([]);
+  });
 
   it("allows rejecting an unmatched own-funds transfer without choosing an invoice", async () => {
     const calls = mockUnmatchedPayment("issued");
@@ -156,9 +271,31 @@ describe("payments registry", () => {
     const calls = mockUnmatchedPayment("issued", { readOnly: true });
     renderSaasApp({ initialEntry: "/payments" });
     await screen.findByText("Оплата по договору №MRK-LLC-2026/001");
+    expect(screen.queryByRole("tab", { name: "Импорт выписки" })).toBeNull();
     expect(screen.queryByRole("combobox")).toBeNull();
     expect(screen.queryByLabelText("Причина решения REF-C")).toBeNull();
     expect(screen.queryByRole("button", { name: "Отклонить" })).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  it("does not fetch linked invoice data or expose actions without billing permissions", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = String(input);
+        if (path.endsWith("/me")) return jsonResponse(200, SUPPORT_ME);
+        if (path.endsWith("/leads/summary")) return jsonResponse(200, { newCount: 0 });
+        if (path.endsWith("/payments/matches"))
+          return jsonResponse(200, { items: [unknownMatch()] });
+        calls.push(path);
+        return jsonResponse(403, { code: "forbidden" });
+      }),
+    );
+    renderSaasApp({ initialEntry: "/payments?tab=import" });
+    await screen.findByText("Неизвестный счёт · •••• 9999");
+    expect(screen.queryByRole("tab", { name: "Импорт выписки" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Открыть счёт" })).toBeNull();
     expect(calls).toEqual([]);
   });
 
@@ -225,6 +362,7 @@ describe("payments registry", () => {
     renderSaasApp({ initialEntry: "/payments" });
 
     await screen.findByRole("heading", { name: "Платежи" });
+    await user.click(screen.getByRole("tab", { name: "Импорт выписки" }));
     await user.upload(screen.getByTestId("file-drop-input"), file);
     expect(screen.getByText("1c-bank.txt")).toBeDefined();
     await user.click(screen.getByRole("button", { name: "Импортировать" }));
@@ -324,6 +462,7 @@ function mockUnmatchedPayment(
       if (path.endsWith("/api/platform/payments")) return jsonResponse(200, { items: [] });
       if (path.endsWith("/api/platform/payments/matches"))
         return jsonResponse(200, { items: [match] });
+      if (path.endsWith("/invoices/" + INVOICE_ID)) return invoiceResponse(status, invoice.number);
       if (path.endsWith("/api/platform/invoices") && readOnly) {
         calls.push("unexpected_invoice_request");
         return jsonResponse(403, { code: "forbidden" });
@@ -362,4 +501,83 @@ function mockUnmatchedPayment(
     }),
   );
   return calls;
+}
+
+function invoiceResponse(status: "issued" | "partially_paid", number: string) {
+  const partial = status === "partially_paid";
+  return jsonResponse(200, {
+    id: INVOICE_ID,
+    tenantId: TENANT_ID,
+    tenantName: "ООО Фабрика",
+    number,
+    status,
+    issueDate: CREATED_AT,
+    dueDate: null,
+    currency: "RUB",
+    sellerSnapshot: {},
+    buyerSnapshot: {},
+    subtotal: "30000.00",
+    vatTotal: "0.00",
+    total: "30000.00",
+    applicationMode: "manual",
+    createdByPlatformUserId: "accountant",
+    issuedByPlatformUserId: "accountant",
+    issuedAt: CREATED_AT,
+    paidAt: null,
+    cancelledAt: null,
+    createdAt: CREATED_AT,
+    updatedAt: CREATED_AT,
+    lines: [
+      {
+        id: "92111111-1111-4111-8111-111111111111",
+        tenantId: TENANT_ID,
+        invoiceId: INVOICE_ID,
+        position: 1,
+        commercialTerms: null,
+        kind: "plan",
+        catalogVersionId: "11111111-1111-4111-8111-111111111111",
+        catalogKind: "plan",
+        nameRu: "Тариф",
+        nameEn: "Plan",
+        descriptionRu: null,
+        descriptionEn: null,
+        quantity: 1,
+        unit: "год",
+        catalogUnitPrice: "30000.00",
+        agreedUnitPrice: "30000.00",
+        vatRate: "0.00",
+        vatIncluded: true,
+        lineSubtotal: "30000.00",
+        lineVat: "0.00",
+        lineTotal: "30000.00",
+        activationPolicy: "manual",
+        createdAt: CREATED_AT,
+      },
+    ],
+    documents: [],
+    application: { status: "not_paid", latestByLine: [], attempts: [] },
+    payments: partial
+      ? [
+          {
+            id: "93111111-1111-4111-8111-111111111111",
+            tenantId: TENANT_ID,
+            invoiceId: INVOICE_ID,
+            source: "manual",
+            paidAt: CREATED_AT,
+            amount: "10000.00",
+            currency: "RUB",
+            bankReference: "PAID",
+            importRowId: null,
+            platformUserId: "accountant",
+            idempotencyKey: "previous",
+            createdAt: CREATED_AT,
+          },
+        ]
+      : [],
+    paymentSummary: {
+      confirmedAmount: partial ? "10000.00" : "0.00",
+      remainingAmount: partial ? "20000.00" : "30000.00",
+      status,
+    },
+  });
 }

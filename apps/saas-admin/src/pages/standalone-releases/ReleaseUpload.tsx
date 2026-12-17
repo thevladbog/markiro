@@ -5,7 +5,7 @@ import type {
   StandaloneReleaseChannel,
   StandaloneReleaseUpload,
 } from "@markiro/platform-contracts";
-import { Alert, Button, Card, DefinitionGrid, FileDropZone } from "@markiro/ui";
+import { Alert, Button, DefinitionGrid, FileDropZone } from "@markiro/ui";
 
 import {
   BucketUploadError,
@@ -45,7 +45,9 @@ const ACCEPT = ".jws,.exe";
 export function ReleaseUpload({ onSettled }: { onSettled: () => void }) {
   const { t, i18n } = useTranslation();
   const language = i18n.resolvedLanguage ?? i18n.language;
-  const [manifest, setManifest] = useState<{ file: File; reading: ManifestReading } | null>(null);
+  const [manifest, setManifest] = useState<{ file: File; reading: ManifestReading | null } | null>(
+    null,
+  );
   const [installer, setInstaller] = useState<File | null>(null);
   const [wrongFile, setWrongFile] = useState<string | null>(null);
   const [stage, setStage] = useState<Stage>({ kind: "idle" });
@@ -61,7 +63,7 @@ export function ReleaseUpload({ onSettled }: { onSettled: () => void }) {
   useEffect(() => () => abortRef.current?.abort(), []);
 
   const working = stage.kind === "working";
-  const preview = manifest?.reading.ok ? manifest.reading.preview : null;
+  const preview = manifest?.reading?.ok ? manifest.reading.preview : null;
   const issues =
     preview && manifest
       ? selectionIssues(
@@ -73,6 +75,7 @@ export function ReleaseUpload({ onSettled }: { onSettled: () => void }) {
   // A finished attempt keeps its files on screen; another needs a fresh choice.
   const canPublish =
     preview !== null &&
+    wrongFile === null &&
     installer !== null &&
     !working &&
     stage.kind !== "done" &&
@@ -85,6 +88,7 @@ export function ReleaseUpload({ onSettled }: { onSettled: () => void }) {
     if (name.endsWith(".jws")) {
       setWrongFile(null);
       const sequence = ++readSequence.current;
+      setManifest({ file, reading: null });
       void readManifestFile(file).then((reading) => {
         if (sequence === readSequence.current) setManifest({ file, reading });
       });
@@ -106,7 +110,7 @@ export function ReleaseUpload({ onSettled }: { onSettled: () => void }) {
   };
 
   const publish = async () => {
-    if (!preview || !manifest || !installer) return;
+    if (!canPublish || !preview || !manifest || !installer) return;
     const controller = new AbortController();
     abortRef.current = controller;
     const target = { channel: preview.channel, version: preview.version };
@@ -187,124 +191,139 @@ export function ReleaseUpload({ onSettled }: { onSettled: () => void }) {
   };
 
   return (
-    <Card title={t("standaloneReleases.upload.title")} titleAs="h2" className="releases-card">
-      <div className="releases-upload">
-        <p className="releases-muted">{t("standaloneReleases.upload.hint")}</p>
-        <FileDropZone
-          label={t("standaloneReleases.upload.drop")}
-          hint={t("standaloneReleases.upload.dropHint")}
-          ariaLabel={t("standaloneReleases.upload.dropLabel")}
-          accept={ACCEPT}
-          multiple
-          disabled={working}
-          onFile={choose}
-          onRejected={(file) => setWrongFile(file.name)}
-        />
-        {wrongFile !== null ? (
-          <Alert tone="error" role="alert">
-            {t("standaloneReleases.upload.wrongFile", { name: wrongFile })}
-          </Alert>
-        ) : null}
-        {manifest && !manifest.reading.ok ? (
-          <Alert tone="error" role="alert">
-            {t(`standaloneReleases.upload.manifestProblems.${manifest.reading.problem}`)}
-          </Alert>
-        ) : null}
-        {manifest || installer ? (
-          <div
-            role="group"
-            aria-label={t("standaloneReleases.upload.selection")}
-            className="releases-selection"
-          >
-            <DefinitionGrid
-              items={[
-                {
-                  id: "channel",
-                  term: t("standaloneReleases.upload.channel"),
-                  description: preview ? t(`standaloneReleases.channel.${preview.channel}`) : "—",
-                },
-                {
-                  id: "version",
-                  term: t("standaloneReleases.upload.version"),
-                  description: preview?.version ?? "—",
-                  mono: true,
-                },
-                {
-                  id: "manifest",
-                  term: t("standaloneReleases.upload.manifest"),
-                  description: manifest?.file.name ?? t("standaloneReleases.upload.notChosen"),
-                },
-                {
-                  id: "installer",
-                  term: t("standaloneReleases.upload.installer"),
-                  description: installer
-                    ? t("standaloneReleases.upload.fileWithSize", {
-                        name: installer.name,
-                        size: formatMegabytes(installer.size, language),
-                      })
-                    : t("standaloneReleases.upload.notChosen"),
-                },
-                {
-                  id: "sha",
-                  term: t("standaloneReleases.upload.expectedSha"),
-                  description: preview ? (
-                    <code className="releases-hash releases-hash--full">
-                      {preview.installer.sha256}
-                    </code>
-                  ) : (
-                    "—"
-                  ),
-                },
-              ]}
-            />
-          </div>
-        ) : null}
-        {issues.map((issue) => (
-          <Alert key={issue.kind} tone={issue.blocking ? "error" : "warn"}>
-            {issue.kind === "installer_size"
-              ? t("standaloneReleases.upload.issues.installer_size", {
-                  actual: formatByteCount(issue.actual, language),
-                  expected: formatByteCount(issue.expected, language),
-                })
-              : t(`standaloneReleases.upload.issues.${issue.kind}`, {
-                  actual: issue.actual,
-                  expected: issue.expected,
-                })}
-          </Alert>
-        ))}
-        {stage.kind === "working" ? (
-          <div className="releases-progress">
-            <p aria-live="polite">{t(`standaloneReleases.upload.steps.${stage.step}`)}</p>
-            <ProgressRow label={t("standaloneReleases.upload.manifest")} value={stage.manifest} />
-            <ProgressRow label={t("standaloneReleases.upload.installer")} value={stage.installer} />
-          </div>
-        ) : null}
-        {stage.kind === "done" ? (
-          <Alert tone="ok" role="status">
-            {t(`standaloneReleases.upload.result.${stage.outcome}`, {
-              version: stage.version,
-              channel: t(`standaloneReleases.channel.${stage.channel}`),
-            })}
-          </Alert>
-        ) : null}
-        {stage.kind === "failed" ? <ReleaseError message={stage.message} /> : null}
-        <div className="releases-actions">
-          <Button disabled={!canPublish} onClick={() => void publish()}>
-            {t("standaloneReleases.upload.submit")}
-          </Button>
-          {working && stage.step !== "registering" ? (
-            <Button variant="secondary" onClick={() => abortRef.current?.abort()}>
-              {t("standaloneReleases.upload.cancel")}
-            </Button>
-          ) : null}
-          {!working && (manifest || installer) ? (
-            <Button variant="ghost" onClick={reset}>
-              {t("standaloneReleases.upload.reset")}
-            </Button>
-          ) : null}
+    <section className="record-task releases-upload" aria-labelledby="release-upload-title">
+      <h2 id="release-upload-title">{t("standaloneReleases.upload.title")}</h2>
+
+      <p className="releases-muted">{t("standaloneReleases.upload.hint")}</p>
+      <FileDropZone
+        label={t("standaloneReleases.upload.drop")}
+        hint={t("standaloneReleases.upload.dropHint")}
+        ariaLabel={t("standaloneReleases.upload.dropLabel")}
+        accept={ACCEPT}
+        multiple
+        disabled={working}
+        onFile={choose}
+        onRejected={(file) => setWrongFile(file.name)}
+      />
+      {manifest?.reading === null && (
+        <p role="status" className="releases-muted">
+          {t("standaloneReleases.upload.reading")}
+        </p>
+      )}
+      {wrongFile !== null ? (
+        <Alert tone="error" role="alert">
+          {t("standaloneReleases.upload.wrongFile", { name: wrongFile })}
+        </Alert>
+      ) : null}
+      {manifest?.reading && !manifest.reading.ok ? (
+        <Alert tone="error" role="alert">
+          {t(`standaloneReleases.upload.manifestProblems.${manifest.reading.problem}`)}
+        </Alert>
+      ) : null}
+      {manifest || installer ? (
+        <div
+          role="group"
+          aria-label={t("standaloneReleases.upload.selection")}
+          className="releases-selection"
+        >
+          <DefinitionGrid
+            items={[
+              {
+                id: "channel",
+                term: t("standaloneReleases.upload.channel"),
+                description: preview ? t(`standaloneReleases.channel.${preview.channel}`) : "—",
+              },
+              {
+                id: "version",
+                term: t("standaloneReleases.upload.version"),
+                description: preview?.version ?? "—",
+                mono: true,
+              },
+              {
+                id: "manifest",
+                term: t("standaloneReleases.upload.manifest"),
+                description: manifest?.file.name ?? t("standaloneReleases.upload.notChosen"),
+              },
+              {
+                id: "installer",
+                term: t("standaloneReleases.upload.installer"),
+                description: installer
+                  ? t("standaloneReleases.upload.fileWithSize", {
+                      name: installer.name,
+                      size: formatMegabytes(installer.size, language),
+                    })
+                  : t("standaloneReleases.upload.notChosen"),
+              },
+              ...(preview
+                ? [
+                    {
+                      id: "source",
+                      term: t("standaloneReleases.list.source"),
+                      description: <code className="releases-hash">{preview.sourceSha}</code>,
+                    },
+                  ]
+                : []),
+              {
+                id: "sha",
+                term: t("standaloneReleases.upload.expectedSha"),
+                description: preview ? (
+                  <code className="releases-hash">{preview.installer.sha256}</code>
+                ) : (
+                  "—"
+                ),
+              },
+            ]}
+          />
         </div>
+      ) : null}
+      {issues.map((issue) => (
+        <Alert key={issue.kind} tone={issue.blocking ? "error" : "warn"}>
+          {issue.kind === "installer_size"
+            ? t("standaloneReleases.upload.issues.installer_size", {
+                actual: formatByteCount(issue.actual, language),
+                expected: formatByteCount(issue.expected, language),
+              })
+            : t(`standaloneReleases.upload.issues.${issue.kind}`, {
+                actual: issue.actual,
+                expected: issue.expected,
+              })}
+        </Alert>
+      ))}
+      {stage.kind === "working" ? (
+        <div className="releases-progress">
+          <p aria-live="polite">{t(`standaloneReleases.upload.steps.${stage.step}`)}</p>
+          <ProgressRow label={t("standaloneReleases.upload.manifest")} value={stage.manifest} />
+          <ProgressRow label={t("standaloneReleases.upload.installer")} value={stage.installer} />
+        </div>
+      ) : null}
+      {stage.kind === "done" ? (
+        <Alert tone="ok" role="status">
+          {t(`standaloneReleases.upload.result.${stage.outcome}`, {
+            version: stage.version,
+            channel: t(`standaloneReleases.channel.${stage.channel}`),
+          })}
+        </Alert>
+      ) : null}
+      {stage.kind === "failed" ? <ReleaseError message={stage.message} /> : null}
+      {stage.kind === "idle" && (
+        <p className="releases-muted">{t("standaloneReleases.upload.verification")}</p>
+      )}
+      <div className="releases-actions">
+        <Button disabled={!canPublish} onClick={() => void publish()}>
+          {t("standaloneReleases.upload.submit")}
+        </Button>
+        {working && stage.step !== "registering" ? (
+          <Button variant="secondary" onClick={() => abortRef.current?.abort()}>
+            {t("standaloneReleases.upload.cancel")}
+          </Button>
+        ) : null}
+        {!working && (manifest || installer || wrongFile !== null) ? (
+          <Button variant="ghost" onClick={reset}>
+            {t("standaloneReleases.upload.reset")}
+          </Button>
+        ) : null}
       </div>
-    </Card>
+    </section>
   );
 }
 

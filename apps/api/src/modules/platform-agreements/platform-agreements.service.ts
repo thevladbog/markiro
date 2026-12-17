@@ -1,3 +1,4 @@
+import { assertLicensor, checkOrderPayment, orderFromInvoice } from "./agreement-order";
 import { ConflictException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { and, desc, eq, isNull, or, sql } from "drizzle-orm";
 import { schema, type Db } from "@markiro/db";
@@ -8,22 +9,29 @@ import {
   type AgreementListQuery,
   type AgreementStatus,
   type AgreementSummary,
-  type CreateAgreementInput,
+  type CreateDealInput,
+  type AgreementChannel,
+  type AgreementProof,
+  agreementProofSchema,
   type UpdateAgreementInput,
 } from "@markiro/platform-contracts";
 
 import { DB } from "../../auth/auth.module";
 import type { PlatformPrincipal } from "../../platform-auth/platform-access-policy";
 import { PlatformAuditService } from "../../platform-auth/platform-audit.service";
-import { AgreementDocumentsService, isAgreementDocumentStale } from "./agreement-documents.service";
+import {
+  AgreementDocumentsService,
+  isAgreementDocumentStale,
+  renderDigestOf,
+} from "./agreement-documents.service";
 import { nextAgreementNumber } from "./agreement-numbering";
 import {
   buildStoredTerms,
+  parseStoredTerms,
   isUniqueViolation,
   parseRequisites,
   parseSignatory,
   parseTerms,
-  type AgreementRequisitesInput,
 } from "./agreement-state";
 
 const NUMBER_CONSTRAINT = "platform_agreements_number_uq";
@@ -61,25 +69,34 @@ export class PlatformAgreementsService {
 
   async create(
     actor: PlatformPrincipal,
-    input: CreateAgreementInput,
+    request: CreateDealInput,
   ): Promise<{ agreement: AgreementDetail }> {
-    const contractor = await this.loadContractorRequisites();
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
         const row = await this.db.transaction(async (tx) => {
-          const number = input.number ?? (await allocateNumber(tx));
+          const sale = "order" in request ? await orderFromInvoice(tx, request.order) : null;
+          const { contractor, sellerTaxPolicy } = sale ?? (await this.loadContractorRequisites(tx));
+          const input = "order" in request ? undefined : request;
+          const counterparty = sale?.counterparty ?? input?.counterparty;
+          if (!counterparty) throw new ConflictException("agreement_invoice_profile");
+          const number = sale?.snapshot.number ?? input?.number ?? (await allocateNumber(tx));
           const [stored] = await tx
             .insert(schema.platformAgreements)
             .values({
               number,
               status: "draft",
-              conclusionDate: input.conclusionDate ?? null,
-              city: input.city ?? null,
-              documentForm: input.documentForm ?? "ru",
-              counterpartyInn: input.counterparty.inn ?? null,
-              counterparty: input.counterparty,
+              conclusionDate: input?.conclusionDate ?? null,
+              city: input?.city ?? null,
+              documentForm: input?.documentForm ?? "ru",
+              counterpartyInn: counterparty.inn,
+              counterparty,
+              tenantId: sale?.snapshot.order.tenantId ?? null,
               contractor,
-              terms: buildStoredTerms(input.terms, input.signatory),
+              terms: {
+                ...buildStoredTerms(input?.terms, input?.signatory),
+                sellerTaxPolicy,
+                ...(sale ? { orderSnapshot: sale.snapshot } : {}),
+              },
               signedSnapshot: null,
               createdByPlatformUserId: actor.userId,
             })
@@ -91,12 +108,18 @@ export class PlatformAgreementsService {
             actorRole: actor.role,
             action: "platform.agreement.created",
             outcome: "success",
-            tenantId: null,
+            tenantId: stored.tenantId,
             targetType: "platform_agreement",
             targetId: stored.id,
             reason: null,
             before: null,
-            after: { number: stored.number, status: stored.status },
+            after: {
+              number: stored.number,
+              status: stored.status,
+              ...(sale
+                ? { invoiceId: sale.snapshot.order.invoiceId, offer: sale.snapshot.offer }
+                : {}),
+            },
             requestId: null,
           });
           return stored;
@@ -105,7 +128,13 @@ export class PlatformAgreementsService {
       } catch (error) {
         // Two operators creating at the same second is the only way this
         // races; the constraint decides and the loser retries once.
-        if (attempt === 0 && !input.number && isUniqueViolation(error, NUMBER_CONSTRAINT)) continue;
+        if (
+          attempt === 0 &&
+          !("order" in request) &&
+          !request.number &&
+          isUniqueViolation(error, NUMBER_CONSTRAINT)
+        )
+          continue;
         if (isUniqueViolation(error, NUMBER_CONSTRAINT)) {
           throw new ConflictException("Agreement number is already taken");
         }
@@ -120,11 +149,43 @@ export class PlatformAgreementsService {
     id: string,
     input: UpdateAgreementInput,
   ): Promise<{ agreement: AgreementDetail }> {
-    const existing = await this.requireAgreement(id);
-    this.assertEditable(existing);
-
     const run = async () =>
       this.db.transaction(async (tx) => {
+        const existing = await lockedAgreement(tx, id);
+        this.assertEditable(existing);
+        const stored = parseStoredTerms(existing.terms);
+        if (existing.status === "sent") throw new ConflictException("agreement_locked");
+        if (stored.orderSnapshot || input.order) {
+          const snapshot = stored.orderSnapshot;
+          if (
+            !snapshot ||
+            !input.order ||
+            Object.keys(input).length !== 1 ||
+            input.order.invoiceId !== snapshot.order.invoiceId ||
+            input.order.tenantId !== existing.tenantId
+          )
+            throw new ConflictException("agreement_locked");
+          await checkOrderPayment(tx, snapshot, undefined);
+          const revised = await orderFromInvoice(tx, input.order);
+          if (revised.snapshot.offer.sha256 !== snapshot.offer.sha256)
+            throw new ConflictException("agreement_file_changed");
+          stored.orderSnapshot = { ...snapshot, order: input.order };
+        }
+        let sellerTaxPolicy = stored.sellerTaxPolicy;
+        if (!sellerTaxPolicy) {
+          const { contractor: currentSeller, sellerTaxPolicy: policy } =
+            await this.loadContractorRequisites(tx);
+          sellerTaxPolicy = policy;
+          const original = parseRequisites(existing.contractor, "contractor");
+          if (
+            original.kind !== "sole_proprietor" ||
+            currentSeller.kind !== "sole_proprietor" ||
+            original.ogrnip !== currentSeller.ogrnip ||
+            original.inn !== currentSeller.inn ||
+            original.name !== currentSeller.name
+          )
+            throw new ConflictException("agreement_licensor_mismatch");
+        }
         const terms = input.terms ?? parseTerms(existing.terms);
         const signatory = input.signatory ?? parseSignatory(existing.terms);
         const [updated] = await tx
@@ -140,7 +201,11 @@ export class PlatformAgreementsService {
                   counterparty: input.counterparty,
                   counterpartyInn: input.counterparty.inn ?? null,
                 }),
-            terms: buildStoredTerms(terms, signatory),
+            terms: {
+              ...buildStoredTerms(terms, signatory),
+              sellerTaxPolicy,
+              ...(stored.orderSnapshot ? { orderSnapshot: stored.orderSnapshot } : {}),
+            },
             updatedAt: new Date(),
           })
           .where(eq(schema.platformAgreements.id, id))
@@ -181,31 +246,96 @@ export class PlatformAgreementsService {
     id: string,
     target: AgreementStatus,
     terminationReason: string | undefined,
+    proof?: AgreementProof,
+    channel?: AgreementChannel,
   ): Promise<{ agreement: AgreementDetail }> {
-    const existing = await this.requireAgreement(id);
-    const from = existing.status;
-    this.assertTransition(from, target);
-
-    // Rendering and uploading happen first: the transaction below must not
-    // stay open across object-store round trips.
-    const rendered = target === "signed" ? await this.documents.renderSignedObject(existing) : null;
-
+    if (proof) await this.documents.verifyProof(id, proof);
     const row = await this.db.transaction(async (tx) => {
+      const current = await lockedAgreement(tx, id);
+      const from = current.status;
+      this.assertTransition(from, target);
       const now = new Date();
-      // Signing freezes the printed document: the snapshot and the stored
-      // DOCX are written in the same transaction as the status change.
+      const { dispatch, ...terms } = parseStoredTerms(current.terms);
+      const snapshot = terms.orderSnapshot;
+      if ((target === "sent") !== Boolean(channel) || (snapshot && channel && channel !== "email"))
+        throw new ConflictException("agreement_channel_invalid");
+      const confirming = target === "signed" || target === "sent";
+      if (confirming !== Boolean(proof)) throw new ConflictException("agreement_proof_required");
+      if (target === "terminated" && !terminationReason?.trim())
+        throw new ConflictException("agreement_reason_required");
+      if (snapshot && from === "sent" && !confirming) {
+        // Withdrawal clears dispatch. Do not lose the association with an existing credit.
+        await checkOrderPayment(tx, snapshot, undefined);
+      }
+      if (proof) {
+        assertLicensor(parseRequisites(current.contractor, "contractor"), terms.sellerTaxPolicy);
+        const [file] = await tx
+          .select()
+          .from(schema.platformAgreementDocuments)
+          .where(
+            and(
+              eq(schema.platformAgreementDocuments.agreementId, id),
+              eq(schema.platformAgreementDocuments.id, proof.documentId),
+            ),
+          )
+          .for("update");
+        if (
+          !file ||
+          file.sha256 !== proof.sha256 ||
+          isAgreementDocumentStale(current, file) ||
+          !file.sourceDigest
+        )
+          throw new ConflictException("agreement_file_changed");
+        if (snapshot) {
+          if (
+            file.kind !== "draft" ||
+            current.tenantId !== snapshot.order.tenantId ||
+            (target === "signed" && dispatch?.sha256 !== file.sha256)
+          )
+            throw new ConflictException("agreement_file_changed");
+        } else {
+          if (
+            !terms.sellerTaxPolicy ||
+            !current.conclusionDate ||
+            !current.city ||
+            !terms.scope ||
+            (parseRequisites(current.counterparty, "counterparty").kind === "legal_entity" &&
+              (!terms.signatory.fullName ||
+                !terms.signatory.position ||
+                !terms.signatory.authorityBasis))
+          )
+            throw new ConflictException("agreement_incomplete");
+          if (
+            file.kind !== "attachment" ||
+            file.mediaType !== "application/pdf" ||
+            (target === "signed" && dispatch?.sha256 === file.sha256)
+          )
+            throw new ConflictException("agreement_signed_pdf_required");
+        }
+        if (target === "signed" && !dispatch)
+          throw new ConflictException("agreement_dispatch_required");
+      }
+      const payment =
+        snapshot && confirming
+          ? await checkOrderPayment(tx, snapshot, target === "signed" ? dispatch?.at : undefined)
+          : null;
+      const conclusionDate = payment?.date ?? current.conclusionDate;
       const signing =
         target === "signed"
           ? {
-              signedAt: now,
+              signedAt: payment?.paidAt ?? now,
+              conclusionDate,
               signedSnapshot: {
-                number: existing.number,
-                conclusionDate: existing.conclusionDate,
-                city: existing.city,
-                documentForm: existing.documentForm,
-                counterparty: existing.counterparty,
-                contractor: existing.contractor,
-                terms: existing.terms,
+                number: current.number,
+                conclusionDate,
+                city: current.city,
+                documentForm: current.documentForm,
+                counterparty: current.counterparty,
+                contractor: current.contractor,
+                terms: current.terms,
+                evidence: proof,
+                sourceDigest: renderDigestOf(current),
+                ...(payment ? { paymentIds: payment.paymentIds } : {}),
               },
             }
           : {};
@@ -213,25 +343,15 @@ export class PlatformAgreementsService {
         target === "terminated"
           ? { terminatedAt: now, terminationReason: terminationReason ?? null }
           : {};
-
-      // Re-read under a row lock: the status may have moved while the
-      // document was rendered and uploaded.
-      const [current] = await tx
-        .select({ status: schema.platformAgreements.status })
-        .from(schema.platformAgreements)
-        .where(eq(schema.platformAgreements.id, id))
-        .for("update");
-      if (!current) throw new NotFoundException("Agreement not found");
-      if (current.status !== from) {
-        throw new ConflictException("Agreement status changed while the document was rendered");
-      }
-      if (rendered) {
-        await this.documents.recordSignedDocument(tx, existing, rendered);
-      }
-
+      const delivery =
+        target === "sent" && proof && channel
+          ? { terms: { ...terms, dispatch: { ...proof, channel, at: now.toISOString() } } }
+          : from === "sent" && target !== "signed"
+            ? { terms }
+            : {};
       const [updated] = await tx
         .update(schema.platformAgreements)
-        .set({ status: target, updatedAt: now, ...signing, ...termination })
+        .set({ status: target, updatedAt: now, ...delivery, ...signing, ...termination })
         .where(eq(schema.platformAgreements.id, id))
         .returning();
       if (!updated) throw new NotFoundException("Agreement not found");
@@ -246,7 +366,13 @@ export class PlatformAgreementsService {
         targetId: id,
         reason: terminationReason ?? null,
         before: { status: from },
-        after: { status: target },
+        after: {
+          status: target,
+          ...(proof ? { proof } : {}),
+          ...(channel ? { channel } : {}),
+          ...(payment ? { paymentIds: payment.paymentIds, conclusionDate } : {}),
+          ...(snapshot ? { invoiceId: snapshot.order.invoiceId } : {}),
+        },
         requestId: null,
       });
       return updated;
@@ -259,7 +385,6 @@ export class PlatformAgreementsService {
     id: string,
     tenantId: string,
   ): Promise<{ agreement: AgreementDetail }> {
-    const existing = await this.requireAgreement(id);
     const [tenant] = await this.db
       .select({ id: schema.organization.id })
       .from(schema.organization)
@@ -270,6 +395,9 @@ export class PlatformAgreementsService {
     // Linking is registry bookkeeping, not contract text, so a signed
     // agreement may still be linked and its frozen snapshot is untouched.
     const row = await this.db.transaction(async (tx) => {
+      const existing = await lockedAgreement(tx, id);
+      if (parseStoredTerms(existing.terms).orderSnapshot)
+        throw new ConflictException("agreement_invoice_tenant_locked");
       const [updated] = await tx
         .update(schema.platformAgreements)
         .set({ tenantId, updatedAt: new Date() })
@@ -298,8 +426,10 @@ export class PlatformAgreementsService {
     actor: PlatformPrincipal,
     id: string,
   ): Promise<{ agreement: AgreementDetail }> {
-    const existing = await this.requireAgreement(id);
     const row = await this.db.transaction(async (tx) => {
+      const existing = await lockedAgreement(tx, id);
+      if (parseStoredTerms(existing.terms).orderSnapshot)
+        throw new ConflictException("agreement_invoice_tenant_locked");
       const [updated] = await tx
         .update(schema.platformAgreements)
         .set({ tenantId: null, updatedAt: new Date() })
@@ -376,8 +506,8 @@ export class PlatformAgreementsService {
     return toDetail(row, documents);
   }
 
-  private async loadContractorRequisites(): Promise<AgreementRequisitesInput> {
-    const [profile] = await this.db
+  private async loadContractorRequisites(tx: Pick<Db, "select">) {
+    const [profile] = await tx
       .select()
       .from(schema.operatorBillingProfiles)
       .where(eq(schema.operatorBillingProfiles.isCurrent, true))
@@ -387,10 +517,21 @@ export class PlatformAgreementsService {
         "Operator billing profile is not configured; fill Настройки → Наша организация first",
       );
     }
-    const bank = readBankDetails(profile.bankDetails);
+    const [account] = await tx
+      .select()
+      .from(schema.operatorBankAccounts)
+      .where(
+        and(
+          eq(schema.operatorBankAccounts.isDefault, true),
+          eq(schema.operatorBankAccounts.status, "active"),
+        ),
+      )
+      .limit(1);
+    const bank = readBankDetails(account ?? profile.bankDetails);
     const contact = readContact(profile.contact);
     const base = {
-      name: profile.displayName,
+      name:
+        "ИП " + profile.fullName.trim().replace(/^(?:индивидуальный предприниматель|ип)\s+/iu, ""),
       address: profile.legalAddressRaw,
       email: contact.email,
       phone: contact.phone,
@@ -399,28 +540,27 @@ export class PlatformAgreementsService {
       settlementAccount: bank.settlementAccount,
       correspondentAccount: bank.correspondentAccount,
     };
-    if (profile.kind === "legal_entity") {
-      return {
-        ...base,
-        kind: "legal_entity",
-        inn: profile.inn ?? "",
-        kpp: profile.kpp ?? "",
-        ogrn: profile.ogrn ?? "",
-      };
-    }
-    if (profile.kind === "sole_proprietor") {
-      return {
-        ...base,
-        kind: "sole_proprietor",
-        inn: profile.inn ?? "",
-        ogrnip: profile.ogrnip ?? "",
-      };
-    }
-    if (profile.kind === "self_employed") {
-      return { ...base, kind: "self_employed", inn: profile.inn ?? "" };
-    }
-    return { ...base, kind: "individual", inn: profile.inn };
+    if (profile.kind !== "sole_proprietor")
+      throw new ConflictException("agreement_licensor_mismatch");
+    const contractor = {
+      ...base,
+      kind: profile.kind,
+      inn: profile.inn ?? "",
+      ogrnip: profile.ogrnip ?? "",
+    };
+    const sellerTaxPolicy = assertLicensor(contractor, profile.taxPolicy);
+    return { contractor, sellerTaxPolicy };
   }
+}
+
+async function lockedAgreement(tx: Pick<Db, "select">, id: string) {
+  const [agreement] = await tx
+    .select()
+    .from(schema.platformAgreements)
+    .where(eq(schema.platformAgreements.id, id))
+    .for("update");
+  if (!agreement) throw new NotFoundException("Agreement not found");
+  return agreement;
 }
 
 function searchFilter(search: string) {
@@ -471,6 +611,7 @@ function readContact(value: unknown): { email: string | null; phone: string | nu
 function toSummary(row: AgreementRow): AgreementSummary {
   const counterparty = parseRequisites(row.counterparty, "counterparty");
   return {
+    scenario: parseStoredTerms(row.terms).orderSnapshot ? "offer" : "individual",
     id: row.id,
     number: row.number,
     status: row.status,
@@ -487,6 +628,11 @@ function toSummary(row: AgreementRow): AgreementSummary {
 function toDetail(row: AgreementRow, documents: readonly AgreementDocumentRow[]): AgreementDetail {
   return {
     ...toSummary(row),
+    orderSnapshot: parseStoredTerms(row.terms).orderSnapshot,
+    dispatch: parseStoredTerms(row.terms).dispatch,
+    evidence: row.signedSnapshot?.evidence
+      ? agreementProofSchema.parse(row.signedSnapshot.evidence)
+      : undefined,
     city: row.city,
     counterparty: parseRequisites(row.counterparty, "counterparty"),
     contractor: parseRequisites(row.contractor, "contractor"),

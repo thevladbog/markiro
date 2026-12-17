@@ -1,9 +1,10 @@
+import { registryReturnTo } from "../pages/commerce/registryReturnTo.js";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
 
-import { Button, OperationalRail, VisuallyHidden, type OperationalRailGroup } from "@markiro/ui";
+import { Button, OperationalRail, UiSymbol, VisuallyHidden } from "@markiro/ui";
 import type { PlatformCapability } from "@markiro/platform-contracts";
 
 import { usePlatformPrincipal } from "../auth/PlatformAuthBoundary.js";
@@ -15,14 +16,11 @@ import { SUPPORT_CHAT_ENABLED } from "../features.js";
 import i18n from "../i18n/index.js";
 import { NavigationGuardProvider, useNavigationGuard } from "./NavigationGuard.js";
 
-function RailIndex({ children }: { children: string }) {
-  return <span className="app-rail__index">{children}</span>;
-}
-
 function AppShellContent() {
   const { t } = useTranslation();
   const principal = usePlatformPrincipal();
   const auth = useAuthClient();
+  const user = auth.useSession().data?.user;
   const location = useLocation();
   const navigate = useNavigate();
   const guard = useNavigationGuard(false, false);
@@ -34,7 +32,7 @@ function AppShellContent() {
   const hasCapability = (capability: PlatformCapability) =>
     principal.capabilities.includes(capability);
   const isActive = (path: string) =>
-    path === "/" ? location.pathname === "/" : location.pathname.startsWith(path);
+    location.pathname === path || location.pathname.startsWith(path + "/");
   const item = (id: string, label: string, to: string, badge?: ReactNode) => ({
     id,
     label,
@@ -61,7 +59,7 @@ function AppShellContent() {
       </>
     ) : undefined;
 
-  const draftGroups = [
+  const groups = [
     {
       id: "operations",
       label: t("shell.groups.operations"),
@@ -82,11 +80,6 @@ function AppShellContent() {
       id: "commerce",
       label: t("shell.groups.commerce"),
       items: [
-        ...when("catalog.read", item("catalog", t("shell.catalog"), "/catalog")),
-        ...when(
-          "services.read",
-          item("service-periods", t("shell.servicePeriods"), "/service-periods"),
-        ),
         ...when("agreements.read", item("agreements", t("shell.agreements"), "/agreements")),
         ...when(
           "billing.read",
@@ -94,6 +87,11 @@ function AppShellContent() {
           item("invoices", t("shell.invoices"), "/invoices"),
           item("acts", t("shell.acts"), "/billing-acts"),
           item("payments", t("shell.payments"), "/payments"),
+        ),
+        ...when("catalog.read", item("catalog", t("shell.catalog"), "/catalog")),
+        ...when(
+          "services.read",
+          item("service-periods", t("shell.servicePeriods"), "/service-periods"),
         ),
       ],
     },
@@ -115,12 +113,6 @@ function AppShellContent() {
         ...when("reports.read", item("reports", t("shell.reports"), "/reports")),
         ...when("audit.read", item("audit", t("shell.audit"), "/audit")),
         ...when("platformTeam.write", item("team", t("shell.team"), "/team")),
-      ],
-    },
-    {
-      id: "settings",
-      label: t("shell.groups.settings"),
-      items: [
         ...when(
           "billing.read",
           item("organization", t("shell.organization"), "/settings/organization"),
@@ -129,30 +121,36 @@ function AppShellContent() {
     },
   ].filter((group) => group.items.length > 0);
 
-  // The index follows the visible position, so it is never typed by hand and
-  // cannot repeat or skip when a capability hides an entry.
-  let position = 0;
-  const groups: OperationalRailGroup[] = draftGroups.map((group) => ({
-    ...group,
-    items: group.items.map((entry) => {
-      position += 1;
-      return {
-        ...entry,
-        icon: <RailIndex>{String(position).padStart(2, "0")}</RailIndex>,
-      };
-    }),
-  }));
+  const section = groups.flatMap((group) => group.items).find((entry) => entry.active);
+  const registry =
+    section?.to === "/offers" ||
+    section?.to === "/billing-acts" ||
+    section?.to === "/tenants" ||
+    section?.to === "/billing-requests" ||
+    section?.to === "/leads"
+      ? registryReturnTo(section.to, location.state)
+      : section?.to;
+  const isDetail = section && section.to !== location.pathname;
 
   useEffect(() => {
     if (!railOpen) return;
-    railRef.current?.querySelector<HTMLElement>("a[href]")?.focus();
+    const rail = railRef.current;
+    (
+      rail?.querySelector<HTMLElement>('a[aria-current="page"]') ??
+      rail?.querySelector<HTMLElement>("a[href]")
+    )?.focus();
+    const desktop = window.matchMedia?.("(min-width: 1101px)");
+    const leaveDrawer = (event: MediaQueryListEvent) => {
+      if (event.matches) setRailOpen(false);
+    };
+    desktop?.addEventListener("change", leaveDrawer);
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setRailOpen(false);
         return;
       }
       if (event.key === "Tab") {
-        const links = Array.from(railRef.current?.querySelectorAll<HTMLElement>("a[href]") ?? []);
+        const links = Array.from(rail?.querySelectorAll<HTMLElement>("button, a[href]") ?? []);
         const first = links.at(0);
         const last = links.at(-1);
         if (!first || !last) return;
@@ -166,7 +164,10 @@ function AppShellContent() {
       }
     };
     document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
+    return () => {
+      desktop?.removeEventListener("change", leaveDrawer);
+      document.removeEventListener("keydown", onKeyDown);
+    };
   }, [railOpen]);
 
   useEffect(() => {
@@ -176,6 +177,10 @@ function AppShellContent() {
     wasRailOpenRef.current = railOpen;
   }, [railOpen]);
 
+  useEffect(() => {
+    setRailOpen(false);
+  }, [location.key]);
+
   const signOut = async () => {
     await auth.signOut();
     void navigate("/login", { replace: true });
@@ -183,19 +188,31 @@ function AppShellContent() {
 
   return (
     <div className="saas-admin">
-      <a className="skip-link" href="#main-content">
+      <a className="skip-link" href="#main-content" inert={railOpen}>
         {t("shell.skip")}
       </a>
       <div
         ref={railRef}
         className={railOpen ? "app-rail app-rail--open" : "app-rail"}
         id="platform-navigation"
+        {...(railOpen
+          ? { role: "dialog", "aria-modal": true, "aria-label": t("shell.navigation") }
+          : {})}
       >
         <OperationalRail
           brand={
             <div className="app-rail__brand">
               <MarkiroLogo className="app-rail__logo" variant="on-dark" />
-              <span>{t("shell.scope")}</span>
+              {railOpen && (
+                <button
+                  className="app-rail__close"
+                  type="button"
+                  onClick={() => setRailOpen(false)}
+                  aria-label={t("shell.closeNavigation")}
+                >
+                  <UiSymbol name="close" />
+                </button>
+              )}
             </div>
           }
           groups={groups}
@@ -212,42 +229,56 @@ function AppShellContent() {
           )}
           footer={
             <div className="app-rail__footer">
+              <strong>{user?.name?.trim() || user?.email}</strong>
               <span>{t(`roles.${principal.role}`)}</span>
-              <strong>{t("shell.sessionConfirmed")}</strong>
+              <VisuallyHidden>{t("shell.sessionConfirmed")}</VisuallyHidden>
             </div>
           }
         />
       </div>
       {railOpen ? (
-        <button
-          className="app-rail__backdrop"
-          type="button"
-          aria-label={t("shell.closeNavigation")}
-          tabIndex={-1}
-          onClick={() => {
-            setRailOpen(false);
-          }}
-        />
+        <div className="app-rail__backdrop" aria-hidden="true" onClick={() => setRailOpen(false)} />
       ) : null}
       <div className="app-workspace" inert={railOpen ? true : undefined}>
-        <div className="workspace-header">
+        <header className="workspace-header">
           <button
             ref={menuButtonRef}
             className="workspace-header__menu"
             type="button"
+            aria-label={t("shell.openNavigation")}
             aria-expanded={railOpen}
             aria-controls="platform-navigation"
             onClick={() => setRailOpen((open) => !open)}
           >
-            <span aria-hidden="true">☰</span>
-            {t("shell.openNavigation")}
+            <svg
+              width="22"
+              height="22"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              aria-hidden="true"
+            >
+              <path d="M3 5h18M3 12h18M3 19h18" />
+            </svg>
+            <span>{t("shell.openNavigation")}</span>
           </button>
           <div className="workspace-header__context">
-            <span>{t("shell.workspace")}</span>
-            <strong>{t(`roles.${principal.role}`)}</strong>
+            {isDetail ? (
+              <Link to={registry ?? section.to}>
+                {t("shell.workspace")} / {section.label}
+              </Link>
+            ) : (
+              <span>
+                {section ? t("shell.workspace") + " / " + section.label : t("shell.workspace")}
+              </span>
+            )}
+          </div>
+          <div className="workspace-header__wordmark" aria-hidden="true">
+            <MarkiroLogo variant="auto" />
           </div>
           <div className="workspace-header__tools">
-            <div className="language-switch" aria-label={t("shell.language")}>
+            <div className="language-switch" role="group" aria-label={t("shell.language")}>
               <button
                 type="button"
                 aria-pressed={i18n.language.startsWith("ru")}
@@ -264,14 +295,14 @@ function AppShellContent() {
               </button>
             </div>
             <Button
-              variant="secondary"
+              variant="ghost"
               onClick={() => guard.requestProtectedAction(() => void signOut())}
             >
               {t("auth.signOut")}
             </Button>
           </div>
-        </div>
-        <main className="app-main" id="main-content">
+        </header>
+        <main className="app-main" id="main-content" tabIndex={-1}>
           <Outlet />
         </main>
       </div>

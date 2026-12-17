@@ -1,5 +1,8 @@
-import type { z } from "zod";
+import { z } from "zod";
 import {
+  sellerTaxPolicySchema,
+  agreementDispatchSchema,
+  orderSnapshotSchema,
   agreementRequisitesSchema,
   agreementSignatorySchema,
   agreementTermsSchema,
@@ -28,6 +31,9 @@ export const EMPTY_TERMS: AgreementTerms = {
  */
 export const storedTermsSchema = agreementTermsSchema.extend({
   signatory: agreementSignatorySchema,
+  orderSnapshot: orderSnapshotSchema.optional(),
+  dispatch: agreementDispatchSchema.optional(),
+  sellerTaxPolicy: sellerTaxPolicySchema.optional(),
 });
 export type StoredTerms = z.infer<typeof storedTermsSchema>;
 
@@ -58,7 +64,9 @@ export function parseRequisites(value: unknown, column: string): AgreementRequis
 
 export function parseStoredTerms(value: unknown): StoredTerms {
   const result = storedTermsSchema.safeParse(value);
-  return result.success ? result.data : EMPTY_STORED_TERMS;
+  if (result.success) return result.data;
+  if (z.object({}).strict().safeParse(value).success) return EMPTY_STORED_TERMS;
+  throw new Error("Stored agreement terms do not match the contract");
 }
 
 export function parseSignatory(value: unknown): AgreementSignatory {
@@ -68,6 +76,7 @@ export function parseSignatory(value: unknown): AgreementSignatory {
 export function parseTerms(value: unknown): AgreementTerms {
   const stored = parseStoredTerms(value);
   return {
+    ...(stored.scope ? { scope: stored.scope } : {}),
     disputeVenue: stored.disputeVenue,
     penaltyRatePercent: stored.penaltyRatePercent,
     penaltyCapPercent: stored.penaltyCapPercent,

@@ -74,7 +74,13 @@ describe("renderLegalDocxBilingual", () => {
   });
 
   it("gives every appendix its own page", () => {
-    expect(documentXml).toContain("w:pageBreakBefore");
+    const breaks = content.sections.slice(1).filter((section) => section.startsPage).length;
+    expect(breaks).toBeGreaterThanOrEqual(10);
+    expect(documentXml.match(/<w:br w:type="page"\/>/g)).toHaveLength(breaks);
+    expect(documentXml).not.toContain("<w:pageBreakBefore");
+  });
+  it("uses the English warning label in the right column", () => {
+    expect(documentXml).toContain("Important:");
   });
 
   it("does not make Word offer to update fields on open", () => {

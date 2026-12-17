@@ -5,9 +5,21 @@ import {
   type SupportProposal,
   type SupportTranscriptPage,
 } from "@markiro/platform-contracts";
-import { platformApiFetch } from "../../api/client.js";
+import { ApiRequestError, platformApiFetch } from "../../api/client.js";
 
 const base = "/support-chat/episodes";
+function requireEpisode(id: string, episode: SupportEpisodeView) {
+  if (episode.id !== id)
+    throw ApiRequestError.contract({
+      endpoint: base + "/:id",
+      status: null,
+      issuePath: ["id"],
+      requestId: null,
+      releaseSha: null,
+    });
+  return episode;
+}
+
 export async function listSupportEpisodes(cursor?: string, tenantId?: string) {
   const query = new URLSearchParams();
   if (cursor) query.set("cursor", cursor);
@@ -17,9 +29,12 @@ export async function listSupportEpisodes(cursor?: string, tenantId?: string) {
   });
 }
 export async function getSupportEpisode(id: string, cursor?: string): Promise<SupportEpisodeView> {
-  return platformApiFetch(
-    `${base}/${encodeURIComponent(id)}${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`,
-    { responseSchema: platformSupportChatContracts.episode.response },
+  return requireEpisode(
+    id,
+    await platformApiFetch(
+      `${base}/${encodeURIComponent(id)}${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`,
+      { responseSchema: platformSupportChatContracts.episode.response },
+    ),
   );
 }
 export async function proposeSupportRequest(
@@ -33,11 +48,14 @@ export async function proposeSupportRequest(
   });
 }
 export async function retrySupportSync(id: string): Promise<SupportEpisodeView> {
-  return platformApiFetch(`${base}/${encodeURIComponent(id)}/retry-sync`, {
-    method: "POST",
-    body: "{}",
-    responseSchema: platformSupportChatContracts.retrySync.response,
-  });
+  return requireEpisode(
+    id,
+    await platformApiFetch(`${base}/${encodeURIComponent(id)}/retry-sync`, {
+      method: "POST",
+      body: "{}",
+      responseSchema: platformSupportChatContracts.retrySync.response,
+    }),
+  );
 }
 export async function getPlatformTranscript(
   id: string,

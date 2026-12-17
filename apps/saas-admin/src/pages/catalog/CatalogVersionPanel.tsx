@@ -1,3 +1,4 @@
+import { WrappingInput } from "../../components/WrappingInput.js";
 import { ENTITLEMENT_FEATURE_KEYS } from "@markiro/platform-contracts";
 import {
   planEntitlementsV3Schema,
@@ -5,7 +6,7 @@ import {
 } from "@markiro/platform-contracts";
 import { CatalogP1Fields } from "./CatalogP1Fields.js";
 import { CatalogOfflineAvailability } from "./CatalogOfflineAvailability.js";
-import { CatalogPayablePreview } from "./CatalogPayablePreview.js";
+import { CatalogPayablePreview, MonthlyServicePreview } from "./CatalogPayablePreview.js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useForm, type FieldError } from "react-hook-form";
@@ -54,7 +55,8 @@ import {
   fromAddonEffects,
   type EditableAddonEffect,
 } from "./AddonEffectsEditor.js";
-import { useCatalogDrawerClose } from "./CatalogDrawer.js";
+import { useNavigationGuard } from "../../layout/NavigationGuard.js";
+import { useCommerceFormat } from "../commerce/format.js";
 import {
   MonthlyServiceTermsFields,
   type MonthlyServiceTermsDraft,
@@ -455,9 +457,9 @@ export function CatalogVersionPanel({
   onVersionCreated?: (created: CatalogVersionDto) => void;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const principal = usePlatformPrincipal();
-  const requestClose = useCatalogDrawerClose(onClose);
+  const { money } = useCommerceFormat();
   const queryClient = useQueryClient();
   const context = useQuery({
     queryKey: ["platform", "catalog", "editor-context"],
@@ -613,7 +615,27 @@ export function CatalogVersionPanel({
     onError: () => setStatusMessage({ tone: "error", text: t("catalog.archiveError") }),
   });
 
+  useNavigationGuard(
+    false,
+    save.isPending ||
+      clone.isPending ||
+      prepareReview.isPending ||
+      publish.isPending ||
+      makeDefault.isPending ||
+      retire.isPending ||
+      archive.isPending,
+  );
   const watched = form.watch();
+  const monthlyTerms =
+    item.kind !== "service"
+      ? null
+      : canEdit
+        ? watched.billingMode === "recurring"
+          ? watched
+          : null
+        : item.billingMode === "recurring"
+          ? item.service
+          : null;
   const summaries =
     canEdit && item.kind === "plan"
       ? ["maxLines", "maxStations", "maxKiosks", "maxCabinetUsers"].map((key) => {
@@ -654,15 +676,20 @@ export function CatalogVersionPanel({
     onDirtyChange?.(form.formState.isDirty);
   }, [form.formState.isDirty, onDirtyChange]);
   const isDefaultDemo = defaultDemoId === item.id;
-  const regionLabel = t("catalog.panelLabel", { version: item.version, name: item.nameRu });
+  const regionLabel = t("catalog.panelLabel", {
+    version: item.version,
+    name: i18n.language.startsWith("en") ? item.nameEn : item.nameRu,
+  });
 
   return (
-    <section className="version-panel" role="region" aria-label={regionLabel}>
+    <section
+      className="version-panel"
+      role="region"
+      aria-label={regionLabel}
+      tabIndex={canWrite ? undefined : 0}
+    >
       <header className="version-panel__header">
-        <div>
-          <span className="panel-coordinate">VER · {String(item.version).padStart(3, "0")}</span>
-          <h2>{regionLabel}</h2>
-        </div>
+        <span className="commerce-kicker">{item.catalogItemCode}</span>
         <div className="version-panel__header-actions">
           <span className="version-panel__tags">
             <StatusChip
@@ -691,16 +718,13 @@ export function CatalogVersionPanel({
               {t("catalog.clone")}
             </Button>
           ) : null}
-          <Button variant="secondary" onClick={requestClose} aria-label={t("catalog.closePanel")}>
-            {t("catalog.close")}
-          </Button>
         </div>
       </header>
       <CatalogOfflineAvailability
         item={item}
         canEdit={canWrite && principal.role === "platform_admin"}
       />
-      <div className="version-panel__grid">
+      <div className="version-panel__details">
         <div className="version-panel__content">
           {canEdit ? (
             <form
@@ -740,11 +764,11 @@ export function CatalogVersionPanel({
               <fieldset disabled={save.isPending || prepareReview.isPending || publish.isPending}>
                 <legend>{t("catalog.form.identity")}</legend>
                 <div className="form-grid form-grid--two">
-                  <Input
+                  <WrappingInput
                     label={t("catalog.form.documentNameRu")}
                     {...form.register("documentNameRu")}
                   />
-                  <Input
+                  <WrappingInput
                     label={t("catalog.form.documentNameEn")}
                     {...form.register("documentNameEn")}
                   />
@@ -782,13 +806,13 @@ export function CatalogVersionPanel({
                       return error ? { error } : {};
                     })()}
                   />
-                  <Input
+                  <WrappingInput
                     label={t("catalog.form.nameRu")}
                     required
                     {...inputErrorProps(form.formState.errors.nameRu, t)}
                     {...form.register("nameRu")}
                   />
-                  <Input
+                  <WrappingInput
                     label={t("catalog.form.nameEn")}
                     required
                     {...inputErrorProps(form.formState.errors.nameEn, t)}
@@ -1025,7 +1049,7 @@ export function CatalogVersionPanel({
                   <dt>{t("catalog.form.subject")}</dt>
                   <dd>{item.subject ? t(`commercial.subject.${item.subject}`) : "—"}</dd>
                 </div>
-                {item.billingPeriod ? (
+                {item.billingPeriod && item.kind !== "service" ? (
                   <div>
                     <dt>{t("catalog.form.period")}</dt>
                     <dd>{t(`catalog.units.${item.billingPeriod}`)}</dd>
@@ -1042,15 +1066,15 @@ export function CatalogVersionPanel({
                 <div>
                   <dt>{t("catalog.form.unit")}</dt>
                   <dd>
-                    {item.kind !== "service" && item.billingPeriod
-                      ? t(`catalog.units.${item.billingPeriod}`)
-                      : item.unit}
+                    {item.billingPeriod
+                      ? t("catalog.units." + item.billingPeriod)
+                      : t("catalog.units." + item.unit, { defaultValue: item.unit })}
                   </dd>
                 </div>
                 {!isSupport && item.unitPrice !== undefined ? (
                   <div>
                     <dt>{t("catalog.form.unitPrice")}</dt>
-                    <dd className="mono">{t("catalog.money", { value: item.unitPrice })}</dd>
+                    <dd className="mono">{money(item.unitPrice)}</dd>
                   </div>
                 ) : null}
                 {!isSupport && item.unitPrice !== undefined ? (
@@ -1079,34 +1103,20 @@ export function CatalogVersionPanel({
               price={canEdit ? watched.unitPrice : item.unitPrice}
               vatRateBps={canEdit ? watched.vatRateBps : (item.vatRateBps ?? null)}
               vatIncluded={canEdit ? watched.vatIncluded : (item.vatIncluded ?? false)}
-              serviceTerms={
-                item.kind === "service" && item.billingMode === "recurring"
-                  ? canEdit
-                    ? {
-                        cadence: "month",
-                        includedMinutes: Number(watched.includedMinutes),
-                        carryover: "none",
-                        excessPolicy: "external_approval",
-                        scopeRu: watched.scopeRu || "—",
-                        scopeEn: watched.scopeEn || null,
-                        operatingHoursRu: watched.operatingHoursRu || null,
-                        operatingHoursEn: watched.operatingHoursEn || null,
-                        schedulingTermsRu: watched.schedulingTermsRu || null,
-                        schedulingTermsEn: watched.schedulingTermsEn || null,
-                      }
-                    : item.service
-                  : null
-              }
             />
           ) : null}
-          <ol>
-            {summaries.map((summary, index) => (
-              <li key={summary}>
-                <span>{String(index + 1).padStart(2, "0")}</span>
-                {summary}
-              </li>
-            ))}
-          </ol>
+          {monthlyTerms ? (
+            <MonthlyServicePreview terms={monthlyTerms} />
+          ) : (
+            <ol>
+              {summaries.map((summary, index) => (
+                <li key={summary}>
+                  <span>{String(index + 1).padStart(2, "0")}</span>
+                  {summary}
+                </li>
+              ))}
+            </ol>
+          )}
           {!canEdit && item.plan ? (
             <ul>
               {ENTITLEMENT_FEATURE_KEYS.map((key) => (
@@ -1170,7 +1180,9 @@ export function CatalogVersionPanel({
                 ·{" "}
                 {reviewedVersion.billingPeriod
                   ? t(`catalog.units.${reviewedVersion.billingPeriod}`)
-                  : reviewedVersion.unit}{" "}
+                  : t("catalog.units." + reviewedVersion.unit, {
+                      defaultValue: reviewedVersion.unit,
+                    })}{" "}
               </p>
               {reviewedVersion.unitPrice !== undefined ? (
                 <CatalogPayablePreview
@@ -1179,13 +1191,17 @@ export function CatalogVersionPanel({
                   vatIncluded={reviewedVersion.vatIncluded ?? false}
                 />
               ) : null}
-              <ul>
-                {quotaSummary(reviewedVersion, (key, options = {}) => t(key, options)).map(
-                  (summary) => (
-                    <li key={summary}>{summary}</li>
-                  ),
-                )}
-              </ul>
+              {reviewedVersion.kind === "service" && reviewedVersion.billingMode === "recurring" ? (
+                <MonthlyServicePreview terms={reviewedVersion.service} />
+              ) : (
+                <ul>
+                  {quotaSummary(reviewedVersion, (key, options = {}) => t(key, options)).map(
+                    (summary) => (
+                      <li key={summary}>{summary}</li>
+                    ),
+                  )}
+                </ul>
+              )}
               {reviewedVersion.plan ? (
                 <p>
                   {t("catalog.form.maxUsers")}:{" "}

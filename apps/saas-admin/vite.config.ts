@@ -16,6 +16,31 @@ export default defineConfig(({ mode }) => {
         },
       ],
     },
+    build: {
+      rolldownOptions: {
+        treeshake: {
+          // This barrel only re-exports components. Keep Radix controls off the login path.
+          moduleSideEffects: [
+            { test: /\/packages\/ui\/dist\/components\/index\.js$/, sideEffects: false },
+          ],
+        },
+        output: {
+          codeSplitting: {
+            groups: [
+              {
+                name: "react",
+                test: /\/node_modules\/(?:react|react-dom|react-router|scheduler)\//,
+                priority: 30,
+              },
+              { name: "schema", test: /\/node_modules\/zod\//, priority: 20 },
+              { name: "lexical", test: /\/node_modules\/(?:lexical|@lexical)\//, priority: 10 },
+              // Group the remaining static imports of main without pulling in lazy routes.
+              { name: "shell", test: /\/saas-admin\/src\/main\.tsx$/, priority: 1 },
+            ],
+          },
+        },
+      },
+    },
     server: {
       proxy: {
         "/api/platform-auth": {

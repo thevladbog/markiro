@@ -1,7 +1,8 @@
+import { DetailTable, type DetailColumn } from "../../components/DetailTable.js";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Button, Card, Drawer, Table, type TableColumn } from "@markiro/ui";
+import { Alert, Button, Card, Drawer } from "@markiro/ui";
 import {
   STANDALONE_SUPPORT_FEATURE_KEYS,
   STANDALONE_SUPPORT_QUOTA_KEYS,
@@ -104,7 +105,7 @@ export function DiagnosticsHistory({ tenantId }: { tenantId: string }) {
   });
   const items = query.data?.pages.flatMap((page) => page.items) ?? [];
   const noValue = t("tenants.detail.diagnostics.noValue");
-  const columns: TableColumn<StandaloneDiagnosticSummary>[] = [
+  const columns: DetailColumn<StandaloneDiagnosticSummary>[] = [
     {
       key: "received",
       title: t(`${prefix}.received`),
@@ -118,6 +119,7 @@ export function DiagnosticsHistory({ tenantId }: { tenantId: string }) {
     {
       key: "host",
       title: t(`${prefix}.host`),
+      width: 100,
       mono: true,
       render: (row) => (row.hostKey === "unknown" ? noValue : row.hostKey.slice(0, 8)),
     },
@@ -179,7 +181,7 @@ export function DiagnosticsHistory({ tenantId }: { tenantId: string }) {
         </Alert>
       ) : (
         <>
-          <Table
+          <DetailTable
             columns={columns}
             rows={items}
             getRowKey={(row) => row.id}

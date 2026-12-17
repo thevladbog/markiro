@@ -1,3 +1,4 @@
+import { WrappingInput } from "../../components/WrappingInput.js";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -9,7 +10,7 @@ import {
   platformLeadCreateTenantSchema,
   type PlatformLeadCreateTenant,
 } from "@markiro/platform-contracts";
-import { Button, Card, Combobox, Input, StatusChip } from "@markiro/ui";
+import { Button, Combobox, Input, StatusChip } from "@markiro/ui";
 
 import { listTenants } from "../tenants/api.js";
 import type { LeadDetail } from "./api.js";
@@ -58,7 +59,7 @@ function CreateTenantForm({
       onSubmit={(event) => void submit(event)}
     >
       <p className="leads-muted">{t("leads.createTenant.hint")}</p>
-      <Input
+      <WrappingInput
         label={t("leads.createTenant.name")}
         required
         {...(errors.tenantName ? { error: validationMessage(errors.tenantName, t) } : {})}
@@ -192,10 +193,11 @@ export function LeadTenantPanel({
   };
 
   return (
-    <Card title={t("leads.tenant.title")} titleAs="h2" className="leads-card">
+    <section className="lead-tenant-panel">
+      <h2>{t("leads.tenant.title")}</h2>
       {lead.tenant ? (
         <p className="leads-tenant">
-          <Link className="table-link" to={`/tenants/${lead.tenant.id}`}>
+          <Link className="commerce-link" to={`/tenants/${lead.tenant.id}`}>
             {lead.tenant.name}
           </Link>
           {lead.tenant.cabinetAccess === "none" ? (
@@ -234,6 +236,6 @@ export function LeadTenantPanel({
           ) : null}
         </>
       )}
-    </Card>
+    </section>
   );
 }

@@ -1,0 +1,343 @@
+.registry-footer nav,
+.tenant-scope {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+.tenant-scope {
+  justify-content: space-between;
+}
+.tenant-scope > span:last-child {
+  font: var(--text-meta);
+  color: var(--fg-3);
+}
+
+.requests-registry .registry-filters {
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.14fr);
+}
+.requests-registry .registry-filters > *,
+.leads-registry .registry-filters > *,
+.registry-cell--latestEvent {
+  min-width: 0;
+}
+:is(.requests-registry, .leads-registry, .tenants-registry) .registry-cell--status,
+:is(.requests-registry, .leads-registry, .tenants-registry) .registry-cell--status .mk-tag {
+  white-space: normal;
+  max-width: 100%;
+  height: auto;
+}
+:is(.requests-registry, .leads-registry, .tenants-registry) .registry-cell--status .mk-tag {
+  min-height: 28px;
+  padding-block: var(--sp-1);
+  line-height: 1.35;
+}
+.saas-admin .record-task a.operation-secondary {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  min-height: var(--control-md);
+  padding: var(--sp-2) var(--sp-4);
+  border: 1px solid var(--linectl);
+  border-radius: var(--r-2);
+  color: var(--fg-1);
+  background: var(--surface-card);
+  font: 500 16px/22px var(--font-ui);
+  text-decoration: none;
+}
+.saas-admin .record-task a.operation-secondary:hover {
+  background: var(--surface-panel);
+}
+.tenant-record .record-heading {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.tenant-record .record-heading > p {
+  color: var(--fg-2);
+  font: var(--text-code);
+}
+.tenant-detail-tabs {
+  flex-wrap: wrap;
+  align-items: stretch;
+  border-bottom: 1px solid var(--line);
+}
+.tenant-detail-tabs .mk-data-tabs__tab {
+  min-height: var(--control-md);
+  padding: var(--sp-3) var(--sp-4);
+  font: 500 16px/22px var(--font-ui);
+}
+.tenant-record .record-task .commerce-link {
+  justify-self: center;
+  padding: var(--sp-2) 0;
+}
+.tenant-record .record-main,
+.tenant-record .tenant-tab-panel,
+.tenant-record .subscription-panel {
+  grid-template-columns: minmax(0, 1fr);
+}
+.tenant-record .record-main {
+  gap: var(--sp-4);
+}
+.tenant-record .tenant-tab-panel,
+.tenant-record .subscription-panel {
+  gap: var(--sp-7);
+}
+.tenant-record :is(.subscription-grid, .addon-grid) {
+  column-gap: clamp(24px, 3.34vw, 48px);
+  row-gap: var(--sp-6);
+  overflow-wrap: anywhere;
+}
+.tenant-record :is(.subscription-grid, .addon-grid, .tenant-history) h2,
+.tenant-record .tenant-equipment-workspace__header h2,
+.tenant-record .tenant-diagnostics__header h2 {
+  margin: 0 0 var(--sp-4);
+  font: var(--text-h2);
+}
+.tenant-record .subscription-card__heading {
+  align-items: center;
+  margin: 0;
+}
+.tenant-record .subscription-card__heading strong {
+  max-width: 100%;
+  font: 500 16px/22px var(--font-ui);
+}
+.tenant-record .tenant-muted {
+  font: var(--text-body);
+  color: var(--fg-2);
+}
+.tenant-record .tenant-equipment-workspace__header,
+.tenant-record .tenant-diagnostics__header {
+  background: transparent;
+  color: var(--fg-1);
+  padding: 0;
+  border: 0;
+}
+.tenant-record .tenant-equipment-workspace__header h2,
+.tenant-record .tenant-diagnostics__header h2 {
+  margin-bottom: 0;
+}
+.request-description,
+.billing-request-events p {
+  margin: var(--sp-3) 0 0;
+  font: var(--text-body);
+  white-space: pre-wrap;
+}
+.request-description {
+  margin: var(--sp-4) 0;
+}
+.request-record .record-task h3 {
+  margin: var(--sp-2) 0 0;
+  padding-top: var(--sp-5);
+  border-top: 1px solid var(--line);
+  font: 600 18px/24px var(--font-ui);
+}
+.billing-request-link-form,
+.request-form,
+.lead-tenant-panel,
+.lead-privacy {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-4);
+}
+.billing-request-link-form .mk-btn,
+.lead-tenant-panel .mk-btn,
+.lead-privacy .mk-btn {
+  height: auto;
+  min-height: var(--control-md);
+  padding-block: var(--sp-2);
+  white-space: normal;
+}
+.billing-request-comment-form {
+  margin: var(--sp-5) 0;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: end;
+}
+.billing-request-comment-form .mk-field,
+.billing-request-link-form .mk-field {
+  width: 100%;
+  min-width: 0;
+}
+.billing-request-events,
+.request-relations {
+  list-style: none;
+  padding: 0;
+  margin: var(--sp-3) 0 0;
+}
+.billing-request-events li,
+.request-relations li {
+  border-bottom: 1px solid var(--line);
+  display: grid;
+  padding: var(--sp-4) 0;
+  gap: var(--sp-1);
+}
+.billing-request-events span,
+.request-relations span {
+  color: var(--fg-2);
+  font: var(--text-body-sm);
+}
+.request-relations li {
+  grid-template-columns: minmax(115px, 35%) minmax(0, 1fr);
+  gap: var(--sp-4);
+  align-items: baseline;
+}
+.request-relations .commerce-link {
+  justify-self: start;
+}
+.lead-record .leads-journal {
+  margin-top: var(--sp-5);
+  gap: var(--sp-4);
+}
+.lead-record .leads-journal__entry {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-2);
+}
+.lead-record .leads-journal__details > div {
+  grid-template-columns: minmax(96px, 35%) minmax(0, 1fr);
+}
+.lead-record :is(.leads-schedule, .leads-work, .leads-note, .leads-contact-action) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.lead-record .leads-actions .mk-btn {
+  flex: 1 1 auto;
+}
+.lead-record .leads-contact {
+  justify-content: space-between;
+  align-items: center;
+}
+.lead-privacy {
+  border-top: 1px solid var(--line);
+  padding-top: var(--sp-5);
+  justify-items: start;
+}
+@media (max-width: 1180px) and (min-width: 1101px), (max-width: 980px) {
+  .requests-registry .registry-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  :is(.lead-record, .request-record) .record-main {
+    display: contents;
+  }
+  :is(.lead-record, .request-record) .record-main > section:first-child {
+    order: -1;
+  }
+}
+@media (max-width: 1260px) and (min-width: 1101px), (max-width: 980px) {
+  :is(.leads-registry, .tenants-registry, .requests-registry) .registry-cell--number small {
+    margin-left: 0;
+    display: block;
+  }
+  :is(.leads-registry, .tenants-registry, .requests-registry) .registry-table .mk-table__row {
+    grid-template-columns: minmax(0, 1fr) fit-content(43%);
+  }
+  :is(.registry-cell--lastEvent, .registry-cell--latestEvent) > div {
+    display: grid;
+    text-align: end;
+    margin-inline-start: auto;
+  }
+}
+@media (max-width: 720px) {
+  .tenant-detail-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .tenant-detail-tabs .mk-data-tabs__tab {
+    padding: var(--sp-2);
+    font: 500 14px/19px var(--font-ui);
+    white-space: normal;
+  }
+  .registry-footer nav {
+    width: 100%;
+    justify-content: space-between;
+    gap: var(--sp-1);
+  }
+  .tenant-scope > span:last-child {
+    display: none;
+  }
+  .tenant-record .subscription-panel,
+  .tenant-record .tenant-tab-panel {
+    gap: var(--sp-6);
+  }
+}
+@media (max-width: 600px) {
+  .requests-registry .registry-filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .billing-request-comment-form .mk-btn {
+    width: 100%;
+  }
+  .lead-contacts .record-facts > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--sp-1);
+  }
+}
+.tenant-record :is(.tenant-equipment-workspace__header, .tenant-diagnostics__header) :is(span, p) {
+  color: var(--fg-2);
+  opacity: 1;
+}
+.tenant-record .tenant-equipment-workspace__header p {
+  font: var(--text-meta);
+  letter-spacing: 0.055em;
+}
+.tenant-record .billing-readiness {
+  background: var(--surface-card);
+  border: 1px solid var(--line);
+  border-radius: var(--r-3);
+  padding: clamp(16px, 2.25vw, 32px);
+  overflow-wrap: anywhere;
+}
+.tenant-record .billing-readiness .panel-coordinate {
+  display: none;
+}
+.tenant-record .billing-readiness h2 {
+  margin: 0;
+  font: 600 22px/30px var(--font-ui);
+}
+.tenant-record .billing-readiness p {
+  font: var(--text-body-sm);
+}
+.tenant-record .legal-workspace {
+  gap: var(--sp-5) clamp(24px, 3.34vw, 48px);
+}
+.tenant-record :is(.legal-profile-card, .assignment-card, .standalone-sites-panel) {
+  border: none;
+  background: transparent;
+}
+.tenant-record
+  :is(.legal-profile-card, .assignment-card, .standalone-sites-panel)
+  > :is(.mk-card__header, .mk-card__body) {
+  padding-inline: 0;
+  background: transparent;
+}
+.tenant-record
+  :is(.legal-profile-card, .assignment-card, .standalone-sites-panel)
+  > .mk-card__header
+  :is(h2, h3) {
+  font: var(--text-h2);
+}
+.tenant-record .assignment-form > .mk-btn {
+  justify-self: end;
+  width: fit-content;
+  max-width: 100%;
+}
+.tenant-record .record-main > .tenant-identity h2 {
+  font: var(--text-h2);
+  margin: 0;
+}
+.requests-registry .registry-cell--number a {
+  display: inline-block;
+  max-width: 100%;
+}
+@media (max-width: 1260px) and (min-width: 1101px), (max-width: 980px) {
+  .requests-registry .registry-table .mk-table__row {
+    grid-template-columns: minmax(0, 1fr) fit-content(53%);
+  }
+}
+@media (max-width: 720px) {
+  .tenant-record .assignment-form > .mk-btn {
+    width: 100%;
+  }
+  .tenant-record .tenant-tab-panel {
+    overflow-wrap: anywhere;
+  }
+}

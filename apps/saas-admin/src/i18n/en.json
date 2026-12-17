@@ -151,7 +151,36 @@
     "paymentUnavailable": "Payment requires the current unexpired offer to be accepted by the customer.",
     "revisionUnavailable": "A subsequent version requires a customer change request and no existing revision draft.",
     "tenant": "Customer · {{tenantId}}",
-    "retryFrozen": "The retry uses the saved changes. Fields are temporarily unavailable to preserve the first attempt."
+    "retryFrozen": "The retry uses the saved changes. Fields are temporarily unavailable to preserve the first attempt.",
+    "searchHint": "Number, company or tax ID",
+    "period": "Creation period",
+    "clearDates": "Clear dates",
+    "summary": "Offer details",
+    "draftStep": "Review offer",
+    "publishedStep": "Offer actions",
+    "paidAt": "Paid on",
+    "reviewed": "Review document",
+    "backToActions": "Back to actions",
+    "requisites": "Details",
+    "step": {
+      "paid": "Payment recorded",
+      "expired": "Offer expired",
+      "cancelled": "Offer cancelled",
+      "superseded": "A new version is available",
+      "draft": "Draft offer",
+      "published": "Published offer"
+    },
+    "statusNote": "The items and terms of this version are kept in the history.",
+    "priceReason": "Reason for price change",
+    "fileDetails": "File details",
+    "version": "Revision",
+    "versions": "Revision history",
+    "clientDecision": "Customer decision",
+    "waiting": "Waiting for the customer to review this version.",
+    "acceptedStep": "Issue an invoice or record a payment",
+    "reviseStep": "Prepare a new revision",
+    "invoiceStep": "Proceed to invoicing",
+    "paymentStep": "Proceed to payment registration"
   },
   "brand": {
     "logoAlt": "Markiro logo"
@@ -188,19 +217,10 @@
     "signOut": "Sign out",
     "frame": {
       "brandRegion": "Markiro operations perimeter",
-      "headline": "The platform, under control.",
-      "description": "An internal perimeter for managing tenants, subscriptions, and billing.",
-      "contour": "Perimeter",
-      "internal": "Internal",
-      "access": "Access",
-      "region": "Region",
-      "staffOnly": "MARKIRO STAFF ONLY",
-      "twoFactorRequired": "2FA REQUIRED",
-      "toggleLanguage": "Switch interface language",
       "toggleTheme": "Change theme. Current: {{theme}}",
-      "themeSystem": "SYSTEM THEME",
-      "themeLight": "LIGHT THEME",
-      "themeDark": "DARK THEME"
+      "themeSystem": "System theme",
+      "themeLight": "Light theme",
+      "themeDark": "Dark theme"
     },
     "validation": {
       "email": "Enter a valid address",
@@ -212,57 +232,58 @@
       "code": "Enter 6 digits"
     },
     "login": {
-      "eyebrow": "Access perimeter",
       "title": "Platform sign in",
-      "subtitle": "Use your Markiro staff account. An authenticator code is required after the password.",
+      "subtitle": "Enter your work email and password, then confirm sign-in with a code from your authenticator app.",
       "submit": "Sign in",
       "recovery": "Use a backup code",
-      "error": "Could not sign in"
+      "error": "Could not sign in. Check your email and password.",
+      "expired": "Your verification has expired. Sign in again."
     },
     "activation": {
-      "eyebrow": "Staff activation",
       "title": "Activate access",
-      "subtitle": "Set a password. Mandatory 2FA setup follows sign in.",
+      "subtitle": "Choose a password with 8 to 128 characters. After signing in, set up two-factor authentication.",
       "password": "New password",
       "confirmation": "Repeat password",
       "submit": "Activate access",
-      "noToken": "The activation link is unavailable or has already been cleared.",
+      "noToken": "Link unavailable",
       "unavailable": "Activation is unavailable. Request a new link from a platform administrator.",
       "successTitle": "Access activated",
       "successBody": "Sign in with the new password and set up 2FA before starting work.",
-      "toLogin": "Continue to sign in"
+      "toLogin": "Continue to sign in",
+      "passwordLength": "Enter 8 to 128 characters"
     },
     "twoFactor": {
-      "eyebrow": "Two-factor security",
-      "challengeTitle": "Two-factor check",
-      "challengeBody": "Enter the current code from your authenticator app.",
+      "challengeBody": "Enter the six digits from your authenticator app to sign in.",
       "enrollTitle": "Set up 2FA",
-      "enrollBody": "Scan the QR code in your authenticator app and save the backup codes.",
+      "enrollBody": "Enter your current password to get a QR code for your authenticator app.",
       "createKey": "Create 2FA key",
       "secretSurface": "2FA enrollment data",
       "qrAlt": "QR code for two-factor authentication setup",
-      "manualTitle": "Manual key",
-      "manualHelp": "Scan the QR code with your authenticator app. If scanning is unavailable, add the key manually.",
-      "keyOnce": "The key is shown only now.",
-      "backupTitle": "Backup codes",
-      "backupMeta": "One-time use",
+      "manualTitle": "Enter the key manually",
+      "manualHelp": "Scan the QR code in your authenticator app.",
+      "keyOnce": "Save these codes now. You can use each code once if you lose access to your app.",
+      "backupTitle": "Save your backup codes",
       "code": "Authenticator code",
       "verify": "Verify code",
       "useBackup": "Use a backup code",
       "cancel": "Cancel verification",
-      "enrollmentError": "Could not create the 2FA key",
-      "codeError": "The code was not accepted"
+      "enrollmentError": "Could not create a key. Check your password and try again.",
+      "codeError": "Check the code or wait for a new one and try again.",
+      "scan": "Add your account",
+      "secretLabel": "Setup key",
+      "uriLabel": "Import URI"
     },
     "recovery": {
-      "eyebrow": "Emergency recovery",
       "title": "2FA recovery",
-      "body": "A backup code provides one-time access to replace the key.",
+      "body": "Enter one backup code and your current password to replace your 2FA key.",
       "code": "Backup code",
-      "warning": "All previous sessions will end. Operational sections remain locked until a new key is configured.",
+      "warning": "All other sessions will end. You will need to set up a new 2FA key before continuing.",
       "submit": "Recover access",
       "back": "Back to sign in",
-      "error": "Could not recover access",
-      "completed": "Previous sessions ended. Configure a new 2FA key."
+      "error": "Could not restore access. Check your code and password.",
+      "completed": "Previous sessions ended. Configure a new 2FA key.",
+      "disableError": "Code accepted. Check your password and try again.",
+      "revokeError": "Could not end the other sessions. Try again."
     },
     "boundary": {
       "loading": "Checking the platform session",
@@ -283,7 +304,26 @@
   "legal": {
     "organization": {
       "title": "Our organization",
-      "subtitle": "Seller legal details and bank accounts used in documents"
+      "subtitle": "Seller legal details and bank accounts used in documents",
+      "edit": "Edit details",
+      "fill": "Add details",
+      "empty": "Add seller details to use them in documents.",
+      "close": "Close",
+      "unconfirmed": "Not confirmed",
+      "confirmed": "Confirmed",
+      "more": "All details",
+      "tax": "Tax policy",
+      "contact": "Contact",
+      "ready": "Ready",
+      "missing": "Missing",
+      "defaultTitle": "Set as default account?",
+      "defaultBody": "New documents will use the account “{{label}}”.",
+      "cancel": "Cancel",
+      "accountError": "Could not update the account. Check the details and try again.",
+      "created": "Bank account added.",
+      "updated": "Default account changed.",
+      "archived": "Account archived.",
+      "onlyDefault": "Add another account before archiving the default account."
     },
     "profile": {
       "operatorTitle": "Seller details",
@@ -343,7 +383,7 @@
       "unavailable": "DaData is unavailable — enter details manually",
       "no_results": "No matches — enter details manually",
       "health": {
-        "ready": "DaData is connected; selected suggestions still require confirmation",
+        "ready": "DaData is connected. Check the selected suggestions before saving.",
         "unconfigured": "DaData is not configured — manual entry is available",
         "unavailable": "DaData is unavailable — manual entry is available",
         "no_results": "No suggestions — manual entry is available"
@@ -595,7 +635,7 @@
   },
   "billingRequests": {
     "title": "Billing requests",
-    "description": "Operational handling of tenant requests and linked documents.",
+    "description": "Tenant requests, linked documents and activity. Times are shown in Moscow time.",
     "forbiddenTitle": "Billing request access restricted",
     "forbiddenBody": "Your current permissions do not allow billing request access.",
     "loadError": "Could not load the authoritative request state",
@@ -729,7 +769,7 @@
         },
         "issued": {
           "title": "Act issued",
-          "body": "The contents and period are fixed; the print form is available below."
+          "body": "The period and items are fixed in the issued document."
         },
         "cancelled": {
           "title": "Act withdrawn",
@@ -750,7 +790,12 @@
       "popupBlocked": "The browser blocked the PDF. Allow pop-ups and try again.",
       "loadError": "Could not load the act",
       "forbiddenTitle": "Act unavailable",
-      "forbiddenBody": "Billing read permission is required to view the act."
+      "forbiddenBody": "Billing read permission is required to view the act.",
+      "summary": "Period and source",
+      "cancelledAt": "Cancelled on",
+      "requestLoadError": "Could not verify the linked request.",
+      "correction": "Correction",
+      "workTotal": "Period total · {{actual}} min, {{allowance}} min from allowance"
     },
     "registry": {
       "title": "Acts",
@@ -762,7 +807,11 @@
       "empty": "No acts yet",
       "loadError": "Could not load the acts register",
       "withoutInvoice": "Without invoice",
-      "unresolvedTenant": "Tenant unavailable"
+      "unresolvedTenant": "Tenant unavailable",
+      "searchHint": "Act number, invoice or company",
+      "invoiceTotal": "Invoice total",
+      "incomplete": "Invoice details unavailable",
+      "incompleteHint": "Some acts can only be found by act number."
     },
     "source": {
       "title": "Act source",
@@ -945,7 +994,7 @@
     "quantityFor": "Quantity for {{name}}",
     "termStartFor": "Valid from, {{name}}",
     "termEndFor": "Valid through (inclusive), {{name}}",
-    "termHint": "Dated term: quantity stays 1, enter the price for the whole term. Empty means the catalog term.",
+    "termHint": "Leave dates blank for the catalog term. Enter the full price for the period. Quantity stays at 1.",
     "termLabel": "Term {{start}} — {{end}}",
     "priceFor": "Price for {{name}}",
     "commentFor": "Comment for {{name}}",
@@ -1005,6 +1054,24 @@
       "term_date_invalid": "The date must be formatted YYYY-MM-DD",
       "term_end_before_start": "The end date cannot be before the start date",
       "term_requires_catalog_terms": "This catalog item has no document terms, so a dated term is unavailable"
+    },
+    "lines": "Document items",
+    "priceRub": "Price, ₽",
+    "reason": "Reason for price change",
+    "comment": "Comment",
+    "termStart": "Valid from",
+    "termEnd": "Valid through (inclusive)",
+    "termsHelp": "Headings, lists, links and tables are supported. Images and HTML are unavailable.",
+    "noActivation": "No activation",
+    "link": {
+      "url": "URL",
+      "text": "Link text",
+      "save": "Save link",
+      "edit": "Edit link",
+      "cancel": "Cancel",
+      "remove": "Remove link",
+      "invalid": "Enter a full URL starting with https://, http:// or mailto:.",
+      "create": "Insert link"
     }
   },
   "reports": {
@@ -1046,7 +1113,7 @@
       "nextMonth": "Next month"
     },
     "title": "Operational reports",
-    "description": "Generate an auditable CSV and definitions ZIP without production SQL access.",
+    "description": "Export a ZIP file with CSV data and a description of its sources.",
     "forbidden": "Reports are unavailable for your role.",
     "sections": {
       "report": "Report and scope",
@@ -1160,21 +1227,54 @@
       "identified": "Includes tenant names and IDs. Requires the identified-data capability.",
       "pseudonymous": "Tenants are replaced with export-local labels (tenant-01, tenant-02…). Volumes can still identify a tenant.",
       "aggregate": "Tenant columns are removed and days are summed across the selected tenants. A small selection can still permit inference."
-    }
+    },
+    "new": "New report",
+    "refresh": "Refresh history",
+    "toHistory": "Back to history",
+    "loading": "Loading report history",
+    "historyPages": "History pages",
+    "details": "Report parameters",
+    "close": "Close",
+    "identifier": "Report ID",
+    "file": "File",
+    "size": "Size in bytes",
+    "snapshot": "Data snapshot",
+    "completed": "Completed",
+    "created": "Created",
+    "deadline": "Retained until",
+    "dates": "Report dates",
+    "timezoneNotice": "Times are in Moscow time",
+    "expiredHint": "Download expired",
+    "accepted": "Request accepted. Track its status in the history.",
+    "moreTenants": "Load more tenants",
+    "tenantSearch": "Search loaded tenants",
+    "selected": "Selected tenants",
+    "selectedCount": "Selected {{count}} of 10",
+    "noTenants": "No tenants yet",
+    "noTenantMatches": "No matches among loaded tenants",
+    "choose": "Select at least one tenant.",
+    "removeTenant": "Remove {{name}}",
+    "dateHelp": "Both dates are included. Up to 366 days.",
+    "periodError": "Check the dates. Choose a period of 1 to 366 days.",
+    "statusLabel": "State",
+    "ids": "Tenant IDs",
+    "lineId": "Line ID",
+    "productId": "Product ID",
+    "operatorId": "Operator ID",
+    "copyId": "Copy report ID",
+    "exportDetails": "Export details"
   },
   "shell": {
     "routeLoading": "Loading section",
     "skip": "Skip to content",
     "navigation": "Platform sections",
-    "scope": "Platform operations",
-    "workspace": "SaaS · Operations",
+    "workspace": "Platform",
     "openNavigation": "Menu",
     "closeNavigation": "Close menu",
     "groups": {
-      "operations": "Operations",
-      "commerce": "Commerce",
-      "platform": "Platform",
-      "settings": "Settings"
+      "operations": "Work",
+      "commerce": "Sales",
+      "platform": "Management"
     },
     "overview": "Overview",
     "tenants": "Tenants",
@@ -1227,7 +1327,7 @@
     "columns": {
       "name": "Service",
       "period": "Period",
-      "balance": "Used / available",
+      "balance": "Used / limit, min",
       "state": "State",
       "actions": "Actions"
     },
@@ -1253,7 +1353,8 @@
       "actual": "Actual-minute change",
       "allowance": "Allowance change",
       "open": "Correct",
-      "submit": "Save correction"
+      "submit": "Save correction",
+      "cancel": "Cancel correction"
     },
     "approval": {
       "title": "External approval",
@@ -1261,20 +1362,33 @@
       "reference": "Reference",
       "reason": "Reason",
       "submit": "Add approval"
-    }
+    },
+    "minutes": "{{count}} min",
+    "filters": "Service period filters",
+    "search": "Service or tenant",
+    "more": "Show more",
+    "partial": "Search covers loaded periods. Select a tenant to filter all periods for that tenant.",
+    "count": "Showing {{visible}} of {{total}} loaded",
+    "timezone": "Moscow time",
+    "actual": "Actual",
+    "performed": "Performed",
+    "posted": "Posted",
+    "approvals": "Approval history",
+    "confirmed": "Approved",
+    "withdrawn": "Withdrawn",
+    "rejected": "Changes were not saved. Check your permissions and the latest period details."
   },
   "overview": {
-    "title": "Operational overview",
-    "description": "Tenants, billing, and platform health — confirmed data only.",
+    "title": "Overview",
     "loading": "Loading operational metrics",
     "metrics": {
       "label": "Key metrics",
       "active": "Active tenants",
       "activeHint": "Trial and active subscriptions",
-      "restriction": "Approaching restriction",
-      "restrictionHint": "Subscription ends within {{days}} days",
+      "restriction": "Expiring subscriptions",
+      "restrictionHint": "Within {{days}} days",
       "overdue": "Overdue invoices",
-      "overdueHint": "Issued, unpaid, and past due"
+      "overdueHint": "Past the payment deadline"
     },
     "severity": {
       "critical": "Critical",
@@ -1282,25 +1396,27 @@
       "attention": "Missing data"
     },
     "decisions": {
-      "eyebrow": "Decision queue",
-      "title": "Needs attention",
       "empty": "No decisions require attention",
-      "open": "Open →",
-      "overdue": "Invoice {{number}} · {{tenant}}",
-      "subscription": "Subscription · {{tenant}}",
-      "tenantLegal": "Legal details · {{tenant}}",
-      "operatorLegal": "Our organization · details and accounts"
+      "title": "Needs a decision",
+      "overdue": "Invoice {{number}} is overdue",
+      "subscription": "Subscription expires",
+      "confirmed_legal_profile": "Confirm legal details",
+      "default_bank_account": "Select a default bank account",
+      "openInvoice": "View invoice",
+      "openSubscription": "View subscription",
+      "check": "Review",
+      "more": "Show {{count}} more"
     },
     "activity": {
-      "eyebrow": "Journal",
       "title": "Recent activity",
-      "empty": "No activity yet"
+      "empty": "No activity yet",
+      "all": "Full log"
     },
     "health": {
       "eyebrow": "Infrastructure",
       "title": "Platform health",
       "loading": "Checking platform health",
-      "checkedAt": "Checked: {{value}}",
+      "checkedAt": "Checked {{value}} MSK",
       "status": {
         "ok": "All systems operational",
         "degraded": "Degraded components",
@@ -1330,12 +1446,32 @@
       "dadata": {
         "ready": "Connected",
         "unconfigured": "Not configured"
-      }
-    }
+      },
+      "details": "Diagnostics"
+    },
+    "updated": "Updated {{value}} MSK",
+    "refresh": "Refresh overview",
+    "stale": "Unable to refresh the overview. Showing the last successful update."
   },
   "monitoring": {
     "title": "Monitoring",
-    "description": "Current readiness of core services and integrations."
+    "description": "Current readiness of core services and integrations.",
+    "refresh": "Check again",
+    "stale": "Could not refresh the checks. Showing the last results retrieved.",
+    "checks": "Service checks",
+    "service": "Service",
+    "purpose": "Purpose",
+    "checked": "Checked, MSK",
+    "result": "Result",
+    "services": {
+      "database": "Data storage",
+      "jobs": "Queued tasks",
+      "smtp": "Email delivery",
+      "storage": "File storage"
+    },
+    "integrations": "Integrations",
+    "dadata": "Company lookup and business details",
+    "configured": "Configured"
   },
   "nationalCatalog": {
     "title": "National Catalog",
@@ -1399,6 +1535,41 @@
       "active": "Active",
       "suspended": "Suspended",
       "invited": "Pending activation"
+    },
+    "operator": "Operator",
+    "self": "You",
+    "search": "Search",
+    "searchHint": "Name or email",
+    "allRoles": "All roles",
+    "allStatuses": "All statuses",
+    "factor": "Two-factor authentication",
+    "enabled": "Enabled",
+    "disabled": "Not set up",
+    "id": "Operator ID",
+    "copy": "Copy operator ID",
+    "created": "Date added",
+    "noAccess": "You do not have permission to manage the team.",
+    "close": "Close",
+    "cancel": "Cancel",
+    "inviteHint": "Your colleague will receive an email with a link to activate platform access.",
+    "queued": "Invitation to {{email}} queued for delivery.",
+    "invalidEmail": "Enter a valid email address.",
+    "exists": "This email address is already on the team.",
+    "inviteFailed": "Could not send the invitation. Check the details and try again.",
+    "changeRole": "Change role",
+    "lastAdmin": "Assign another administrator before changing your role or suspending your access.",
+    "actionFailed": "Could not complete the action. Check the operator’s status and try again.",
+    "confirm": {
+      "changeRole": "The new role is “{{role}}”. The operator’s permissions will change.",
+      "suspend": "The operator will lose access to platform management.",
+      "renew": "The current link will expire. The operator will receive a new activation email.",
+      "recover2fa": "The operator will need to set up two-factor authentication again."
+    },
+    "result": {
+      "changeRole": "Role updated.",
+      "suspend": "Access suspended.",
+      "renew": "Activation email queued for delivery.",
+      "recover2fa": "Two-factor authentication reset."
     }
   },
   "audit": {
@@ -1420,7 +1591,38 @@
       "failure": "Failed",
       "rejected": "Rejected",
       "duplicate": "Duplicate"
-    }
+    },
+    "filters": "Audit filters",
+    "operationCode": "Action code",
+    "exact": "Exact action name",
+    "all": "All outcomes",
+    "actor": "Actor",
+    "actorId": "Actor ID",
+    "anyActor": "All actors",
+    "apply": "Apply",
+    "reset": "Reset",
+    "timezone": "Dates and times are in Moscow time",
+    "refresh": "Refresh log",
+    "noMatch": "No matching events",
+    "periodError": "The start date must be on or before the end date.",
+    "filterError": "Check the action code and IDs. Use lowercase letters, digits, dots, dashes and underscores in the code.",
+    "event": "Audit event",
+    "close": "Close",
+    "eventId": "Event ID",
+    "utc": "Time (UTC)",
+    "role": "Actor role",
+    "resultCode": "Outcome code",
+    "tenantId": "Tenant ID",
+    "target": "Target type",
+    "targetId": "Target ID",
+    "request": "Request ID",
+    "reason": "Reason",
+    "before": "Before",
+    "after": "After",
+    "pagination": "Audit pages",
+    "copyId": "Copy event ID",
+    "showFilters": "Filters",
+    "hideFilters": "Hide filters"
   },
   "catalog": {
     "payable": {
@@ -1825,6 +2027,14 @@
         "catalog_item_archived": "The item is archived.",
         "catalog_item_not_found": "The item was not found."
       }
+    },
+    "registry": {
+      "search": "Search catalog",
+      "placeholder": "Item name or code",
+      "status": "Version status",
+      "all": "All statuses",
+      "demo": "Default demo plan",
+      "range": "{{start}}–{{end}} of {{total}}"
     }
   },
   "tenants": {
@@ -1857,11 +2067,14 @@
       "status": "Subscription status",
       "all": "All statuses",
       "result": "On page: {{count}} of {{pageCount}} · Total: {{total}}",
-      "pageScope": "Search covers only the current page (up to 50 tenants)."
+      "pageScope": "Search covers only the current page (up to 50 tenants).",
+      "placeholder": "Name or slug"
     },
     "empty": {
       "title": "No tenants yet",
-      "hint": "Create the first tenant and send owner activation."
+      "hint": "Create the first tenant and send owner activation.",
+      "offline": "Create a tenant without a cabinet to prepare documents and assign a plan.",
+      "readOnly": "Organizations added to the platform will appear here."
     },
     "filteredEmpty": {
       "title": "No tenants with the selected status",
@@ -2422,7 +2635,6 @@
       "reason": "Reason",
       "review": "Review assignment",
       "success": "Assignment saved",
-      "accountantNotice": "Offer creation will appear in the Offers section after it launches.",
       "toOffers": "Go to offers",
       "validation": {
         "reason": "Enter a reason for this change",
@@ -2542,6 +2754,86 @@
     }
   },
   "agreements": {
+    "deal": {
+      "digits": "Enter {{length}} digits",
+      "intro": "Choose how the agreement will be concluded and which documents it needs.",
+      "scenario": "Agreement type",
+      "individual": "Individual agreement",
+      "offer": "Autonom order under the public offer",
+      "offerBadge": "Public offer",
+      "order": "Invoice and order confirmation",
+      "negotiation": "Signatory and contract terms",
+      "appendix": "Appendix 1. Order",
+      "appendixHint": "You can leave the entire order blank in a draft. Complete all seven fields and agree the remaining DOCX sections before dispatch.",
+      "site": "Site address",
+      "plan": "Plan and licence scope",
+      "period": "Period with exact dates",
+      "limits": "Limits and restrictions",
+      "price": "Price and payment terms",
+      "activation": "Activation condition",
+      "services": "Services, deliverables, dates, fees and expense limit",
+      "invalid": "Check “{{field}}” and enter a valid value.",
+      "invoiceHint": "Select a manual invoice with a due date and an annual Маркиро Автоном plan. Parties and totals come from the invoice. The licence term is 12 months.",
+      "invoices": "Open invoices",
+      "invoice": "Invoice",
+      "due": "Due by, inclusive (Moscow time)",
+      "listError": "Unable to load invoices.",
+      "choose": "Choose from the list",
+      "contact": "Authorised contact",
+      "email": "Email for the licence and receipt",
+      "start": "Start · RUB 60,000 · 1 line, 1 device, 2 office users",
+      "line": "Line · RUB 120,000 · 1 line, 2 devices, 3 office users",
+      "shop": "Workshop · RUB 240,000 · 3 lines, 5 devices, 10 office users",
+      "factory": "Factory · custom limits",
+      "lines": "Lines",
+      "stations": "Station and handheld pool",
+      "office": "Office users",
+      "basePrice": "Base annual price, RUB",
+      "extraLines": "Extra lines with a device",
+      "extraStations": "Extra devices without lines",
+      "handheld": "Include Markiro Handheld in the device pool",
+      "extras": "Extras, price and restrictions",
+      "channel": "Delivery channel",
+      "via_email": "Email",
+      "via_edo": "EDI",
+      "via_paper": "Paper",
+      "msk": "MSK",
+      "discount": "Total discount and credit, RUB",
+      "adjustments": "Discount or credit amount and reason",
+      "none": "Enter “None” if not applicable",
+      "checkOrder": "Check order fields, the payment deadline and the email address.",
+      "createOrder": "Create order",
+      "editOrder": "Edit order",
+      "createError": "Check the agreement number and seller profile. The template is for sole proprietor Bogatyrev under NPD.",
+      "invoiceError": "Check the invoice status, due date, Autonom item, seller and buyer details, NPD and duplicate agreement numbers.",
+      "dispatch": "Confirm dispatch",
+      "sign": "Confirm signing",
+      "accept": "Record acceptance",
+      "waiting": "Awaiting payment",
+      "accepted": "Accepted",
+      "frozen": "Terms and evidence are locked.",
+      "archive": "Historical record. A generated draft alone is not evidence of signing.",
+      "dirty": "Save or discard changes before working with documents or changing status.",
+      "paymentHint": "Check the payer and credited amount in Invoices. Acceptance requires full payment on time.",
+      "sendOrderHint": "Generate and review the invoice with its order. Send it and the offer PDF link manually before payment.",
+      "sendHint": "Complete the DOCX draft, agree the text and upload the final PDF. Select it after sending it to the customer.",
+      "signedHint": "Upload a new PDF signed by both parties. Compare it with the dispatched copy before confirming.",
+      "legacySent": "Dispatch has no recorded file. Return to draft and confirm the agreed PDF.",
+      "signedFile": "Signed copy",
+      "file": "Agreed PDF",
+      "review": "Download for review",
+      "required": "Provide the city, date, order and PDF. For companies, also specify the signatory and authority.",
+      "saveError": "Save failed. Check the fields and reload the latest record.",
+      "render": "Generate invoice and order (DOCX)",
+      "downloadError": "Download failed. Reload the page and retry.",
+      "dispatched": "Dispatched file",
+      "confirmOrder": "I checked the total, terms and limits and sent the invoice, order and offer PDF link. The panel sends no email.",
+      "confirmSent": "I confirm the PDF contains the agreed text with all required terms and has been sent to the customer.",
+      "confirmPayment": "I verified the payer, payment reference and full receipt. The credit date determines the agreement date. Terms and file will be locked.",
+      "confirmSigned": "I checked the terms and both signatures in this PDF. The file will be locked permanently. No cryptographic verification is performed.",
+      "conflict": "Check the file and data. Refresh the record before retrying.",
+      "noPayment": "Acceptance failed. Check total amount, due date, dispatch and credit dates and invoice status."
+    },
     "title": "Agreements",
     "description": "Registry of client agreements: requisites, statuses and printable forms.",
     "create": "New agreement",
@@ -2579,7 +2871,7 @@
     },
     "documentKinds": {
       "draft": "Draft",
-      "generated": "Signed copy",
+      "generated": "Historical print form",
       "attachment": "Attachment"
     },
     "kinds": {
@@ -2832,7 +3124,7 @@
     "actionError": "Could not complete the action. Check your connection.",
     "syncPending": "History is syncing",
     "syncError": "History sync failed",
-    "noticeReview": "This history lacks a confirmed access notice. An operator must review it; retrying sync cannot restore consent.",
+    "noticeReview": "The access notice for this conversation is unconfirmed. An operator must review it. Retrying sync cannot restore consent.",
     "retrySync": "Retry sync",
     "side": {
       "customer": "Customer",
@@ -2844,7 +3136,51 @@
       "declined": "Customer declined"
     },
     "transcript": "Request conversation",
-    "transcriptEmpty": "History has not synced yet"
+    "transcriptEmpty": "History has not synced yet",
+    "description": "Conversation history and related customer requests.",
+    "dialogs": "Conversations",
+    "filters": "Conversation filters",
+    "refresh": "Refresh",
+    "byId": "Search by organization ID",
+    "byName": "Select an organization from the list",
+    "id": "By ID",
+    "list": "Use list",
+    "search": "Search this page",
+    "searchHint": "Subject, request no. or ID",
+    "syncTitle": "Sync status",
+    "all": "All statuses",
+    "sync": {
+      "healthy": "Synced",
+      "error": "Failed",
+      "pending": "In progress",
+      "review": "Needs review"
+    },
+    "listLoading": "Loading conversations…",
+    "subject": "Conversation",
+    "decision": "Customer decision",
+    "lastSync": "Last sync",
+    "lastSyncMsk": "Last sync, MSK",
+    "unlinked": "Not linked",
+    "timezone": "Times are in Moscow time",
+    "noMatch": "No matching conversations on this page",
+    "emptyTenant": "No conversations for this organization yet",
+    "shown": "Showing {{count}} of {{total}} on this page",
+    "pagination": "Conversation pages",
+    "page": "Page {{page}}",
+    "previous": "Previous page",
+    "chatId": "Conversation ID",
+    "copy": "Copy conversation ID",
+    "info": "Conversation details",
+    "historyEmpty": "No messages yet",
+    "invalidId": "Invalid conversation ID.",
+    "revision": "Proposal · Revision {{revision}}",
+    "delivery": {
+      "pending": "Sending",
+      "failed": "Not sent",
+      "uncertain": "Delivery unconfirmed"
+    },
+    "syncRetryError": "Could not start the sync. Check the integration and try again.",
+    "status": "Status"
   },
   "deviceReplacement": {
     "title": "Device replacement",
@@ -3082,7 +3418,7 @@
     "cabinet": "The cloud cabinet has been retired. Owner creation, cabinet grants and activation emails are unavailable in this profile.",
     "nationalCatalog": "National Catalog is unavailable in this profile. The cloud integration has been retired.",
     "grants": "Cloud Station grants have been retired. The commercial catalog and standalone offline licenses remain available.",
-    "support": "Saved support history remains available. New proposals are unavailable; staff with write permission can retry transcript synchronization.",
+    "support": "Conversation history is available for review. New proposals are disabled. Operators with write access can retry a failed sync.",
     "cloudUsage": "Cloud usage figures are historical: used quantities in the snapshot reflect saved cloud data. Commercial entitlements and limits remain in effect. Actual standalone figures, report source and timestamp are available separately in Diagnostics; without a report they are unknown.",
     "devices": "Cloud device management has been retired. Standalone sites and offline license issuance are available below.",
     "productionReports": "Production reports contain historical cloud data and do not describe current standalone activity. Actual standalone figures, report source and timestamp are available in tenant diagnostics; without a report they are unknown. Commercial reports reflect platform operations.",
@@ -3308,10 +3644,10 @@
   },
   "standaloneReleases": {
     "title": "Standalone releases",
-    "description": "Signed «Markiro Standalone» packages in the public bucket and each channel's latest.json pointer. The panel signs nothing: a package is signed offline with the release key, and the API re-checks the signature, SHA-256 and size.",
+    "description": "Choose which Markiro Standalone version users receive on each channel.",
     "forbidden": "Only a platform administrator can open this section.",
     "loading": "Loading releases",
-    "publicOrigin": "Files are served from {{origin}}.",
+    "publicOrigin": "Download source",
     "unconfigured": {
       "title": "Release storage is not configured",
       "hint": "The owner sets the RELEASES_S3_* variables on the API server: the bucket, access keys and public address. Until then releases cannot be uploaded or published."
@@ -3345,11 +3681,23 @@
       "files": "Files",
       "installerLink": "Installer",
       "manifestLink": "Manifest",
-      "action": "Pointer"
+      "action": "Pointer",
+      "latestUnknown": "Latest version unknown",
+      "noMatch": "No matching releases on this channel",
+      "source": "Build commit",
+      "manifestSha": "Manifest SHA-256",
+      "copied": "Copied",
+      "copyError": "Could not copy. Select and copy the value manually.",
+      "copyManifest": "Copy manifest SHA-256 for {{version}}",
+      "copySource": "Copy build commit for {{version}}",
+      "channel": "Channel",
+      "all": "All channels",
+      "more": "Show more",
+      "count": "Showing {{visible}} of {{total}}"
     },
     "pending": {
       "title": "Unfinished uploads",
-      "hint": "These versions have files in the bucket but are not registered, for example because the tab was closed before verification. Verification checks the signature and the installer; on refusal the files are removed.",
+      "hint": "Verify the signature and installer to finish registration. Files are retained if verification fails.",
       "register": "Verify and register"
     },
     "pointer": {
@@ -3365,10 +3713,10 @@
       "done": "The latest version of the {{channel}} channel is {{version}}."
     },
     "upload": {
-      "title": "Upload a release",
-      "hint": "Choose the signed .update.jws manifest and the .exe installer of the same version. The channel and version come from the manifest. The installer goes straight to the bucket, not through the API; the API then checks the signature, SHA-256 and size and only then registers the version.",
-      "drop": "Drop the manifest and the installer, or click",
-      "dropHint": "markiro-standalone-<version>.update.jws and markiro-standalone-<version>-windows-x86_64-setup.exe",
+      "title": "New release",
+      "hint": "Select the manifest signed offline and the matching installer.",
+      "drop": "Choose files or drop them here",
+      "dropHint": ".update.jws and .exe",
       "dropLabel": "Choose release files",
       "wrongFile": "“{{name}}” does not fit: choose an .update.jws manifest or an .exe installer.",
       "selection": "Selected release",
@@ -3383,7 +3731,8 @@
         "too_large": "The manifest file is too large to be an update manifest.",
         "not_jws": "This is not an update manifest: a single-line JWS of three parts is expected.",
         "unreadable": "The manifest cannot be read: it lacks a version, a channel or an installer description.",
-        "wrong_product": "The manifest is not for «Markiro Standalone»."
+        "wrong_product": "The manifest is not for «Markiro Standalone».",
+        "read_error": "Could not read the file. Select the manifest again."
       },
       "issues": {
         "installer_size": "The chosen installer's size ({{actual}} bytes) differs from the manifest ({{expected}} bytes). Choose this version's installer.",
@@ -3402,7 +3751,10 @@
       },
       "submit": "Upload and verify",
       "cancel": "Cancel upload",
-      "reset": "Choose other files"
+      "reset": "Choose other files",
+      "verification": "The server checks the signature, size and SHA-256. After registration, choose the latest version on the channel.",
+      "reading": "Reading manifest…",
+      "collapse": "Hide upload"
     },
     "errors": {
       "standalone_releases_not_configured": "Release storage is not configured: the owner must set RELEASES_S3_* on the API server.",
@@ -3429,6 +3781,123 @@
       "uploadFailed": "Could not prepare the upload.",
       "registerFailed": "Could not verify and register the version.",
       "setLatestFailed": "Could not move the pointer."
-    }
+    },
+    "refresh": "Refresh releases",
+    "search": "Search releases",
+    "placeholder": "Version or release notes",
+    "stale": "Could not refresh releases. Refresh the list before changing a channel."
+  },
+  "commerce": {
+    "basis": "Basis",
+    "all": "All",
+    "individual": "Individual",
+    "company": "Company",
+    "date": "Date",
+    "created": "Created",
+    "findInvoice": "Invoice number or company",
+    "issueDate": "Issue date",
+    "noResults": "No matches for these filters",
+    "reset": "Reset filters",
+    "previous": "Previous",
+    "next": "Next",
+    "recordState": "Current state",
+    "nextAction": "Next action",
+    "checkPayment": "Review payment",
+    "sendOrder": "Send order",
+    "checkCopy": "Review signed copy",
+    "prepareCopy": "Prepare agreement",
+    "paidReview": "Review acceptance",
+    "toPay": "Amount due",
+    "confirmed": "Paid",
+    "openInvoice": "Open invoice",
+    "balanceUnavailable": "Unable to verify payment for the linked invoice.",
+    "notPaid": "Record acceptance once the invoice is paid in full.",
+    "refreshPayment": "Check again",
+    "individualTerms": "Individual terms",
+    "site": "Site",
+    "programs": "Software",
+    "plan": "Plan",
+    "orderDetails": "Order terms and offer version",
+    "remaining": "Outstanding",
+    "invoicePayments": "Payments for this invoice",
+    "invoiceSummary": "Invoice details",
+    "vat": "VAT",
+    "paymentHistory": "Payment history",
+    "review": "For review",
+    "recorded": "Allocated",
+    "import": "Import statement",
+    "chooseReceipt": "Incoming payment",
+    "history": "Review history",
+    "rows": "Rows {{count}} · Errors {{errors}}",
+    "goReview": "Review payments",
+    "receipt": "Receipt {{reference}}",
+    "statement": "Bank statement",
+    "linkedInvoice": "Linked invoice",
+    "checkBalance": "Check the payment details and invoice balance. This payment cannot be allocated yet.",
+    "short": "Balance after payment",
+    "excess": "Excess payment",
+    "exact": "Amounts match",
+    "shortHelp": "This payment will leave an outstanding balance.",
+    "excessHelp": "Payment exceeds the balance. Check the amount and the selected invoice.",
+    "exactHelp": "Confirming the payment will settle this invoice.",
+    "reviewHelp": "How to review payments",
+    "payment": "Payment {{reference}}",
+    "missingPayment": "Payment not found",
+    "paymentInfo": "Payment details",
+    "reference": "Reference",
+    "allPayments": "All payments",
+    "findPayment": "Reference, invoice or company",
+    "manual": "Manual",
+    "bank_import": "Statement",
+    "kind": {
+      "plan": "Plan",
+      "addon": "Add-on",
+      "service": "Service",
+      "custom": "Custom"
+    },
+    "plans": {
+      "start": "Start",
+      "line": "Line",
+      "shop": "Workshop",
+      "factory": "Factory"
+    },
+    "finishPayment": "Confirm the outstanding payment",
+    "stages": {
+      "issued": "Issue",
+      "payment": "Payment",
+      "application": "Application",
+      "done": "Complete",
+      "current": "In progress",
+      "next": "Pending",
+      "error": "Errors"
+    },
+    "conditions": "Term, payment and limits",
+    "included": "Included",
+    "notIncluded": "Not included",
+    "handheld": "Markiro Handheld",
+    "attachPdf": "Upload PDF"
+  },
+  "operationsUI": {
+    "invalid": "Check your filter settings.",
+    "tenantScope": "Selected tenant",
+    "tenantRequests": "Tenant requests",
+    "tenantDocuments": "Documents and requests",
+    "requestSearch": "Number, tenant or description",
+    "responsible": "Action by",
+    "documents": "Create a document",
+    "changeStatus": "Change status",
+    "attach": "Link an existing record",
+    "description": "Request details",
+    "created": "Created",
+    "desired": "Requested date",
+    "noLinks": "No records linked to this request yet."
+  },
+  "offsetPager": {
+    "empty": "No records on this page",
+    "limit": "End of available history."
+  },
+  "recordId": {
+    "copied": "Copied",
+    "failed": "Select and copy the ID manually."
   }
 }

@@ -102,10 +102,12 @@ it.each([
   const onClose = vi.fn();
   render(<PanelHarness onClose={onClose} />);
 
-  await user.click(screen.getByRole("button", { name: "Open product" }));
+  const trigger = screen.getByRole("button", { name: "Open product" });
+  await user.click(trigger);
   await dismiss(user);
 
   expect(onClose).toHaveBeenCalledWith(reason);
+  expect(document.activeElement).toBe(trigger);
 });
 
 it("focuses the first editable field, traps focus, and restores the exact trigger", async () => {

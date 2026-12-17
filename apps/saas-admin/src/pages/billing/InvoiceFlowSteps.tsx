@@ -5,46 +5,33 @@ type FlowState =
 
 export function InvoiceFlowSteps({ state }: { state: FlowState }) {
   const { t } = useTranslation();
-  const issuedDone = state !== "draft";
-  const paymentDone = state !== "draft" && state !== "waiting_payment" && state !== "cancelled";
-  const applicationDone = state === "applied";
-  const applicationFailed = state === "partial_failure";
-
+  const stages = ["issued", "payment", "application"] as const;
+  const current =
+    state === "draft" ? 0 : state === "waiting_payment" ? 1 : state === "applied" ? 3 : 2;
+  if (state === "cancelled") return null;
   return (
     <ol className="invoice-flow" aria-label={t("billing.flow.label")}>
-      <li data-state={issuedDone ? "done" : "current"}>
-        <span className="invoice-flow__index" aria-hidden="true">
-          01
-        </span>
-        <span>
-          <strong>{t("billing.flow.issued")}</strong>
-          <small>{t("billing.flow.issuedHint")}</small>
-        </span>
-      </li>
-      <li
-        data-state={paymentDone ? "done" : issuedDone && state !== "cancelled" ? "current" : "next"}
-      >
-        <span className="invoice-flow__index" aria-hidden="true">
-          02
-        </span>
-        <span>
-          <strong>{t("billing.flow.payment")}</strong>
-          <small>{t("billing.flow.paymentHint")}</small>
-        </span>
-      </li>
-      <li
-        data-state={
-          applicationDone ? "done" : applicationFailed ? "error" : paymentDone ? "current" : "next"
-        }
-      >
-        <span className="invoice-flow__index" aria-hidden="true">
-          03
-        </span>
-        <span>
-          <strong>{t("billing.flow.application")}</strong>
-          <small>{t("billing.flow.applicationHint")}</small>
-        </span>
-      </li>
+      {stages.map((stage, index) => {
+        const status =
+          index < current
+            ? "done"
+            : index > current
+              ? "next"
+              : state === "partial_failure"
+                ? "error"
+                : "current";
+        return (
+          <li key={stage} data-state={status} aria-current={index === current ? "step" : undefined}>
+            <span className="invoice-flow__index" aria-hidden="true">
+              0{index + 1}
+            </span>
+            <span>
+              <strong>{t("commerce.stages." + stage)}</strong>
+              <small>{t("commerce.stages." + status)}</small>
+            </span>
+          </li>
+        );
+      })}
     </ol>
   );
 }

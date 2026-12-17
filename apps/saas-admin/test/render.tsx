@@ -3,7 +3,8 @@ import type { SellerTaxPolicy } from "@markiro/platform-contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, type RenderResult } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { createMemoryRouter, RouterProvider } from "react-router";
+import { createMemoryRouter } from "react-router";
+import { RouterProvider } from "react-router/dom";
 import { vi } from "vitest";
 
 import { platformCapabilitiesForRole } from "@markiro/platform-contracts";

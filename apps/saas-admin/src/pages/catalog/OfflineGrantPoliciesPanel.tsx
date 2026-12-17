@@ -1,15 +1,6 @@
+import { DetailTable, type DetailColumn } from "../../components/DetailTable.js";
 import { offlineGrantPolicySchema } from "@markiro/platform-contracts";
-import {
-  Alert,
-  Button,
-  DataTabs,
-  Input,
-  StatusChip,
-  Table,
-  Textarea,
-  type TableColumn,
-  type TagPhase,
-} from "@markiro/ui";
+import { Alert, Button, DataTabs, Input, StatusChip, Textarea, type TagPhase } from "@markiro/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -146,9 +137,18 @@ export function OfflineGrantPoliciesPanel({
     onError: () => setMessage({ tone: "error", text: t("catalog.offlinePolicies.approveError") }),
   });
 
-  const columns: TableColumn<OfflineGrantPolicyDto>[] = [
-    { key: "policyKey", title: t("catalog.offlinePolicies.columns.key") },
-    { key: "version", title: t("catalog.offlinePolicies.columns.version"), mono: true },
+  const columns: DetailColumn<OfflineGrantPolicyDto>[] = [
+    {
+      key: "policyKey",
+      title: t("catalog.offlinePolicies.columns.key"),
+      render: (policy) => policy.policyKey,
+    },
+    {
+      key: "version",
+      title: t("catalog.offlinePolicies.columns.version"),
+      mono: true,
+      render: (policy) => policy.version,
+    },
     {
       key: "status",
       title: t("catalog.offlinePolicies.columns.status"),
@@ -204,7 +204,7 @@ export function OfflineGrantPoliciesPanel({
       ) : (
         <div id="offline-grant-policies-panel" role="tabpanel">
           <Alert tone="info">{t("catalog.offlinePolicies.observeOnly")}</Alert>
-          <Table
+          <DetailTable
             columns={columns}
             rows={policies.data.items}
             empty={t("catalog.offlinePolicies.empty")}

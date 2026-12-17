@@ -3,11 +3,12 @@ import {
   platformServicePeriodContracts,
   type ServiceUsageCorrectionInput,
 } from "@markiro/platform-contracts";
-import { Alert, Button, Input, Select } from "@markiro/ui";
+import { Alert, Button, Input, Select, Textarea } from "@markiro/ui";
 import { useMutation } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { correctServiceUsage } from "./api.js";
+import { useNavigationGuard } from "../../layout/NavigationGuard.js";
 import { serviceAttemptNotice, type ServiceAttempt } from "./attempt-state.js";
 
 type Entry = ServicePeriodDetail["entries"][number];
@@ -15,12 +16,14 @@ export function CorrectUsageForm({
   periodId,
   revision,
   entry,
+  onCancel,
   onSuccess,
   onDirtyChange,
 }: {
   periodId: string;
   revision: number;
   entry: Entry;
+  onCancel: () => void;
   onSuccess: () => void;
   onDirtyChange: (dirty: boolean) => void;
 }) {
@@ -67,6 +70,7 @@ export function CorrectUsageForm({
         setAttempt(null);
     },
   });
+  useNavigationGuard(false, mutation.isPending);
   const locked = attempt?.notice === "uncertain" || mutation.isPending;
   return (
     <form
@@ -75,7 +79,9 @@ export function CorrectUsageForm({
         mutation.mutate();
       }}
     >
-      <h3>{t("servicePeriods.correction.title")}</h3>
+      <h4>
+        {t("servicePeriods.correction.title")} · {entry.workReference}
+      </h4>
       <Select
         label={t("servicePeriods.usage.classification")}
         value={classification}
@@ -86,19 +92,21 @@ export function CorrectUsageForm({
           { value: "product_defect", label: t("servicePeriods.classification.product_defect") },
         ]}
       />
-      <Input
-        label={t("servicePeriods.correction.actual")}
-        value={actual}
-        disabled={locked}
-        onChange={(event) => setActual(event.target.value)}
-      />
-      <Input
-        label={t("servicePeriods.correction.allowance")}
-        value={allowance}
-        disabled={locked}
-        onChange={(event) => setAllowance(event.target.value)}
-      />
-      <Input
+      <div className="form-grid">
+        <Input
+          label={t("servicePeriods.correction.actual")}
+          value={actual}
+          disabled={locked}
+          onChange={(event) => setActual(event.target.value)}
+        />
+        <Input
+          label={t("servicePeriods.correction.allowance")}
+          value={allowance}
+          disabled={locked}
+          onChange={(event) => setAllowance(event.target.value)}
+        />
+      </div>
+      <Textarea
         label={t("servicePeriods.usage.description")}
         value={description}
         disabled={locked}
@@ -108,14 +116,21 @@ export function CorrectUsageForm({
         <Alert tone="error">
           {attempt?.notice === "uncertain"
             ? t("servicePeriods.uncertain")
-            : t("servicePeriods.validation")}
+            : mutation.error.message === "local_validation"
+              ? t("servicePeriods.validation")
+              : t("servicePeriods.rejected")}
         </Alert>
       ) : null}
-      <Button type="submit" loading={mutation.isPending}>
-        {attempt?.notice === "uncertain"
-          ? t("servicePeriods.retry")
-          : t("servicePeriods.correction.submit")}
-      </Button>
+      <div className="form-actions">
+        <Button type="submit" loading={mutation.isPending}>
+          {attempt?.notice === "uncertain"
+            ? t("servicePeriods.retry")
+            : t("servicePeriods.correction.submit")}
+        </Button>
+        <Button type="button" variant="secondary" disabled={locked} onClick={onCancel}>
+          {t("servicePeriods.correction.cancel")}
+        </Button>
+      </div>
     </form>
   );
 }

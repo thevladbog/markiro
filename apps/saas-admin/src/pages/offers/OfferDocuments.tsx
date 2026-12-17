@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { openDocumentInNewTab } from "../documents/openDocumentInNewTab.js";
 import { downloadOfferDocument, listOfferDocuments, renderOfferDocuments } from "./api.js";
+import { useCommerceFormat } from "../commerce/format.js";
 import { offerErrorKey } from "./offerPresentation.js";
 
 /**
@@ -32,6 +33,7 @@ export function OfferDocuments({
   canWrite: boolean;
 }) {
   const { t } = useTranslation();
+  const { date } = useCommerceFormat();
   const [confirmSigned, setConfirmSigned] = useState(false);
   const [pollUntil, setPollUntil] = useState(() => Date.now() + 30_000);
   const documents = useQuery({
@@ -61,8 +63,8 @@ export function OfferDocuments({
     if (!opened) setPopupBlocked(true);
   };
   return (
-    <section className="offer-section" aria-labelledby="offer-documents-title">
-      <header className="offer-section__header">
+    <section className="record-documents offer-documents" aria-labelledby="offer-documents-title">
+      <header>
         <h2 id="offer-documents-title">{t("offerWorkspace.documents")}</h2>
         <Button
           variant="secondary"
@@ -96,7 +98,19 @@ export function OfferDocuments({
             <h3>{t(`offerWorkspace.${variant}`)}</h3>
             {items.map((item) => (
               <div className="offer-document-row" key={item.id}>
-                <span className="offer-money">{item.format.toUpperCase()}</span>
+                <div className="offer-document-meta">
+                  <strong>
+                    {item.format.toUpperCase()} ·{" "}
+                    {t("offerWorkspace.revision", { revision: item.revision })}
+                  </strong>
+                  <time dateTime={item.createdAt}>{date(item.createdAt)}</time>
+                  {item.status === "ready" && (
+                    <details className="commerce-more">
+                      <summary>SHA-256</summary>
+                      <code>{item.sha256}</code>
+                    </details>
+                  )}
+                </div>
                 <StatusChip
                   phase={documentPhase(item.status)}
                   label={t(`offerWorkspace.fileState.${item.status}`)}

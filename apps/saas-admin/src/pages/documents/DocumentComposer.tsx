@@ -1,8 +1,8 @@
-import { Link } from "react-router";
-import { OfferTermsEditor } from "../offers/OfferTermsEditor.js";
-import { useMemo, useRef, useState } from "react";
 import type { OperatorBankAccount } from "@markiro/platform-contracts";
+import { Alert, SectionHeader, Spinner } from "@markiro/ui";
+import { lazy, Suspense, type ReactNode, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
 
 import type { CatalogVersionDto } from "../catalog/api.js";
 import type { TenantListItem } from "../tenants/api.js";
@@ -16,15 +16,24 @@ import {
   type DocumentDraft,
 } from "./documentDraft.js";
 import { CatalogPositionPicker } from "./CatalogPositionPicker.js";
-import { DocumentLinesTable } from "./DocumentLinesTable.js";
+import { DocumentLines } from "./DocumentLines.js";
 import { DocumentSummary } from "./DocumentSummary.js";
 import { TenantPicker } from "./TenantPicker.js";
 import { SellerAccountPicker } from "./SellerAccountPicker.js";
+
+import "./document-editor.css";
+
+const OfferTermsEditor = lazy(() =>
+  import("../offers/OfferTermsEditor.js").then(({ OfferTermsEditor }) => ({
+    default: OfferTermsEditor,
+  })),
+);
 
 export interface DocumentComposerProps {
   kind: "invoice" | "offer";
   initialDraft?: DocumentDraft;
   editing?: boolean;
+  headerActions?: ReactNode;
   lockedTenantName?: string;
   tenants: readonly TenantListItem[];
   catalog: readonly CatalogVersionDto[];
@@ -51,6 +60,7 @@ export function DocumentComposer({
   kind,
   initialDraft,
   editing = false,
+  headerActions,
   lockedTenantName,
   tenants,
   catalog,
@@ -79,15 +89,16 @@ export function DocumentComposer({
   const nextLineId = useRef(0);
   const dirty = snapshot(draft) !== snapshot(initial);
   const guard = useNavigationGuard(dirty, submitting);
-  const totals = calculateDocumentTotals(
-    draft.sourceOfferId ? "offer" : kind,
-    draft.lines.filter(
-      (line) =>
-        Number.isInteger(line.quantity) &&
-        line.quantity > 0 &&
-        /^\d{1,12}\.\d{2}$/.test(line.agreedUnitPrice),
-    ),
+  const preview = normalizeDocumentDraftPrices(draft);
+  const complete = preview.lines.every(
+    (line) =>
+      Number.isInteger(line.quantity) &&
+      line.quantity > 0 &&
+      /^\d{1,12}\.\d{2}$/.test(line.agreedUnitPrice),
   );
+  const totals = complete
+    ? calculateDocumentTotals(draft.sourceOfferId ? "offer" : kind, preview.lines)
+    : null;
 
   const dispatch = (action: Parameters<typeof documentDraftReducer>[1]) => {
     setDraft((current) => documentDraftReducer(current, action));
@@ -121,32 +132,39 @@ export function DocumentComposer({
     setSeparate(false);
   };
 
+  const fixedTenantId = lockedTenantId ?? (draft.sourceOfferId ? draft.tenantId : undefined);
+  const fixedTenantName =
+    lockedTenantName ?? tenants.find((tenant) => tenant.id === fixedTenantId)?.name;
   return (
-    <form
-      className="document-composer"
-      noValidate
-      onSubmit={(event) => {
-        event.preventDefault();
-        void submit();
-      }}
-    >
-      <fieldset disabled={submitting} className="document-composer__fieldset">
-        <section className="document-composer__workspace" aria-labelledby="document-lines-title">
-          <header className="document-composer__header">
-            <div>
-              <p>{t(`documents.eyebrow.${kind}`)}</p>
-              <h1 id="document-lines-title">
-                {t(editing ? "offerWorkspace.editDraft" : `documents.title.${kind}`)}
-              </h1>
-            </div>
+    <div className="document-composer">
+      <SectionHeader
+        title={t(editing ? "offerWorkspace.editDraft" : `documents.title.${kind}`)}
+        description={
+          fixedTenantId ? (
+            <span title={fixedTenantId}>
+              {t(
+                editing || draft.sourceOfferId
+                  ? "offerWorkspace.tenant"
+                  : "documents.lockedRequestTenant",
+                { tenantId: fixedTenantName ?? fixedTenantId },
+              )}
+            </span>
+          ) : undefined
+        }
+        actions={headerActions}
+      />
+      <form
+        className="document-composer__form"
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault();
+          void submit();
+        }}
+      >
+        <fieldset disabled={submitting} className="document-composer__fieldset">
+          <div className="document-composer__workspace">
             <div className="document-composer__parties">
-              {lockedTenantId || draft.sourceOfferId ? (
-                <p>
-                  {t(editing ? "offerWorkspace.tenant" : "documents.lockedRequestTenant", {
-                    tenantId: lockedTenantName ?? lockedTenantId ?? draft.tenantId,
-                  })}
-                </p>
-              ) : (
+              {!fixedTenantId && (
                 <TenantPicker
                   tenants={tenants}
                   value={draft.tenantId}
@@ -165,91 +183,102 @@ export function DocumentComposer({
                   dispatch({ type: "sellerAccount.selected", accountId })
                 }
               />
+              <p className="document-composer__notice">{t("documents.snapshotNotice")}</p>
             </div>
-          </header>
-          {!draft.sourceOfferId ? (
-            <CatalogPositionPicker
-              catalog={catalog}
-              loading={loadingSources}
-              separate={separate}
-              offlineTenant={
-                tenants.find((tenant) => tenant.id === draft.tenantId)?.cabinetAccess === "none"
-              }
-              onSeparateChange={setSeparate}
-              onSelected={addCatalogPosition}
-            />
-          ) : (
-            <p>{t("commercial.sourceFrozen")}</p>
-          )}
-          {kind === "offer" && draft.lines.some((line) => !line.commercialTerms) ? (
-            <p role="status">
-              {t("offerWorkspace.legacyDraftHint")}{" "}
-              <Link to="/catalog">{t("offerWorkspace.openCatalog")}</Link>
-            </p>
-          ) : null}
-          {draft.lines.length === 0 ? (
-            <p className="document-composer__onboarding">{t("documents.emptyOnboarding")}</p>
-          ) : (
-            <DocumentLinesTable
-              kind={kind}
-              draft={draft}
-              errors={errors}
-              onQuantityChange={(line, quantity) =>
-                dispatch({ type: "line.quantityChanged", id: line.id, quantity })
-              }
-              onPriceChange={(line, price) =>
-                dispatch({ type: "line.priceChanged", id: line.id, price })
-              }
-              onPriceBlur={(line, price) =>
-                dispatch({
-                  type: "line.priceChanged",
-                  id: line.id,
-                  price: normalizeMoneyInput(price),
-                })
-              }
-              onDescriptionChange={(line, description) =>
-                dispatch({ type: "line.descriptionChanged", id: line.id, description })
-              }
-              onPriceOverrideReasonChange={(line, reason) =>
-                dispatch({ type: "line.priceOverrideReasonChanged", id: line.id, reason })
-              }
-              onVatIncludedChange={(line, included) =>
-                dispatch({ type: "line.vatIncludedChanged", id: line.id, included })
-              }
-              onPolicyChange={(line, policy) =>
-                dispatch({ type: "line.policyChanged", id: line.id, policy })
-              }
-              onTermChange={(line, termStart, termEnd) =>
-                dispatch({ type: "line.termChanged", id: line.id, termStart, termEnd })
-              }
-              onMove={(line, direction) => dispatch({ type: "line.moved", id: line.id, direction })}
-              onRemove={(line) => dispatch({ type: "line.removed", id: line.id })}
-            />
-          )}
-          {kind === "offer" ? (
-            <OfferTermsEditor
-              readOnly={submitting}
-              value={draft.termsMarkdown ?? null}
-              label={t("offers.terms.label")}
-              onChange={(termsMarkdown) => setDraft((current) => ({ ...current, termsMarkdown }))}
-            />
-          ) : null}
-        </section>
-        <DocumentSummary
-          kind={kind}
-          editing={editing}
-          draft={draft}
-          totals={draft.sourceTotal ? { ...totals, total: draft.sourceTotal } : totals}
-          errors={errors}
-          submitting={submitting}
-          {...(submitError ? { submitError } : {})}
-          onApplicationModeChange={(applicationMode) =>
-            setDraft((current) => ({ ...current, applicationMode }))
-          }
-          onDateChange={(date) => setDraft((current) => ({ ...current, date }))}
-          onCancel={() => guard.requestProtectedAction(onCancel)}
-        />
-      </fieldset>
-    </form>
+            <section className="document-composer__items" aria-labelledby="document-lines-title">
+              <h2 id="document-lines-title">{t("documents.lines")}</h2>
+              {!draft.sourceOfferId ? (
+                <CatalogPositionPicker
+                  catalog={catalog}
+                  loading={loadingSources}
+                  separate={separate}
+                  offlineTenant={
+                    tenants.find((tenant) => tenant.id === draft.tenantId)?.cabinetAccess === "none"
+                  }
+                  onSeparateChange={setSeparate}
+                  onSelected={addCatalogPosition}
+                />
+              ) : (
+                <Alert tone="info">{t("commercial.sourceFrozen")}</Alert>
+              )}
+              {kind === "offer" && draft.lines.some((line) => !line.commercialTerms) ? (
+                <Alert tone="warn" role="status">
+                  {t("offerWorkspace.legacyDraftHint")}{" "}
+                  <Link to="/catalog">{t("offerWorkspace.openCatalog")}</Link>
+                </Alert>
+              ) : null}
+              {draft.lines.length === 0 ? (
+                <p className="document-composer__onboarding">{t("documents.emptyOnboarding")}</p>
+              ) : (
+                <DocumentLines
+                  submitting={submitting}
+                  kind={kind}
+                  draft={draft}
+                  errors={errors}
+                  onQuantityChange={(line, quantity) =>
+                    dispatch({ type: "line.quantityChanged", id: line.id, quantity })
+                  }
+                  onPriceChange={(line, price) =>
+                    dispatch({ type: "line.priceChanged", id: line.id, price })
+                  }
+                  onPriceBlur={(line, price) =>
+                    dispatch({
+                      type: "line.priceChanged",
+                      id: line.id,
+                      price: normalizeMoneyInput(price),
+                    })
+                  }
+                  onDescriptionChange={(line, description) =>
+                    dispatch({ type: "line.descriptionChanged", id: line.id, description })
+                  }
+                  onPriceOverrideReasonChange={(line, reason) =>
+                    dispatch({ type: "line.priceOverrideReasonChanged", id: line.id, reason })
+                  }
+                  onVatIncludedChange={(line, included) =>
+                    dispatch({ type: "line.vatIncludedChanged", id: line.id, included })
+                  }
+                  onPolicyChange={(line, policy) =>
+                    dispatch({ type: "line.policyChanged", id: line.id, policy })
+                  }
+                  onTermChange={(line, termStart, termEnd) =>
+                    dispatch({ type: "line.termChanged", id: line.id, termStart, termEnd })
+                  }
+                  onMove={(line, direction) =>
+                    dispatch({ type: "line.moved", id: line.id, direction })
+                  }
+                  onRemove={(line) => dispatch({ type: "line.removed", id: line.id })}
+                />
+              )}
+            </section>
+            {kind === "offer" ? (
+              <Suspense fallback={<Spinner label={t("panelState.loading")} />}>
+                <OfferTermsEditor
+                  readOnly={submitting}
+                  value={draft.termsMarkdown ?? null}
+                  label={t("offers.terms.label")}
+                  onChange={(termsMarkdown) =>
+                    setDraft((current) => ({ ...current, termsMarkdown }))
+                  }
+                />
+              </Suspense>
+            ) : null}
+          </div>
+          <DocumentSummary
+            kind={kind}
+            editing={editing}
+            draft={draft}
+            totals={totals}
+            errors={errors}
+            submitting={submitting}
+            {...(submitError ? { submitError } : {})}
+            onApplicationModeChange={(applicationMode) =>
+              setDraft((current) => ({ ...current, applicationMode }))
+            }
+            onDateChange={(date) => setDraft((current) => ({ ...current, date }))}
+            onCancel={() => guard.requestProtectedAction(onCancel)}
+          />
+        </fieldset>
+      </form>
+    </div>
   );
 }

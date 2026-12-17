@@ -1,0 +1,418 @@
+/* Platform overrides use the same components and semantic palette as @markiro/ui. */
+.saas-admin,
+.mk-side-panel,
+.mk-modal,
+.mk-confirm-dialog,
+.mk-select__content,
+.mk-combobox__content {
+  --text-h1: 600 36px/49px var(--font-ui);
+  --text-h2: 600 24px/32px var(--font-ui);
+  --text-h3: 500 18px/24px var(--font-ui);
+  --text-body: 400 16px/22px var(--font-ui);
+  --text-body-sm: 400 14px/19px var(--font-ui);
+  --text-caption: 400 14px/19px var(--font-ui);
+  --text-code: 500 14px/19px var(--font-mono);
+  --text-meta: 400 13px/18px var(--font-mono);
+  --r-2: 6px;
+  --r-3: 8px;
+  --mk-radius-operational: var(--r-2);
+  --control-md: 44px;
+  --control-sm: 44px;
+  --mk-btn-border: var(--linectl);
+  --mk-accent-operational: var(--accentui);
+}
+
+.saas-admin {
+  --shadow-1: none;
+  --stack-page: var(--sp-7);
+  --stack-block: var(--sp-4);
+  --panel-pad: var(--sp-6);
+  --mk-card-head-pad: var(--sp-4) var(--panel-pad);
+  --mk-card-pad: var(--panel-pad);
+  --table-radius: 0;
+  --table-border: 0;
+  --table-bg: transparent;
+  --table-row-h: 64px;
+  --table-px: var(--sp-3);
+  --table-td-py: var(--sp-2);
+  --table-th-py: var(--sp-4);
+  --table-th-weight: 400;
+  --table-th-tracking: 0.02em;
+  font: var(--text-body);
+  color: var(--fg-1);
+  background: var(--surface-page);
+}
+
+.saas-admin .mk-section-header {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-4) var(--sp-6);
+}
+.saas-admin .mk-section-header__copy {
+  flex: 1 1 300px;
+}
+.saas-admin .mk-section-header__description {
+  max-width: 68ch;
+}
+.saas-admin .mk-section-header__actions,
+.saas-admin .mk-card__header > span {
+  min-width: 0;
+  max-width: 100%;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+
+.saas-admin .mk-section-header__title,
+.saas-admin .mk-card__header :is(h2, h3),
+.saas-admin .app-main h1 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.saas-admin .app-main h1 {
+  font: var(--text-h1);
+}
+.saas-admin :is(.platform-page, .payments-page) {
+  gap: var(--stack-page);
+}
+.saas-admin
+  :is(
+    .mk-section-header__actions > a,
+    .billing-header-actions > a,
+    .billing-request-actions > a,
+    .agreement-link-button
+  ) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--control-md);
+  border: 1px solid var(--linectl);
+  padding: 0 var(--sp-4);
+  background: var(--surface-card);
+  color: var(--fg-1);
+  font: 500 16px/22px var(--font-ui);
+  border-radius: var(--r-2);
+  text-decoration: none;
+}
+.saas-admin
+  :is(
+    .mk-section-header__actions > a,
+    .billing-header-actions > a,
+    .billing-request-actions > a,
+    .agreement-link-button
+  ):hover {
+  background: var(--surface-panel);
+}
+.saas-admin .mk-section-header__actions > .mk-btn--primary:only-child {
+  min-inline-size: min(226px, calc(100vw - 32px));
+}
+:is(.saas-admin, .mk-side-panel, .mk-modal, .mk-confirm-dialog)
+  :is(.mk-input, .mk-select__control, .mk-combobox__trigger, textarea) {
+  --line-strong: var(--linectl);
+  min-width: 0;
+}
+:is(.saas-admin, .mk-side-panel, .mk-modal, .mk-confirm-dialog)
+  :is(.mk-field, .mk-card, .mk-card__header, .mk-combobox, .mk-btn, .mk-table) {
+  min-width: 0;
+  max-width: 100%;
+}
+:is(.saas-admin, .mk-side-panel, .mk-modal, .mk-confirm-dialog) .mk-checkbox > div {
+  min-height: var(--control-md);
+  align-items: center !important;
+}
+:is(.saas-admin, .mk-side-panel, .mk-modal, .mk-confirm-dialog) textarea {
+  min-height: var(--control-md);
+}
+:is(.saas-admin, .mk-side-panel, .mk-modal, .mk-confirm-dialog)
+  .mk-input:has([aria-invalid="true"]) {
+  --mk-input-border: 1px solid var(--err-solid);
+}
+
+/* Input and button sizes are inline defaults in the shared office components. */
+:is(.saas-admin, .mk-side-panel, .mk-modal, .mk-confirm-dialog) .mk-btn--md:not(.mk-btn--plain) {
+  font: 500 16px/22px var(--font-ui) !important;
+}
+:is(.saas-admin, .mk-side-panel, .mk-modal, .mk-confirm-dialog) .mk-input__control {
+  min-height: var(--control-md);
+  font-size: 16px !important;
+}
+:is(.saas-admin, .mk-side-panel, .mk-modal, .mk-confirm-dialog)
+  .mk-btn--compact:not(.mk-btn--plain) {
+  font: 500 14px/19px var(--font-ui) !important;
+}
+:is(.saas-admin, .mk-side-panel, .mk-modal, .mk-confirm-dialog)
+  .mk-btn--secondary:hover:not(:disabled) {
+  --mk-btn-bg: var(--surface-panel);
+}
+:is(.saas-admin, .mk-side-panel, .mk-modal, .mk-confirm-dialog)
+  .mk-btn--primary:active:not(:disabled) {
+  --mk-btn-bg: var(--primarypressed);
+}
+:is(.saas-admin, .mk-side-panel, .mk-modal, .mk-confirm-dialog) .mk-btn--destructive {
+  --err-solid: var(--err-fg);
+  --mk-btn-destructive-fg: var(--onerr);
+}
+:is(.saas-admin, .mk-side-panel, .mk-modal, .mk-confirm-dialog)
+  .mk-btn:disabled:not([aria-busy="true"], .mk-btn--plain) {
+  --mk-btn-bg: var(--surface-panel);
+  border-color: transparent !important;
+  color: var(--fg-2) !important;
+  opacity: 1 !important;
+}
+
+/* Editing panels render in a portal. Keep their column sizes independent
+   of the intrinsic width of labels, options and native date controls. */
+.mk-side-panel :is(form, fieldset, .form-grid, .catalog-form, [role="tabpanel"]),
+.saas-admin
+  :is(
+    .agreement-editor,
+    .agreement-panel,
+    .legal-profile-form,
+    .bank-accounts-panel,
+    .assignment-form,
+    .billing-act-form
+  ) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+:is(.saas-admin, .mk-side-panel, .mk-modal, .mk-confirm-dialog)
+  :is(.mk-textarea__control, .native-field textarea, .tenant-textarea-field textarea) {
+  resize: vertical;
+  field-sizing: content;
+  min-height: calc(2lh + 26px);
+  max-height: 20rem;
+}
+:is(.mk-side-panel, .saas-admin form, .equipment-workflows, .mk-modal, .mk-confirm-dialog)
+  :is(.mk-btn:not(.mk-btn--plain), button.mk-select__control, .mk-combobox__trigger) {
+  min-height: var(--control-md);
+  height: auto !important;
+  white-space: normal;
+  padding-block: var(--sp-2) !important;
+}
+:is(.mk-side-panel, .saas-admin form, .equipment-workflows, .mk-modal, .mk-confirm-dialog)
+  :is(.mk-select__value, .mk-btn__label),
+.mk-select__item-text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* One row until a name exceeds the available space. */
+:is(.saas-admin, .mk-side-panel, .mk-modal, .mk-confirm-dialog)
+  textarea.mk-textarea__control[rows="1"] {
+  min-height: var(--control-md);
+  padding-block: 10px !important;
+  overflow-wrap: anywhere;
+  resize: none;
+}
+:is(.saas-admin, .mk-side-panel, .mk-modal, .mk-confirm-dialog)
+  textarea.mk-textarea__control:focus-visible {
+  outline-color: var(--focus-ring) !important;
+}
+:is(.saas-admin, .mk-side-panel) textarea.mk-textarea__control[aria-invalid="true"] {
+  border-color: var(--err-solid) !important;
+}
+/* Paired controls share the taller row. */
+:is(.form-grid, .agreement-group__grid) > .mk-field:has(> textarea) {
+  align-self: stretch;
+}
+:is(.form-grid, .agreement-group__grid) > .mk-field > textarea {
+  flex: 1 0 auto;
+}
+.saas-admin .mk-tag--office {
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-3);
+  height: auto;
+  min-height: 28px;
+  font: 500 14px/18px var(--font-ui);
+  border-radius: var(--r-2);
+  border-color: transparent;
+}
+.saas-admin .mk-table__th {
+  --text-caption: var(--text-meta);
+  --surface-panel: var(--surface-page);
+  background: var(--surface-page);
+}
+.saas-admin .mk-table__row:last-child {
+  border-bottom: 1px solid var(--line);
+}
+.saas-admin .mk-table__row:focus-visible,
+.saas-admin .mk-table__scroll:focus-visible {
+  outline-offset: -2px;
+}
+.saas-admin .mk-table__row[tabindex]:hover {
+  background: var(--surface-panel);
+}
+.saas-admin .mk-table__scroll {
+  overscroll-behavior-inline: contain;
+}
+.saas-admin .mk-card .mk-table__th,
+.saas-admin .commerce-ledger .mk-table__th {
+  --surface-page: var(--surface-card);
+}
+.saas-admin
+  .mk-table:not(.tenant-table-card .mk-table, .detail-table)
+  :is(.mk-table__th, .mk-table__td):first-child {
+  padding-inline-start: var(--sp-1) !important;
+}
+.saas-admin :is(.commerce-ledger, .platform-action-panel, .commerce-detail-panel, .payments-panel) {
+  border-color: var(--line);
+  border-radius: var(--r-3);
+}
+.saas-admin
+  :is(.commerce-ledger, .platform-action-panel, .commerce-detail-panel, .payments-panel)
+  > header {
+  border-color: var(--line);
+  flex-wrap: wrap;
+}
+.saas-admin .commerce-ledger > .mk-table {
+  margin-inline: var(--panel-pad);
+}
+.saas-admin .panel-state {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 96px;
+  color: var(--fg-2);
+}
+.saas-admin .panel-state__request-id {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.saas-admin .panel-state--empty {
+  margin: 0;
+  padding: var(--panel-pad);
+  border: 1px solid var(--line);
+  border-radius: var(--r-3);
+  background: var(--surface-card);
+}
+.saas-admin .mk-filter-bar__controls,
+.saas-admin .page-filters {
+  gap: var(--sp-4) var(--sp-6);
+}
+.saas-admin .mk-filter-bar__controls > * {
+  min-width: 0;
+  max-width: 100%;
+}
+@media (max-width: 700px) {
+  .saas-admin,
+  .mk-side-panel,
+  .mk-modal,
+  .mk-confirm-dialog {
+    --text-h1: 600 28px/36px var(--font-ui);
+    --text-h2: 600 21px/28px var(--font-ui);
+    --stack-page: var(--sp-6);
+    --panel-pad: var(--sp-4);
+  }
+  .saas-admin .mk-section-header__actions {
+    flex: 1 1 100%;
+  }
+  .saas-admin .mk-section-header__actions > .mk-btn--primary:only-child {
+    width: 100%;
+  }
+  .saas-admin .page-filters > :not(.mk-checkbox):not(.mk-btn) {
+    max-width: 100%;
+  }
+}
+
+/* A nested register can live in the workspace or inside a narrower dialog. */
+.detail-table {
+  container: detail-table / inline-size;
+  min-width: 0;
+  max-width: 100%;
+}
+.detail-table table {
+  table-layout: fixed;
+}
+.detail-table__caption {
+  color: var(--fg-2);
+  font: var(--text-body-sm);
+}
+.detail-table__value,
+.detail-table .mk-table__th {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.detail-table :is(.mk-tag, .mk-btn) {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.detail-table .mk-btn {
+  height: auto !important;
+  min-height: var(--control-md);
+  padding-block: var(--sp-2) !important;
+}
+
+.detail-table table,
+.detail-table tbody {
+  display: block;
+  width: 100%;
+}
+.detail-table thead {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.detail-table .mk-table__row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  gap: var(--sp-4) var(--sp-5);
+  padding-block: var(--sp-4);
+  align-items: start;
+  border-top: 1px solid var(--line);
+}
+.detail-table .mk-table__row > .mk-table__td {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-1);
+  white-space: normal !important;
+}
+.detail-table .mk-table__td:has(> .detail-table__value:empty) {
+  display: none;
+}
+.equipment-registry .detail-table .mk-table__row {
+  padding-inline: var(--sp-5);
+}
+.detail-table .mk-table__td:is(:first-child, :has(.mk-btn)) {
+  grid-column: 1/-1;
+}
+@container detail-table (max-width: 980px) {
+  .detail-table .mk-table__row > .mk-table__td {
+    height: auto !important;
+    text-align: left !important;
+    padding: 0 !important;
+  }
+}
+/* Long histories with many metrics need the labelled layout even on desktop. */
+@container detail-table (width > 980px) {
+  .detail-table--dense .mk-table__row > .mk-table__td {
+    height: auto !important;
+    text-align: left !important;
+    padding: 0 !important;
+  }
+  .detail-table:not(.detail-table--dense) {
+    & table,
+    & tbody,
+    & thead,
+    & .mk-table__row,
+    & .mk-table__row > .mk-table__td,
+    & .mk-table__td:has(> .detail-table__value:empty) {
+      display: revert;
+    }
+    & thead {
+      position: static;
+      width: auto;
+      height: auto;
+      overflow: visible;
+      clip-path: none;
+    }
+    & .detail-table__caption {
+      display: none;
+    }
+  }
+}

@@ -17,29 +17,26 @@ import {
   renderLegalDocxBilingual,
   renderLegalDocxDraft,
 } from "@markiro/legal-documents";
-import type { AgreementDocument } from "@markiro/platform-contracts";
+import { type AgreementDocument, type AgreementProof } from "@markiro/platform-contracts";
 
 import { DB } from "../../auth/auth.module";
 import type { PlatformPrincipal } from "../../platform-auth/platform-access-policy";
 import { PlatformAuditService } from "../../platform-auth/platform-audit.service";
 import { ObjectStorageService } from "../storage/object-storage.service";
-import {
-  agreementAttachmentObjectKey,
-  agreementDraftObjectKey,
-  agreementSignedObjectKey,
-} from "./agreement-object-key";
+import { agreementAttachmentObjectKey, agreementDraftObjectKey } from "./agreement-object-key";
 import { toAgreementFields } from "./agreement-fields";
 import { agreementRenderDigest } from "./agreement-render-digest";
-import { parseRequisites, parseSignatory, parseTerms } from "./agreement-state";
+import { assertLicensor, renderOrder } from "./agreement-order";
+import { parseStoredTerms, parseRequisites, parseSignatory, parseTerms } from "./agreement-state";
 
-export const AGREEMENT_RENDERER_VERSION = "agreement-docx-v2";
+export const AGREEMENT_RENDERER_VERSION = "agreement-docx-v3";
 const DOCX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
 // MKR-AGR-01 is not a registry release, so the Data Matrix points at the
 // published registry rather than a /d/ page that would 404.
 const AGREEMENT_CODE = "MKR-AGR-01";
 const AGREEMENT_REVISION = "2026.09/01";
-const AGREEMENT_EFFECTIVE_DATE = "2026-09-10";
+
 const REGISTRY_URL = "https://markiro.app/legal/";
 
 export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
@@ -53,12 +50,6 @@ const ATTACHMENT_SIGNATURES = new Map<string, readonly number[]>([
 
 type AgreementRow = typeof schema.platformAgreements.$inferSelect;
 type AgreementDocumentRow = typeof schema.platformAgreementDocuments.$inferSelect;
-
-export interface SignedRender {
-  readonly objectKey: string;
-  readonly sha256: string;
-  readonly byteSize: number;
-}
 
 export function assertAllowedAttachment(mediaType: string, body: Buffer): void {
   const signature = ATTACHMENT_SIGNATURES.get(mediaType);
@@ -82,15 +73,26 @@ export class AgreementDocumentsService {
   ) {}
 
   async renderDraft(actor: PlatformPrincipal, agreement: AgreementRow): Promise<AgreementDocument> {
-    const bytes = await this.render(agreement, "ПРОЕКТ ДОГОВОРА");
+    if (agreement.status !== "draft" && agreement.status !== "in_review")
+      throw new ConflictException("agreement_locked");
+    const { orderSnapshot, sellerTaxPolicy } = parseStoredTerms(agreement.terms);
+    assertLicensor(parseRequisites(agreement.contractor, "contractor"), sellerTaxPolicy);
+    const bytes = orderSnapshot
+      ? await renderOrder(
+          orderSnapshot,
+          parseRequisites(agreement.counterparty, "counterparty"),
+          parseRequisites(agreement.contractor, "contractor"),
+        )
+      : await this.render(agreement, "ПРОЕКТ ДОГОВОРА");
     const sha256 = createHash("sha256").update(bytes).digest("hex");
-    // One stable key per agreement: re-rendering a preview overwrites it
-    // instead of leaving an object behind for every click.
-    const objectKey = agreementDraftObjectKey(agreement.id);
+    // Immutable keys keep a losing render from overwriting the reviewed bytes.
+    const objectKey = agreementDraftObjectKey(agreement.id, sha256);
     await this.storage.putVerified(objectKey, bytes, DOCX_MEDIA_TYPE, sha256);
-
-    const filename = `${agreement.number}-проект${this.formSuffix(agreement)}.docx`;
+    const filename = orderSnapshot
+      ? `${agreement.number}-счёт-и-заказ.docx`
+      : `${agreement.number}-проект${this.formSuffix(agreement)}.docx`;
     const row = await this.db.transaction(async (tx) => {
+      await lockSource(tx, agreement);
       const [existing] = await tx
         .select()
         .from(schema.platformAgreementDocuments)
@@ -105,6 +107,7 @@ export class AgreementDocumentsService {
       const values = {
         agreementId: agreement.id,
         kind: "draft" as const,
+        createdAt: new Date(),
         filename,
         mediaType: DOCX_MEDIA_TYPE,
         objectKey,
@@ -141,48 +144,23 @@ export class AgreementDocumentsService {
     return toDocument(row, agreement);
   }
 
-  /**
-   * Runs inside the signing transaction. The key is content-addressed and
-   * the object-key constraint is unique, so a re-render of identical bytes
-   * conflicts rather than silently replacing a signed artifact.
-   */
-  /**
-   * Renders and uploads outside any transaction: object-store round trips
-   * must not hold a database transaction open. The key is content-addressed
-   * and its column is unique, so a repeated render conflicts rather than
-   * silently replacing a signed artifact. A render whose transaction later
-   * rolls back leaves a collectable object, never a dangling row.
-   */
-  async renderSignedObject(agreement: AgreementRow): Promise<SignedRender> {
-    const bytes = await this.render(agreement, "ДОГОВОР");
-    const sha256 = createHash("sha256").update(bytes).digest("hex");
-    const objectKey = agreementSignedObjectKey(agreement.id, sha256);
-    await this.storage.putVerified(objectKey, bytes, DOCX_MEDIA_TYPE, sha256);
-    return { objectKey, sha256, byteSize: bytes.byteLength };
-  }
-
-  async recordSignedDocument(
-    tx: Pick<Db, "insert">,
-    agreement: AgreementRow,
-    rendered: SignedRender,
-  ): Promise<AgreementDocumentRow> {
-    const [saved] = await tx
-      .insert(schema.platformAgreementDocuments)
-      .values({
-        agreementId: agreement.id,
-        kind: "generated",
-        filename: `${agreement.number}${this.formSuffix(agreement)}.docx`,
-        mediaType: DOCX_MEDIA_TYPE,
-        objectKey: rendered.objectKey,
-        sha256: rendered.sha256,
-        byteSize: rendered.byteSize,
-        rendererVersion: AGREEMENT_RENDERER_VERSION,
-        sourceDigest: renderDigestOf(agreement),
-        uploadedByPlatformUserId: null,
-      })
-      .returning();
-    if (!saved) throw new Error("Signed agreement document was not stored");
-    return saved;
+  async verifyProof(agreementId: string, proof: AgreementProof) {
+    const file = await this.requireDocument(agreementId, proof.documentId);
+    if (
+      file.sha256 !== proof.sha256 ||
+      (await this.storage.verifyObject(file.objectKey, file.byteSize, file.sha256)) !== "verified"
+    )
+      throw new ConflictException("agreement_file_changed");
+    // A HEAD response only authenticates the metadata. Check the actual copy
+    // outside the transaction, then recheck its row under the agreement lock.
+    const { body } = await this.storage.get(file.objectKey, {
+      maxBytes: Math.min(file.byteSize, MAX_ATTACHMENT_BYTES),
+    });
+    if (
+      body.byteLength !== file.byteSize ||
+      createHash("sha256").update(body).digest("hex") !== proof.sha256
+    )
+      throw new ConflictException("agreement_file_changed");
   }
 
   async download(agreementId: string, documentId: string): Promise<{ url: string }> {
@@ -199,25 +177,29 @@ export class AgreementDocumentsService {
     agreement: AgreementRow,
     file: { readonly originalname: string; readonly mimetype: string; readonly buffer: Buffer },
   ): Promise<AgreementDocument> {
+    if (agreement.status === "signed" || agreement.status === "terminated")
+      throw new ConflictException("agreement_locked");
     assertAllowedAttachment(file.mimetype, file.buffer);
+    const filename = safeFilename(file.originalname);
     const sha256 = createHash("sha256").update(file.buffer).digest("hex");
     // The client filename never reaches the bucket path.
     const objectKey = agreementAttachmentObjectKey(agreement.id, randomUUID());
     await this.storage.putVerified(objectKey, file.buffer, file.mimetype, sha256);
 
     const row = await this.db.transaction(async (tx) => {
+      await lockSource(tx, agreement);
       const [saved] = await tx
         .insert(schema.platformAgreementDocuments)
         .values({
           agreementId: agreement.id,
           kind: "attachment",
-          filename: safeFilename(file.originalname),
+          filename,
           mediaType: file.mimetype,
           objectKey,
           sha256,
           byteSize: file.buffer.byteLength,
           rendererVersion: null,
-          sourceDigest: null,
+          sourceDigest: attachmentDigest(agreement),
           uploadedByPlatformUserId: actor.userId,
         })
         .returning();
@@ -250,15 +232,35 @@ export class AgreementDocumentsService {
       throw new BadRequestException("Only an uploaded attachment can be deleted");
     }
     await this.db.transaction(async (tx) => {
-      await tx
+      const [current] = await tx
+        .select()
+        .from(schema.platformAgreements)
+        .where(eq(schema.platformAgreements.id, agreementId))
+        .for("update");
+      if (
+        !current ||
+        current.status === "signed" ||
+        current.status === "terminated" ||
+        current.signedSnapshot ||
+        parseStoredTerms(current.terms).dispatch?.documentId === documentId
+      )
+        throw new ConflictException("agreement_locked");
+      const [deleted] = await tx
         .delete(schema.platformAgreementDocuments)
-        .where(eq(schema.platformAgreementDocuments.id, document.id));
+        .where(
+          and(
+            eq(schema.platformAgreementDocuments.agreementId, agreementId),
+            eq(schema.platformAgreementDocuments.id, document.id),
+          ),
+        )
+        .returning({ id: schema.platformAgreementDocuments.id });
+      if (!deleted) throw new NotFoundException("Agreement document not found");
       await this.audit.record(tx, {
         actorPlatformUserId: actor.userId,
         actorRole: actor.role,
         action: "platform.agreement.attachment_deleted",
         outcome: "success",
-        tenantId: null,
+        tenantId: current.tenantId,
         targetType: "platform_agreement",
         targetId: agreementId,
         reason: null,
@@ -305,11 +307,11 @@ export class AgreementDocumentsService {
     const meta = {
       code: AGREEMENT_CODE,
       revision: AGREEMENT_REVISION,
-      effectiveDate: AGREEMENT_EFFECTIVE_DATE,
+      effectiveDate: agreement.conclusionDate ?? agreement.createdAt.toISOString().slice(0, 10),
       locale: "ru" as const,
       verificationUrl: REGISTRY_URL,
       classLabel,
-      operatorProfileId: "operator-2026-08-15" as const,
+      operatorProfileId: "operator-2026-10-30" as const,
       // A contract is identified by its own number. The document code, the
       // revision and the verification URL are registry concepts it does not
       // have, so the metadata table is dropped rather than filled with them.
@@ -336,8 +338,7 @@ export class AgreementDocumentsService {
   }
 
   /**
-   * The stored document is the copy that gets signed, so the form is visible
-   * in its name rather than only in the record.
+   * Distinguish bilingual working copies in the download list.
    */
   private formSuffix(agreement: AgreementRow): string {
     return agreement.documentForm === "ru_en" ? "_ru-en" : "";
@@ -373,33 +374,49 @@ export { ConflictException };
  * document so a later read can tell whether the file still matches the record.
  */
 export function renderDigestOf(agreement: AgreementRow): string {
+  const terms = { ...agreement.terms };
+  delete terms.dispatch;
   return agreementRenderDigest({
     number: agreement.number,
-    conclusionDate: agreement.conclusionDate,
+    conclusionDate: terms.orderSnapshot ? null : agreement.conclusionDate,
     city: agreement.city,
     documentForm: agreement.documentForm,
     counterparty: agreement.counterparty,
     contractor: agreement.contractor,
-    terms: agreement.terms,
+    terms,
   });
 }
 
-/**
- * Whether a stored document still matches the agreement it was rendered from.
- *
- * An attachment is never stale: nothing rendered it. A rendered document
- * written before the fingerprint column existed cannot be vouched for, so it
- * reports stale rather than clean — "re-render before sending" is the safe
- * advice for a file we cannot check.
- *
- * Deliberately not keyed on `rendererVersion`: a renderer upgrade does not
- * mean the file contradicts the record, and flagging every document on every
- * deployment would teach operators to ignore the flag.
- */
+function attachmentDigest(row: AgreementRow) {
+  const at = parseStoredTerms(row.terms).dispatch?.at;
+  return at
+    ? createHash("sha256")
+        .update(renderDigestOf(row) + at)
+        .digest("hex")
+    : renderDigestOf(row);
+}
+
+async function lockSource(tx: Pick<Db, "select">, agreement: AgreementRow) {
+  const [current] = await tx
+    .select()
+    .from(schema.platformAgreements)
+    .where(eq(schema.platformAgreements.id, agreement.id))
+    .for("update");
+  if (
+    !current ||
+    current.status !== agreement.status ||
+    attachmentDigest(current) !== attachmentDigest(agreement)
+  )
+    throw new ConflictException("agreement_file_changed");
+}
+
 export function isAgreementDocumentStale(
   agreement: AgreementRow,
   document: AgreementDocumentRow,
 ): boolean {
-  if (document.kind === "attachment") return false;
+  if (document.kind === "attachment") {
+    if (parseStoredTerms(agreement.terms).dispatch?.documentId === document.id) return false;
+    return document.sourceDigest !== attachmentDigest(agreement);
+  }
   return document.sourceDigest !== renderDigestOf(agreement);
 }

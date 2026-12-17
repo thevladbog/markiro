@@ -1,0 +1,104 @@
+.team-page .registry-filters {
+  grid-template-columns: minmax(0, 1.3fr) repeat(2, minmax(0, 1fr));
+}
+.team-heading,
+.team-buttons {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+}
+.team-heading {
+  justify-content: space-between;
+  margin-bottom: var(--sp-4);
+}
+.team-heading h2 {
+  margin: 0;
+  font: var(--text-h2);
+}
+.team-person {
+  border: 0;
+  background: none;
+  color: var(--fg-1);
+  cursor: pointer;
+  font: inherit;
+  padding: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+  min-height: 44px;
+  max-width: 100%;
+}
+.team-person strong {
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 4px;
+}
+.team-person:hover strong {
+  text-decoration-color: currentColor;
+}
+.team-person span,
+.team-factor {
+  color: var(--fg-3);
+  font: var(--text-body-sm);
+}
+.team-factor[data-ready="true"] {
+  color: var(--fg-1);
+}
+.team-panel {
+  overflow-wrap: anywhere;
+}
+.team-panel .mk-side-panel__header {
+  flex-wrap: nowrap;
+}
+.team-editor,
+.team-access {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-5);
+}
+.team-access {
+  border-top: 1px solid var(--line);
+  padding-top: var(--sp-5);
+  gap: var(--sp-3);
+}
+.team-access h3 {
+  margin: 0;
+  font: var(--text-h3);
+}
+.team-editor .record-facts {
+  margin: 0;
+}
+.team-editor .record-tools {
+  justify-content: start;
+  flex-wrap: wrap;
+}
+@media (max-width: 900px), (min-width: 1101px) and (max-width: 1150px) {
+  .team-page .registry-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .team-page .registry-filters > :first-child {
+    grid-column: 1/-1;
+  }
+}
+@media (max-width: 560px) {
+  .team-page .registry-filters {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--sp-3);
+  }
+  .team-page .registry-table .mk-table__row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .saas-admin .team-page .registry-body .registry-table .mk-table__row > .mk-table__td:last-child {
+    grid-area: auto;
+  }
+  .team-page .registry-cell--status .registry-cell__caption {
+    display: inline;
+  }
+  .team-editor .record-facts > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--sp-1);
+  }
+  .team-buttons .mk-btn {
+    width: 100%;
+  }
+}

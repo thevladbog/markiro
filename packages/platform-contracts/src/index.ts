@@ -681,6 +681,11 @@ export type { CommercialReviewIdentity, CatalogPublicationReview } from "./catal
 export {
   AGREEMENT_EDITABLE_STATUSES,
   AGREEMENT_TRANSITIONS,
+  agreementProofSchema,
+  agreementDispatchSchema,
+  orderSnapshotSchema,
+  agreementOrderSchema,
+  individualOrderSchema,
   agreementDocumentFormSchema,
   agreementDocumentKindSchema,
   agreementRequisitesSchema,
@@ -692,6 +697,12 @@ export {
   platformAgreementContracts,
 } from "./agreements.js";
 export type {
+  AgreementChannel,
+  AgreementProof,
+  AgreementOrder,
+  OrderSnapshot,
+  IndividualOrder,
+  CreateDealInput,
   AgreementDetail,
   AgreementDocument,
   AgreementDocumentForm,

@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { Alert, Checkbox, ConfirmDialog, Input } from "@markiro/ui";
+import { Alert, Checkbox, ConfirmDialog, Textarea } from "@markiro/ui";
 
 import { ApiRequestError } from "../../api/client.js";
 import { setCatalogOfflineAvailability, type CatalogVersionDto } from "./api.js";
@@ -90,7 +90,8 @@ export function CatalogOfflineAvailability({
                   : "catalog.offline.withdrawDescription",
               )}
             </p>
-            <Input
+            <Textarea
+              rows={2}
               label={t("catalog.offline.reason")}
               value={reason}
               maxLength={1_000}

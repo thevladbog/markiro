@@ -24,6 +24,12 @@ export function Login() {
   const session = auth.useSession();
   const navigate = useNavigate();
   const location = useLocation();
+  const state: unknown = location.state;
+  const expired =
+    state !== null &&
+    typeof state === "object" &&
+    "challengeExpired" in state &&
+    state.challengeExpired === true;
   const returnPath = platformReturnPath(location.state);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const form = useForm<LoginValues>({
@@ -33,29 +39,30 @@ export function Login() {
 
   const submit = form.handleSubmit(async (values) => {
     setSubmitError(null);
-    const result = await auth.signIn.email(values);
-    if (result.error) {
+    try {
+      const result = await auth.signIn.email(values);
+      if (result.error) {
+        clearPlatformChallenge();
+        setSubmitError("auth.login.error");
+        return;
+      }
+      if (result.data?.twoFactorRedirect) {
+        markPlatformChallengePending();
+        void navigate("/two-factor?mode=challenge", { replace: true, state: { from: returnPath } });
+        return;
+      }
       clearPlatformChallenge();
-      setSubmitError(result.error.message ?? t("auth.login.error"));
-      return;
+      await session.refetch?.();
+      void navigate(returnPath, { replace: true });
+    } catch {
+      setSubmitError("auth.boundary.networkBody");
     }
-    if (result.data?.twoFactorRedirect) {
-      markPlatformChallengePending();
-      void navigate("/two-factor?mode=challenge", { replace: true, state: { from: returnPath } });
-      return;
-    }
-    clearPlatformChallenge();
-    await session.refetch?.();
-    void navigate(returnPath, { replace: true });
   });
 
   return (
-    <AuthFrame eyebrow={t("auth.login.eyebrow")}>
-      <div className="auth-copy">
-        <h1>{t("auth.login.title")}</h1>
-        <p>{t("auth.login.subtitle")}</p>
-      </div>
-      {submitError ? <Alert tone="error">{submitError}</Alert> : null}
+    <AuthFrame title={t("auth.login.title")} description={t("auth.login.subtitle")}>
+      {expired && !submitError ? <Alert tone="warn">{t("auth.login.expired")}</Alert> : null}
+      {submitError ? <Alert tone="error">{t(submitError)}</Alert> : null}
       <form className="auth-form" onSubmit={(event) => void submit(event)} noValidate>
         <Input
           label={t("auth.email")}
@@ -75,7 +82,7 @@ export function Login() {
           {t("auth.login.submit")}
         </Button>
       </form>
-      <Link className="auth-link" to="/recovery">
+      <Link className="auth-link" to="/recovery" state={{ from: returnPath }}>
         {t("auth.login.recovery")}
       </Link>
     </AuthFrame>

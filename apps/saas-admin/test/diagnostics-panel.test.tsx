@@ -96,6 +96,15 @@ describe("tenant diagnostics tab (plan ДИАГ У1)", () => {
         ).textContent,
       ).toContain(`${state}, ${plan}`);
       const table = await screen.findByRole("table", { name: history });
+      const captions = Array.from(
+        table.querySelectorAll("tbody tr:first-child td > [aria-hidden=true]"),
+        (element) => element.textContent,
+      );
+      expect(captions).toEqual(
+        within(table)
+          .getAllByRole("columnheader")
+          .map((th) => th.textContent),
+      );
       expect(within(table).getByText(state)).toBeDefined();
       expect(within(table).queryByText("active")).toBeNull();
       await userEvent.click(within(table).getByRole("button", { name: open }));

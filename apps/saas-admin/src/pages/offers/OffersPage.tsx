@@ -11,7 +11,6 @@ import {
   Select,
   Spinner,
   StatusChip,
-  Table,
   type TagPhase,
 } from "@markiro/ui";
 import {
@@ -21,8 +20,10 @@ import {
 } from "@markiro/platform-contracts";
 import { usePlatformPrincipal } from "../../auth/PlatformAuthBoundary.js";
 import { listOfferRegistry } from "./api.js";
-import { OfferTenantFilter } from "./OfferTenantFilter.js";
-import { offerDate, offerMoney, registryReturnTo } from "./offerPresentation.js";
+import { TenantFilter } from "../tenants/TenantFilter.js";
+import { RegistryTable } from "../commerce/Registry.js";
+import { useCommerceFormat } from "../commerce/format.js";
+import { registryReturnTo } from "../commerce/registryReturnTo.js";
 
 const statuses = ["draft", "published", "paid", "superseded", "cancelled", "expired"] as const;
 
@@ -70,7 +71,7 @@ export function OffersPage() {
         to={`/offers/${selected.data}`}
         state={{
           ...((location.state ?? {}) as object),
-          returnTo: registryReturnTo(`/offers${location.search}`),
+          returnTo: registryReturnTo("/offers", { returnTo: `/offers${location.search}` }),
         }}
       />
     );
@@ -80,9 +81,12 @@ export function OffersPage() {
 function OfferRegistryPage() {
   const { t, i18n } = useTranslation();
   const principal = usePlatformPrincipal();
+  const { date, money } = useCommerceFormat();
   const location = useLocation();
   const [search, setSearch] = useSearchParams();
   const [text, setText] = useState(search.get("search") ?? "");
+  const [datesOpen, setDatesOpen] = useState(false);
+  const hasDates = search.has("createdFrom") || search.has("createdTo");
   const parsed = platformOfferWorkspaceContracts.registry.query.safeParse(
     Object.fromEntries(
       [...search].filter(([key]) =>
@@ -122,12 +126,18 @@ function OfferRegistryPage() {
   function change(key: string, value: string) {
     setSearch((previous) => {
       const next = new URLSearchParams(previous);
-      next.delete("page");
-      if (value) next.set(key, value);
+      if (key !== "page") next.delete("page");
+      if (text.trim()) next.set("search", text.trim());
+      else next.delete("search");
+      if (key === "period") {
+        next.delete("createdFrom");
+        next.delete("createdTo");
+      } else if (value) next.set(key, value);
       else next.delete(key);
       return next;
     });
   }
+  const showDates = hasDates || datesOpen;
   const calendar = {
     locale: i18n.language,
     placeholder: t("reports.calendar.placeholder"),
@@ -137,14 +147,16 @@ function OfferRegistryPage() {
     nextMonthLabel: t("reports.calendar.nextMonth"),
   };
   return (
-    <section className="catalog-page offers-page">
+    <section className="registry-page offers-registry">
       <SectionHeader
         title={t("offers.title")}
         description={t("offers.description")}
         actionsLabel={t("offers.actionsLabel")}
         actions={
           principal.capabilities.includes("billing.write") ? (
-            <Link to="/offers/new">{t("offers.create")}</Link>
+            <Link className="commerce-primary" to="/offers/new">
+              {t("offers.create")}
+            </Link>
           ) : undefined
         }
       />
@@ -155,52 +167,77 @@ function OfferRegistryPage() {
           {!principal.capabilities.includes("billing.write") ? (
             <p className="offer-muted">{t("offerWorkspace.readOnly")}</p>
           ) : null}
-          <div className="offer-filters">
-            <Input
-              label={t("offerWorkspace.search")}
-              value={text}
-              maxLength={200}
-              onChange={(event) => setText(event.target.value)}
-            />
-            <OfferTenantFilter
-              value={query.tenantId ?? ""}
-              onChange={(value) => change("tenantId", value)}
-            />
-            <Select
-              label={t("offers.status")}
-              value={query.status ?? ""}
-              options={[
-                { value: "", label: t("offerWorkspace.allStatuses") },
-                ...statuses.map((value) => ({ value, label: t(`offerWorkspace.status.${value}`) })),
-              ]}
-              onValueChange={(value) => change("status", value)}
-            />
-            <DatePicker
-              {...calendar}
-              label={t("offerWorkspace.createdFrom")}
-              value={query.createdFrom?.slice(0, 10) ?? ""}
-              onValueChange={(value) =>
-                change("createdFrom", value ? `${value}T00:00:00+03:00` : "")
-              }
-            />
-            <DatePicker
-              {...calendar}
-              label={t("offerWorkspace.createdTo")}
-              value={inclusiveMoscowDay(query.createdTo)}
-              onValueChange={(value) => change("createdTo", value ? nextMoscowMidnight(value) : "")}
-            />
-            <Button
-              variant="secondary"
-              disabled={!search.size && !text}
-              onClick={() => {
-                setText("");
-                setSearch({});
-              }}
-            >
-              {t("offerWorkspace.clearFilters")}
-            </Button>
+          <div className="registry-period-filters">
+            <div className="registry-filters" role="group" aria-label={t("offers.registryTitle")}>
+              <Input
+                label={t("offerWorkspace.search")}
+                placeholder={t("offerWorkspace.searchHint")}
+                value={text}
+                maxLength={200}
+                onChange={(event) => setText(event.target.value)}
+              />
+              <TenantFilter
+                label={t("offerWorkspace.tenantFilter")}
+                value={query.tenantId ?? ""}
+                onChange={(value) => change("tenantId", value)}
+              />
+              <Select
+                label={t("offers.status")}
+                value={query.status ?? ""}
+                options={[
+                  { value: "", label: t("offerWorkspace.allStatuses") },
+                  ...statuses.map((value) => ({
+                    value,
+                    label: t(`offerWorkspace.status.${value}`),
+                  })),
+                ]}
+                onValueChange={(value) => change("status", value)}
+              />
+              <Button
+                variant="secondary"
+                aria-expanded={showDates}
+                aria-controls="registry-period-fields"
+                onClick={() => {
+                  if (hasDates) change("period", "");
+                  setDatesOpen(!showDates);
+                }}
+              >
+                {t(hasDates ? "offerWorkspace.clearDates" : "offerWorkspace.period")}
+              </Button>
+            </div>
+            <div id="registry-period-fields" hidden={!showDates} className="registry-period-fields">
+              <DatePicker
+                {...calendar}
+                label={t("offerWorkspace.createdFrom")}
+                value={query.createdFrom?.slice(0, 10) ?? ""}
+                onValueChange={(value) =>
+                  change("createdFrom", value ? `${value}T00:00:00+03:00` : "")
+                }
+              />
+              <DatePicker
+                {...calendar}
+                label={t("offerWorkspace.createdTo")}
+                value={inclusiveMoscowDay(query.createdTo)}
+                onValueChange={(value) =>
+                  change("createdTo", value ? nextMoscowMidnight(value) : "")
+                }
+              />
+              <p className="offer-muted">{t("offerWorkspace.periodTimezone")}</p>
+            </div>
+            {(search.size > 0 || text) && (
+              <Button
+                variant="ghost"
+                size="compact"
+                onClick={() => {
+                  setDatesOpen(false);
+                  setText("");
+                  setSearch({});
+                }}
+              >
+                {t("offerWorkspace.clearFilters")}
+              </Button>
+            )}
           </div>
-          <p className="offer-muted">{t("offerWorkspace.periodTimezone")}</p>
           {!parsed.success ? (
             <Alert tone="error">{t("offerWorkspace.invalidFilters")}</Alert>
           ) : offers.isPending ? (
@@ -213,129 +250,121 @@ function OfferRegistryPage() {
               </Button>
             </Alert>
           ) : (
-            <section
-              className="commerce-ledger"
-              aria-label={t("offers.registryTitle")}
-              aria-busy={offers.isFetching}
-            >
-              <header className="commerce-ledger__header">
-                <h2>{t("offers.registryTitle")}</h2>
-                <span className="offer-money" aria-live="polite">
+            <div className="registry-body" aria-busy={offers.isFetching}>
+              {offers.data.items.length === 0 ? (
+                <p role="status" className="registry-empty">
+                  {t("offerWorkspace.empty")}
+                </p>
+              ) : (
+                <RegistryTable
+                  name={t("offers.registryTitle")}
+                  rows={offers.data.items}
+                  columns={[
+                    {
+                      key: "number",
+                      width: 144,
+                      title: t("offerWorkspace.offer"),
+                      mono: true,
+                      render: (offer) => (
+                        <>
+                          <Link
+                            to={"/offers/" + offer.id}
+                            state={{ returnTo: "/offers" + location.search }}
+                          >
+                            {offer.number ?? t("offerWorkspace.status.draft")}
+                          </Link>
+                          <small>
+                            {t("offerWorkspace.revision", { revision: offer.revision })} ·{" "}
+                            {date(offer.createdAt)}
+                          </small>
+                        </>
+                      ),
+                    },
+                    {
+                      key: "company",
+                      title: t("offerWorkspace.tenantFilter"),
+                      render: (offer) => (
+                        <>
+                          <Link to={"/tenants/" + offer.tenantId}>{offer.tenantName}</Link>
+                          {offer.buyerLegalName !== offer.tenantName && (
+                            <small>
+                              {offer.buyerLegalName ?? t("offerWorkspace.noRequisites")}
+                            </small>
+                          )}
+                          {offer.buyerTaxId && (
+                            <small>
+                              {t("offerWorkspace.inn")} {offer.buyerTaxId}
+                            </small>
+                          )}
+                        </>
+                      ),
+                    },
+                    {
+                      key: "lines",
+                      width: 151,
+                      title: t("offerWorkspace.composition"),
+                      render: (offer) => (
+                        <>
+                          {offer.lineSummary.map((line, index) => (
+                            <span key={index}>{line}</span>
+                          ))}
+                          {offer.lineCount > offer.lineSummary.length && (
+                            <small>
+                              {t("offerWorkspace.moreLines", {
+                                count: offer.lineCount - offer.lineSummary.length,
+                              })}
+                            </small>
+                          )}
+                          {!offer.lineCount && "—"}
+                        </>
+                      ),
+                    },
+                    {
+                      key: "expires",
+                      width: 111,
+                      title: t("offerWorkspace.expiresAt"),
+                      mono: true,
+                      render: (offer) =>
+                        offer.expiresAt ? date(offer.expiresAt) : t("offerWorkspace.noExpiry"),
+                    },
+                    {
+                      key: "total",
+                      width: 138,
+                      title: t("offers.total"),
+                      align: "right",
+                      mono: true,
+                      render: (offer) => money(offer.total),
+                    },
+                    {
+                      key: "status",
+                      width: 145,
+                      title: t("offers.status"),
+                      render: (offer) => (
+                        <StatusChip
+                          phase={OFFER_STATUS_TO_PHASE[offer.status]}
+                          label={t("offerWorkspace.status." + offer.status)}
+                        />
+                      ),
+                    },
+                  ]}
+                />
+              )}
+              <footer className="registry-footer offer-registry-footer">
+                <span aria-live="polite">
                   {t("offerWorkspace.count", { count: offers.data.total })}
                 </span>
-              </header>
-              <Table
-                scrollLabel={t("offerWorkspace.registryScroll")}
-                rows={offers.data.items}
-                empty={t("offerWorkspace.empty")}
-                columns={[
-                  {
-                    key: "number",
-                    title: t("offerWorkspace.offer"),
-                    render: (offer) => (
-                      <div className="offer-cell">
-                        <Link
-                          className="table-link"
-                          to={`/offers/${offer.id}`}
-                          state={{ returnTo: `/offers${location.search}` }}
-                        >
-                          {offer.number ?? t("offerWorkspace.status.draft")}
-                        </Link>
-                        <small>{t("offerWorkspace.revision", { revision: offer.revision })}</small>
-                        <small>{offerDate(offer.createdAt, i18n.language)}</small>
-                      </div>
-                    ),
-                  },
-                  {
-                    key: "tenantName",
-                    title: t("offers.tenant"),
-                    wrap: true,
-                    render: (offer) => (
-                      <div className="offer-cell">
-                        <strong>{offer.tenantName}</strong>
-                        <small>{offer.buyerLegalName ?? t("offerWorkspace.noRequisites")}</small>
-                        {offer.buyerTaxId ? (
-                          <small>
-                            {t("offerWorkspace.inn")} {offer.buyerTaxId}
-                          </small>
-                        ) : null}
-                      </div>
-                    ),
-                  },
-                  {
-                    key: "lineSummary",
-                    title: t("offerWorkspace.composition"),
-                    wrap: true,
-                    render: (offer) => (
-                      <div className="offer-cell">
-                        {offer.lineSummary.map((line, index) => (
-                          <span key={index}>{line}</span>
-                        ))}
-                        {offer.lineCount > offer.lineSummary.length ? (
-                          <small>
-                            {t("offerWorkspace.moreLines", {
-                              count: offer.lineCount - offer.lineSummary.length,
-                            })}
-                          </small>
-                        ) : null}
-                      </div>
-                    ),
-                  },
-                  {
-                    key: "total",
-                    title: t("offers.total"),
-                    mono: true,
-                    align: "right",
-                    render: (offer) => offerMoney(offer.total, i18n.language),
-                  },
-                  {
-                    key: "status",
-                    title: t("offers.status"),
-                    render: (offer) => (
-                      <StatusChip
-                        phase={OFFER_STATUS_TO_PHASE[offer.status]}
-                        label={t(`offerWorkspace.status.${offer.status}`)}
-                      />
-                    ),
-                  },
-                  {
-                    key: "actions",
-                    title: t("offers.actionsLabel"),
-                    render: (offer) => (
-                      <Link
-                        to={`/offers/${offer.id}`}
-                        state={{ returnTo: `/offers${location.search}` }}
-                      >
-                        {t("offerWorkspace.open")}
-                      </Link>
-                    ),
-                  },
-                  {
-                    key: "expiresAt",
-                    title: t("offerWorkspace.expiresAt"),
-                    render: (offer) =>
-                      offerDate(offer.expiresAt, i18n.language) ?? t("offerWorkspace.noExpiry"),
-                  },
-                ]}
-              />
-              <footer className="offer-pagination">
                 <Select
+                  native
                   label={t("offerWorkspace.pageSize")}
                   value={String(query.limit)}
                   options={["25", "50", "100"]}
                   onValueChange={(value) => change("limit", value)}
                 />
-                <div className="offer-pagination__navigation">
+                <div>
                   <Button
-                    variant="secondary"
-                    disabled={query.page <= 1}
-                    onClick={() =>
-                      setSearch((previous) => {
-                        const next = new URLSearchParams(previous);
-                        next.set("page", String(query.page - 1));
-                        return next;
-                      })
-                    }
+                    variant="ghost"
+                    disabled={query.page <= 1 || offers.isPlaceholderData}
+                    onClick={() => change("page", String(query.page - 1))}
                   >
                     {t("offerWorkspace.previous")}
                   </Button>
@@ -346,21 +375,17 @@ function OfferRegistryPage() {
                     })}
                   </span>
                   <Button
-                    variant="secondary"
-                    disabled={query.page * query.limit >= offers.data.total}
-                    onClick={() =>
-                      setSearch((previous) => {
-                        const next = new URLSearchParams(previous);
-                        next.set("page", String(query.page + 1));
-                        return next;
-                      })
+                    variant="ghost"
+                    disabled={
+                      offers.isPlaceholderData || query.page * query.limit >= offers.data.total
                     }
+                    onClick={() => change("page", String(query.page + 1))}
                   >
-                    {t("offerWorkspace.next")}
+                    {t("offerWorkspace.next")} <span aria-hidden="true">→</span>
                   </Button>
                 </div>
               </footer>
-            </section>
+            </div>
           )}
         </>
       )}

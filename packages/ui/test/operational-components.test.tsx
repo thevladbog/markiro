@@ -149,7 +149,8 @@ describe("operational display primitives", () => {
       />,
     );
 
-    expect(screen.getByRole("group", { name: "Ключевые показатели" })).toBeDefined();
+    const group = screen.getByRole("group", { name: "Ключевые показатели" });
+    expect(group.querySelector("dl:not([role])")).not.toBeNull();
     expect(screen.getByText("Активные тенанты").tagName).toBe("DT");
     expect(screen.getByText("128").tagName).toBe("DD");
     expect(screen.getByText("Подтверждено контрактом").closest("dd")).toBe(screen.getByText("128"));

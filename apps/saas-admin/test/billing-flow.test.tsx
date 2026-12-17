@@ -354,8 +354,8 @@ describe("invoice commercial lifecycle", () => {
       }),
     );
     renderSaasApp({ initialEntry: `/invoices/${INVOICE_ID}` });
-    expect(await screen.findByText("plan · 1 Год")).toBeDefined();
-    expect(screen.getByText("plan · 1 legacy-unit")).toBeDefined();
+    expect(await screen.findByText("Тариф · 1 Год")).toBeDefined();
+    expect(screen.getByText("Тариф · 1 legacy-unit")).toBeDefined();
   });
 
   it("rejects a malformed invoice success body at the browser boundary", async () => {
@@ -436,6 +436,15 @@ describe("invoice commercial lifecycle", () => {
     );
     expect(screen.getByText("Черновик").closest(".mk-chip")?.className).toContain("mk-chip--draft");
     expect(document.body.textContent).not.toContain(TENANT_ID);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("combobox", { name: "Статус" }));
+    await user.click(await screen.findByRole("option", { name: "Черновик" }));
+    expect(screen.queryByText("INV-000021")).toBeNull();
+    expect(screen.getByText("INV-000020")).toBeDefined();
+    await user.type(screen.getByLabelText("Поиск"), "Нет");
+    expect(screen.getByText("По заданным условиям ничего не найдено")).toBeDefined();
+    await user.click(screen.getByRole("button", { name: "Сбросить фильтры" }));
+    expect(screen.getByText("INV-000021")).toBeDefined();
   });
 
   it("withdraws an issued invoice only after destructive confirmation", async () => {
@@ -584,6 +593,16 @@ describe("invoice commercial lifecycle", () => {
     renderSaasApp({ initialEntry: `/invoices/${INVOICE_ID}` });
 
     await user.type(await screen.findByLabelText("Банковский референс"), "BANK-FINAL");
+    expect(
+      screen.getByText("Осталось оплатить").closest("div")?.textContent?.replace(/\s/g, ""),
+    ).toContain("10000,00₽");
+    const steps = screen.getByRole("list", { name: "Этапы счёта" });
+    expect(steps.textContent).not.toContain("Оплата подтверждена");
+    expect(steps.textContent).not.toContain("Позиции применены");
+    expect(steps.querySelector('[aria-current="step"]')?.textContent).toContain("Оплата");
+    expect(screen.getByRole("link", { name: "BANK-PARTIAL" }).getAttribute("href")).toBe(
+      "/payments?tab=recorded&payment=93111111-1111-4111-8111-111111111111",
+    );
     await user.click(screen.getByRole("button", { name: "Подтвердить оплату" }));
 
     await waitFor(() => expect(calls).toHaveLength(1));
@@ -618,6 +637,17 @@ describe("invoice commercial lifecycle", () => {
       reason: "Сверено с оплатой",
       lines: [{ lineId: LINE_ID, activationPolicy: "immediate" }],
     });
+  });
+
+  it("keeps activation and status labelled when invoice lines stack", async () => {
+    installApi();
+    renderSaasApp({ initialEntry: `/invoices/${INVOICE_ID}` });
+    const table = await screen.findByRole("table");
+    const captions = table.querySelectorAll("tbody tr:first-child td > [aria-hidden=true]");
+    expect(Array.from(captions, (el) => el.textContent)).toEqual([
+      "Когда активировать",
+      "Результат",
+    ]);
   });
 
   it("shows ready HTML and PDF forms and opens their signed download URLs", async () => {

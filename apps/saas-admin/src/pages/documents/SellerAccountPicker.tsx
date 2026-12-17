@@ -18,7 +18,8 @@ export function SellerAccountPicker({
   const activeAccounts = accounts.filter((account) => account.status === "active");
   const options: ComboboxOption[] = activeAccounts.map((account) => ({
     value: account.id,
-    label: `${account.label} · •••• ${account.settlementAccount.slice(-4)} · ${account.bankName}`,
+    label: `•••• ${account.settlementAccount.slice(-4)} · ${account.label}`,
+    description: account.bankName,
     keywords: [account.label, account.settlementAccount.slice(-4), account.bankName, account.bic],
   }));
 
@@ -38,7 +39,6 @@ export function SellerAccountPicker({
       {activeAccounts.length === 0 && !loading ? (
         <Link to="/settings/organization">{t("documents.sellerAccountSettings")}</Link>
       ) : null}
-      <p>{t("documents.snapshotNotice")}</p>
     </div>
   );
 }

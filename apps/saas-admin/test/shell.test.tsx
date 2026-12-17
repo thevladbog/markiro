@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { authState, jsonResponse, readySession, renderSaasApp, SUPPORT_ME } from "./render.js";
+import { IS_PLATFORM_ONLY } from "../src/server-profile.js";
 import { installOperationsApi } from "./operationsFixtures.js";
 
 afterEach(() => {
@@ -17,26 +18,35 @@ describe("SaaS-admin operational shell", () => {
     installOperationsApi();
     renderSaasApp({ initialEntry: "/" });
 
-    expect(
-      await screen.findByRole("heading", { level: 1, name: "Операционный обзор" }),
-    ).toBeDefined();
+    expect(await screen.findByRole("heading", { level: 1, name: "Обзор" })).toBeDefined();
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
     expect(document.querySelector(".app-header")).toBeNull();
     expect(screen.getByRole("navigation", { name: "Разделы платформы" })).toBeDefined();
     expect(screen.getByRole("main")).toBeDefined();
-    expect(screen.getByText("Операции")).toBeDefined();
-    expect(screen.getByText("Коммерция")).toBeDefined();
-    expect(screen.getByText("Платформа")).toBeDefined();
-    expect(screen.getByText("Настройки")).toBeDefined();
+    expect(screen.getByText("Работа")).toBeDefined();
+    expect(screen.getByText("Продажи")).toBeDefined();
+    expect(screen.getByText("Управление")).toBeDefined();
+    expect(screen.getByText("Operator")).toBeDefined();
+    expect(screen.getByText("Администратор платформы")).toBeDefined();
+    expect(screen.getByRole("link", { name: "Обзор" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByText(/Платформа\s*\/\s*Обзор/)).toBeDefined();
     expect(screen.getByRole("link", { name: "Обзор" }).getAttribute("href")).toBe("/");
     expect(screen.getByRole("link", { name: "Счета" }).getAttribute("href")).toBe("/invoices");
     expect(screen.getByRole("link", { name: "Акты" }).getAttribute("href")).toBe("/billing-acts");
     expect(screen.getByRole("link", { name: "Мониторинг" }).getAttribute("href")).toBe(
       "/monitoring",
     );
-    expect(screen.getByRole("link", { name: "Национальный каталог" }).getAttribute("href")).toBe(
-      "/national-catalog",
-    );
+    if (IS_PLATFORM_ONLY) {
+      expect(screen.queryByRole("link", { name: "Национальный каталог" })).toBeNull();
+      expect(screen.getByRole("link", { name: "Чаты поддержки" }).getAttribute("href")).toBe(
+        "/support",
+      );
+    } else {
+      expect(screen.getByRole("link", { name: "Национальный каталог" }).getAttribute("href")).toBe(
+        "/national-catalog",
+      );
+      expect(screen.queryByRole("link", { name: "Чаты поддержки" })).toBeNull();
+    }
     expect(screen.getByRole("link", { name: "Наша организация" }).getAttribute("href")).toBe(
       "/settings/organization",
     );
@@ -46,57 +56,53 @@ describe("SaaS-admin operational shell", () => {
     expect(screen.queryByText("SAAS CONSOLE · 01")).toBeNull();
   });
 
-  it("orders the rail by group, numbers it from position and omits support chats", async () => {
+  it("groups all visible sections in display order for the selected server profile", async () => {
     installOperationsApi();
     renderSaasApp({ initialEntry: "/" });
-    await screen.findByRole("heading", { level: 1, name: "Операционный обзор" });
+    await screen.findByRole("heading", { level: 1, name: "Обзор" });
 
     const rail = screen.getByRole("navigation", { name: "Разделы платформы" });
     const groups = Array.from(rail.querySelectorAll("li")).filter((node) =>
       node.querySelector("a[href]"),
     );
     const labels = groups.map((node) => node.querySelector("a")?.textContent ?? "");
-    const indexes = Array.from(rail.querySelectorAll(".app-rail__index")).map(
-      (node) => node.textContent,
-    );
-
-    expect(indexes).toEqual(indexes.map((_, position) => String(position + 1).padStart(2, "0")));
-    expect(new Set(indexes).size).toBe(indexes.length);
+    expect(rail.querySelector(".app-rail__index")).toBeNull();
+    expect(rail.querySelectorAll("section")).toHaveLength(3);
     const names = [
       "Обзор",
       "Тенанты",
       "Заявки",
       "Заявки с сайта",
-      "Каталог",
-      "Услуги",
+      ...(IS_PLATFORM_ONLY ? ["Чаты поддержки"] : []),
       "Договоры",
       "Предложения",
       "Счета",
       "Акты",
       "Платежи",
+      "Каталог",
+      "Услуги",
       "Мониторинг",
-      "Национальный каталог",
+      ...(IS_PLATFORM_ONLY ? [] : ["Национальный каталог"]),
       "Выпуски автонома",
       "Отчёты",
       "Аудит",
       "Команда",
       "Наша организация",
     ];
-    const positions = names.map((name) => labels.findIndex((label) => label.includes(name)));
-    expect(positions.every((value) => value >= 0)).toBe(true);
-    expect(positions).toEqual([...positions].sort((a, b) => a - b));
-    expect(screen.queryByRole("link", { name: /Чаты поддержки/ })).toBeNull();
-    expect(rail.querySelector('a[href="/support"]')).toBeNull();
+    expect(labels).toEqual(names);
   });
 
   it("shows only capability-backed rail entries", async () => {
     installOperationsApi({ me: SUPPORT_ME });
     renderSaasApp({ initialEntry: "/" });
 
-    expect(await screen.findByRole("heading", { name: "Операционный обзор" })).toBeDefined();
+    expect(await screen.findByRole("heading", { name: "Обзор" })).toBeDefined();
     expect(screen.getByRole("link", { name: "Мониторинг" })).toBeDefined();
     expect(screen.getByRole("link", { name: "Каталог" })).toBeDefined();
-    expect(screen.getByRole("link", { name: "Национальный каталог" })).toBeDefined();
+    expect(screen.queryByRole("link", { name: "Чаты поддержки" })).toBeNull();
+    expect(screen.queryAllByRole("link", { name: "Национальный каталог" })).toHaveLength(
+      IS_PLATFORM_ONLY ? 0 : 1,
+    );
     expect(screen.queryByRole("link", { name: "Предложения" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Счета" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Акты" })).toBeNull();
@@ -116,6 +122,8 @@ describe("SaaS-admin operational shell", () => {
     expect(document.activeElement).toBe(screen.getByRole("link", { name: "Обзор" }));
     screen.getByRole("link", { name: "Наша организация" }).focus();
     await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Закрыть меню" }));
+    await user.tab();
     expect(document.activeElement).toBe(screen.getByRole("link", { name: "Обзор" }));
 
     await user.click(screen.getByRole("link", { name: "Тенанты" }));
@@ -126,6 +134,19 @@ describe("SaaS-admin operational shell", () => {
     await user.click(menu);
     await user.keyboard("{Escape}");
     await waitFor(() => expect(document.activeElement).toBe(menu));
+  });
+
+  it("leaves the workspace operable if the viewport becomes desktop with the menu open", async () => {
+    const media = new EventTarget();
+    vi.stubGlobal("matchMedia", () => media);
+    installOperationsApi();
+    renderSaasApp({ initialEntry: "/" });
+    const menu = await screen.findByRole("button", { name: "Меню" });
+    await userEvent.click(menu);
+    expect(menu.getAttribute("aria-expanded")).toBe("true");
+    media.dispatchEvent(Object.assign(new Event("change"), { matches: true }));
+    await waitFor(() => expect(menu.getAttribute("aria-expanded")).toBe("false"));
+    expect(screen.getByRole("main").closest("[inert]")).toBeNull();
   });
 
   it("distinguishes loading, network, and unauthenticated states", async () => {

@@ -545,6 +545,37 @@ describe("offers workspace", () => {
     ).toBe(true);
     expect(calls.some((c) => c.path.includes("/billing-profile"))).toBe(false);
   });
+  it.each([
+    ["accepted", "Выставить счёт или зарегистрировать оплату"],
+    ["changes_requested", "Подготовить новую версию"],
+  ] as const)("shows the available next step after the %s decision", async (decision, expected) => {
+    const data = workspace();
+    data.offer = {
+      ...data.offer,
+      status: "published",
+      number: "КП-2026-0042",
+      publishedAt: NOW,
+      publishedByPlatformUserId: "platform-accountant",
+      paidAt: null,
+    };
+    data.decision = { id: ID, decision, createdAt: NOW, message: null };
+    data.actions = {
+      ...data.actions,
+      publish: false,
+      cancel: true,
+      revise: decision === "changes_requested",
+      createInvoice: decision === "accepted",
+      pay: decision === "accepted",
+    };
+    install(data);
+    renderSaasApp({ initialEntry: `/offers/${ID}` });
+    const panel = await screen.findByRole("complementary", { name: "Действия с предложениями" });
+    expect(within(panel).getByRole("heading", { name: expected })).toBeDefined();
+    expect(within(panel).queryByRole("link", { name: "Создать счёт" }) !== null).toBe(
+      decision === "accepted",
+    );
+  });
+
   it("keeps clean HTML available when PDF failed and confirms a separate signed variant", async () => {
     const data = workspace();
     data.offer = {
@@ -675,6 +706,40 @@ describe("offers workspace", () => {
     expect(screen.getByText(/68/)).toBeDefined();
     expect(calls.some((c) => /\/offers\/[^/?]+\/(workspace|preview)/.test(c.path))).toBe(false);
   });
+  it("keeps all server rows and resets the page when a status changes during typing", async () => {
+    const calls = install();
+    const user = userEvent.setup();
+    const app = renderSaasApp({ initialEntry: "/offers?page=2&limit=50" });
+    await screen.findByText("Молочная мастерская");
+    expect(screen.getByRole("table", { name: "Реестр предложений" })).toBeDefined();
+    await user.type(screen.getByRole("textbox", { name: "Поиск предложений" }), "Цех");
+    await user.click(screen.getByRole("combobox", { name: "Статус" }));
+    await user.click(screen.getByRole("option", { name: "Выпущено" }));
+    await waitFor(() => {
+      const params = new URLSearchParams(app.router.state.location.search);
+      expect(params.get("search")).toBe("Цех");
+      expect(params.get("status")).toBe("published");
+      expect(params.get("page")).toBeNull();
+      expect(params.get("limit")).toBe("50");
+    });
+    expect(calls.some((c) => c.path.includes("/workspace"))).toBe(false);
+  });
+
+  it("groups the draft actions and links to the tenant from the offer header", async () => {
+    install();
+    renderSaasApp({ initialEntry: "/offers/" + ID });
+    await screen.findByText("Настройка линии");
+    expect(screen.getByRole("link", { name: "Молочная мастерская" }).getAttribute("href")).toBe(
+      "/tenants/" + TENANT_ID,
+    );
+    const task = within(screen.getByRole("complementary", { name: "Действия с предложениями" }));
+    expect(task.getByRole("button", { name: "Предпросмотр" })).toBeDefined();
+    expect(
+      task.getByRole("button", { name: "Выпустить предложение" }).hasAttribute("disabled"),
+    ).toBe(true);
+    expect(screen.getByText("2 шт × 6 250,25 ₽")).toBeDefined();
+  });
+
   it("debounces server search and retains registry URL after opening and returning", async () => {
     install();
     const user = userEvent.setup();
@@ -690,6 +755,17 @@ describe("offers workspace", () => {
     expect(app.router.state.location.search).toContain("status=draft");
     expect(app.router.state.location.search).toContain("search=");
   });
+  it("keeps the filtered register when the operator cancels editing", async () => {
+    install();
+    const user = userEvent.setup();
+    const app = renderSaasApp({ initialEntry: "/offers?status=draft&page=2" });
+    await user.click(await screen.findByRole("link", { name: "Черновик" }));
+    await user.click(await screen.findByRole("link", { name: "Редактировать" }));
+    await user.click(await screen.findByRole("button", { name: "Отменить" }));
+    await user.click(await screen.findByRole("link", { name: "К реестру предложений" }));
+    expect(app.router.state.location.search).toBe("?status=draft&page=2");
+  });
+
   it("loads a sandboxed saved preview without publishing then sends its fingerprint on confirmation", async () => {
     const calls = install();
     const user = userEvent.setup();
@@ -792,7 +868,7 @@ it.each([false, true])(
     render(
       <ThemeProvider>
         <MemoryRouter>
-          <OfferReadiness workspace={data} canWrite={canWrite} />
+          <OfferReadiness workspace={data} canWrite={canWrite} returnTo="/offers" />
         </MemoryRouter>
       </ThemeProvider>,
     );

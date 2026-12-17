@@ -1,13 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext } from "react";
 import { Navigate, Outlet, useLocation } from "react-router";
 import { useTranslation } from "react-i18next";
 
-import { Alert, Button, Card, Spinner } from "@markiro/ui";
+import { Alert, Button, Spinner } from "@markiro/ui";
 import { platformAuthContracts, type PlatformPrincipal } from "@markiro/platform-contracts";
 
 import { ApiRequestError, platformApiFetch } from "../api/client.js";
 import { PanelState } from "../components/PanelState.js";
+import { AuthFrame } from "../pages/auth/AuthFrame.js";
 import { useAuthClient } from "./client.js";
 import { isPlatformChallengePending } from "./challenge.js";
 
@@ -25,14 +26,6 @@ export function usePlatformPrincipal(): PlatformPrincipal {
   return principal;
 }
 
-function AuthStateFrame({ children }: { children: ReactNode }) {
-  return (
-    <main className="auth-state" id="main-content">
-      <Card className="auth-state__card">{children}</Card>
-    </main>
-  );
-}
-
 export function PlatformAuthBoundary() {
   const { t } = useTranslation();
   const auth = useAuthClient();
@@ -48,22 +41,25 @@ export function PlatformAuthBoundary() {
 
   if (session.isPending) {
     return (
-      <AuthStateFrame>
+      <AuthFrame pending>
         <div className="auth-state__loading">
           <Spinner label={t("auth.boundary.loading")} />
           <span>{t("auth.boundary.loading")}</span>
         </div>
-      </AuthStateFrame>
+      </AuthFrame>
     );
   }
 
   if (session.error) {
     return (
-      <AuthStateFrame>
+      <AuthFrame>
         <Alert title={t("auth.boundary.networkTitle")} tone="error">
           {t("auth.boundary.networkBody")}
         </Alert>
-      </AuthStateFrame>
+        {session.refetch ? (
+          <Button onClick={() => void session.refetch?.()}>{t("panelState.retry")}</Button>
+        ) : null}
+      </AuthFrame>
     );
   }
 
@@ -80,12 +76,12 @@ export function PlatformAuthBoundary() {
 
   if (principal.isPending) {
     return (
-      <AuthStateFrame>
+      <AuthFrame pending>
         <div className="auth-state__loading">
           <Spinner label={t("auth.boundary.accessLoading")} />
           <span>{t("auth.boundary.accessLoading")}</span>
         </div>
-      </AuthStateFrame>
+      </AuthFrame>
     );
   }
 
@@ -99,15 +95,16 @@ export function PlatformAuthBoundary() {
     }
     if (authorizationError?.status === 403) {
       return (
-        <AuthStateFrame>
-          <h1>{t("auth.boundary.forbiddenTitle")}</h1>
-          <p>{t("auth.boundary.forbiddenBody")}</p>
+        <AuthFrame
+          title={t("auth.boundary.forbiddenTitle")}
+          description={t("auth.boundary.forbiddenBody")}
+        >
           <Button onClick={() => void auth.signOut()}>{t("auth.signOut")}</Button>
-        </AuthStateFrame>
+        </AuthFrame>
       );
     }
     return (
-      <AuthStateFrame>
+      <AuthFrame>
         <PanelState
           loading={false}
           empty={false}
@@ -116,7 +113,7 @@ export function PlatformAuthBoundary() {
         >
           {null}
         </PanelState>
-      </AuthStateFrame>
+      </AuthFrame>
     );
   }
 

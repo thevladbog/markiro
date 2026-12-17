@@ -6,8 +6,10 @@ import {
 
 import { platformApiFetch } from "../../api/client.js";
 
+export const REPORT_PAGE_SIZE = 7;
+
 export function listReports(offset = 0) {
-  return platformApiFetch(`/reports?limit=50&offset=${offset}`, {
+  return platformApiFetch(`/reports?limit=${REPORT_PAGE_SIZE}&offset=${offset}`, {
     responseSchema: platformReportContracts.list.response,
   });
 }

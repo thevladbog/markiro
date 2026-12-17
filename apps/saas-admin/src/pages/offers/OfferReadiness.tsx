@@ -7,9 +7,11 @@ import { commercialIssuanceError } from "../documents/commercialError.js";
 export function OfferReadiness({
   workspace,
   canWrite,
+  returnTo,
 }: {
   workspace: OfferWorkspaceV4;
   canWrite: boolean;
+  returnTo: string;
 }) {
   const { t, i18n } = useTranslation();
   const { offer, parties, actions } = workspace;
@@ -38,7 +40,11 @@ export function OfferReadiness({
         {issues.map((issue) => (
           <li key={issue.key}>
             {t(`offerWorkspace.${issue.key}`)}{" "}
-            {issue.to ? <Link to={issue.to}>{t("offerWorkspace.correct")}</Link> : null}
+            {issue.to ? (
+              <Link to={issue.to} state={issue.key === "expiredDraft" ? { returnTo } : undefined}>
+                {t("offerWorkspace.correct")}
+              </Link>
+            ) : null}
           </li>
         ))}
         {missing.map((line) => (
@@ -53,6 +59,7 @@ export function OfferReadiness({
             {t(`commercial.errors.${commercial}`)}{" "}
             {commercial === "seller_tax_policy_unconfigured" || canWrite ? (
               <Link
+                state={commercial === "seller_tax_policy_unconfigured" ? undefined : { returnTo }}
                 to={
                   commercial === "seller_tax_policy_unconfigured"
                     ? "/settings/organization"

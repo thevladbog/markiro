@@ -1,17 +1,10 @@
+import { DetailTable, type DetailColumn } from "../../components/DetailTable.js";
 import { DeviceRetentionPanel } from "./DeviceRetentionPanel.js";
 import { DeviceReplacementPanel } from "./DeviceReplacementPanel.js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  Alert,
-  Button,
-  ConfirmDialog,
-  StatusChip,
-  Table,
-  type TableColumn,
-  type TagPhase,
-} from "@markiro/ui";
+import { Alert, Button, ConfirmDialog, StatusChip, type TagPhase } from "@markiro/ui";
 import type { WorkingDevicePool } from "@markiro/platform-contracts";
 
 import { ApiRequestError } from "../../api/client.js";
@@ -169,10 +162,11 @@ export function DeviceLicensingPanel({
       device.connectionStatus === "offline" ||
       device.connectionStatus === "revoked",
   ).length;
-  const columns: TableColumn<WorkingDevicePool["devices"][number]>[] = [
+  const columns: DetailColumn<WorkingDevicePool["devices"][number]>[] = [
     {
       key: "device",
       title: t("tenants.detail.deviceLicensing.columns.device"),
+      width: "35%",
       render: (device) => (
         <span className="equipment-device-name">
           <strong>{device.name}</strong>
@@ -260,7 +254,7 @@ export function DeviceLicensingPanel({
           <Alert tone="error">{t("tenants.detail.deviceLicensing.permissionError")}</Alert>
         ) : null}
         {pool.devices.length > 0 ? (
-          <Table
+          <DetailTable
             columns={columns}
             rows={pool.devices}
             getRowKey={(device) => device.deviceId}

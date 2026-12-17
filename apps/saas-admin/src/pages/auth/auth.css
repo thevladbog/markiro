@@ -1,0 +1,254 @@
+.saas-admin.auth-page {
+  display: grid;
+  min-height: 100dvh;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(var(--control-md), auto) 1fr;
+  padding: var(--sp-4) var(--sp-6) var(--sp-10);
+  gap: var(--sp-5);
+}
+.auth-controls {
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.auth-theme {
+  display: flex;
+  gap: var(--sp-2);
+  align-items: center;
+  min-height: var(--control-md);
+  padding: 0 var(--sp-3);
+  background: transparent;
+  border: none;
+  border-radius: var(--r-2);
+  color: var(--fg-2);
+  font: var(--text-body-sm);
+  cursor: pointer;
+}
+.auth-theme::before {
+  content: "";
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  background: linear-gradient(90deg, currentColor 50%, transparent 50%);
+}
+.auth-theme:hover {
+  background: var(--surface-panel);
+}
+.auth-main {
+  grid-row: 2;
+  display: grid;
+  place-items: center;
+  grid-template-columns: minmax(0, 1fr);
+}
+.auth-panel {
+  width: min(100%, 552px);
+  --mk-card-pad: var(--sp-9);
+  overflow-wrap: anywhere;
+}
+.saas-admin .auth-panel > .mk-card__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-6);
+}
+.auth-logo {
+  width: 168px;
+  max-width: 100%;
+  margin-bottom: var(--sp-4);
+}
+.auth-copy h1 {
+  font: var(--text-h2);
+  margin: 0;
+}
+.auth-copy p {
+  margin: var(--sp-3) 0 0;
+  color: var(--fg-2);
+  font: var(--text-body);
+}
+.auth-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-5);
+}
+.auth-form .mk-btn {
+  margin-top: var(--sp-2);
+}
+.auth-primary-link,
+.auth-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-md);
+  text-decoration: none;
+  border-radius: var(--r-2);
+  font: 500 16px/22px var(--font-ui);
+}
+.auth-primary-link {
+  justify-content: center;
+  color: var(--fg-on-inverse);
+  background: var(--surface-inverse);
+}
+.auth-primary-link:hover {
+  background: var(--primarypressed);
+}
+.auth-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  column-gap: var(--sp-4);
+}
+.auth-link,
+.enrollment summary {
+  justify-self: start;
+  color: var(--info-fg);
+  text-underline-offset: 4px;
+}
+.auth-link:hover,
+.enrollment summary:hover {
+  text-decoration: underline;
+}
+.auth-link--muted {
+  color: var(--fg-2);
+  font: var(--text-body-sm);
+}
+.auth-verify {
+  gap: var(--sp-6);
+}
+.auth-code__row {
+  display: grid;
+  position: relative;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: clamp(6px, 2.4vw, 16px);
+}
+/* A single native field handles the keyboard, paste and autofill for all six cells. */
+.auth-code input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  font-size: 16px;
+  opacity: 0;
+  cursor: text;
+}
+.auth-code span {
+  display: grid;
+  place-items: center;
+  height: clamp(48px, 12vw, 64px);
+  border: 1px solid var(--linectl);
+  border-radius: var(--r-2);
+  font: var(--text-h2);
+}
+.auth-code input[aria-invalid="true"] ~ span {
+  border-color: var(--err-solid);
+}
+.auth-code input:focus ~ span[data-active="true"] {
+  outline: var(--focus-ring-w) solid var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+  border-color: var(--focus-ring);
+}
+.auth-code p {
+  color: var(--err-fg);
+  font: var(--text-body-sm);
+  margin: var(--sp-2) 0 0;
+}
+.auth-state__loading {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  color: var(--fg-2);
+}
+.auth-panel--wide {
+  width: min(100%, 800px);
+  --mk-card-pad: var(--sp-7);
+}
+.auth-panel--wide .auth-logo {
+  margin: 0;
+}
+.auth-panel--wide .auth-verify {
+  justify-self: center;
+  width: min(100%, 456px);
+  gap: var(--sp-4);
+}
+.auth-panel h2 {
+  margin: 0;
+  font: var(--text-h3);
+}
+.enrollment {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding-block: var(--sp-6);
+  gap: var(--sp-6);
+  border-block: 1px solid var(--line);
+}
+.enrollment p {
+  margin: var(--sp-2) 0 var(--sp-4);
+  color: var(--fg-2);
+  font: var(--text-body-sm);
+}
+.enrollment-qr {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--r-2);
+  border: 1px solid var(--line);
+}
+.enrollment summary {
+  cursor: pointer;
+  font: 500 16px/22px var(--font-ui);
+  padding: var(--sp-3) 0;
+}
+.backup-codes,
+.enrollment code {
+  display: grid;
+  padding: var(--sp-4);
+  background: var(--surface-panel);
+  font: var(--text-code);
+  list-style: none;
+  gap: var(--sp-4);
+  border-radius: var(--r-2);
+  margin: 0;
+}
+.backup-codes {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.enrollment details p {
+  margin-bottom: var(--sp-2);
+}
+.enrollment code {
+  user-select: all;
+  display: block;
+  margin-bottom: var(--sp-2);
+}
+@media (max-width: 720px) {
+  .saas-admin.auth-page {
+    padding: var(--sp-2) var(--sp-4) var(--sp-7);
+    gap: var(--sp-4);
+  }
+  .auth-panel {
+    --mk-card-pad: var(--sp-6) clamp(16px, 5vw, 32px);
+  }
+  .saas-admin .auth-panel > .mk-card__body {
+    gap: var(--sp-5);
+  }
+  .auth-logo {
+    width: 144px;
+    margin-bottom: var(--sp-2);
+  }
+  .auth-links {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .enrollment {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--sp-4);
+  }
+}
+@media (max-width: 480px) {
+  .auth-main {
+    align-items: start;
+  }
+  .backup-codes {
+    padding: var(--sp-3);
+    gap: var(--sp-3) var(--sp-2);
+  }
+}

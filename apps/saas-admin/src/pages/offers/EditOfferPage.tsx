@@ -7,7 +7,7 @@ import {
 } from "@markiro/platform-contracts";
 import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams, useLocation } from "react-router";
 import { ApiRequestError } from "../../api/client.js";
 import { usePlatformPrincipal } from "../../auth/PlatformAuthBoundary.js";
 import { useNavigationGuard } from "../../layout/NavigationGuard.js";
@@ -16,12 +16,14 @@ import { DocumentComposer } from "../documents/DocumentComposer.js";
 import { toOfferCreateInput } from "../documents/documentDraft.js";
 import { listOperatorBankAccounts } from "../settings/api.js";
 import { getOfferWorkspace, updateOfferDraft } from "./api.js";
+import { registryReturnTo } from "../commerce/registryReturnTo.js";
 import { offerErrorKey } from "./offerPresentation.js";
 import { offerToDocumentDraft } from "./offerDraft.js";
 
 export function EditOfferPage() {
   const { offerId = "" } = useParams();
   const principal = usePlatformPrincipal();
+  const returnTo = registryReturnTo("/offers", useLocation().state);
   const { t } = useTranslation();
   const allowed =
     principal.capabilities.includes("billing.write") &&
@@ -43,13 +45,21 @@ export function EditOfferPage() {
     return (
       <>
         <Alert tone="info">{t("offerWorkspace.issuedImmutable")}</Alert>
-        <Link to={`/offers/${offerId}`}>{t("offerWorkspace.open")}</Link>
+        <Link to={`/offers/${offerId}`} state={{ returnTo }}>
+          {t("offerWorkspace.open")}
+        </Link>
       </>
     );
-  return <OfferDraftEditor key={offerId} workspace={workspace.data} />;
+  return <OfferDraftEditor key={offerId} workspace={workspace.data} returnTo={returnTo} />;
 }
 
-function OfferDraftEditor({ workspace }: { workspace: OfferWorkspaceV4 }) {
+function OfferDraftEditor({
+  workspace,
+  returnTo,
+}: {
+  workspace: OfferWorkspaceV4;
+  returnTo: string;
+}) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const client = useQueryClient();
@@ -82,7 +92,7 @@ function OfferDraftEditor({ workspace }: { workspace: OfferWorkspaceV4 }) {
   const finish = () => {
     guard.allowNextNavigation();
     void client.invalidateQueries({ queryKey: ["platform", "offers"], refetchType: "none" });
-    void navigate(`/offers/${offer.id}`, { state: { savedDraft: true } });
+    void navigate(`/offers/${offer.id}`, { state: { savedDraft: true, returnTo } });
   };
   if (catalog.isPending || accounts.isPending) return <Spinner label={t("shell.routeLoading")} />;
   const sourcesError =
@@ -126,8 +136,12 @@ function OfferDraftEditor({ workspace }: { workspace: OfferWorkspaceV4 }) {
       ) : null}
 
       <div className="offer-editor" hidden={uncertain}>
-        <Link to={`/offers/${offer.id}`}>{t("offerWorkspace.backToOffer")}</Link>
         <DocumentComposer
+          headerActions={
+            <Link to={`/offers/${offer.id}`} state={{ returnTo }}>
+              {t("offerWorkspace.backToOffer")}
+            </Link>
+          }
           kind="offer"
           editing
           initialDraft={initial}
@@ -152,7 +166,7 @@ function OfferDraftEditor({ workspace }: { workspace: OfferWorkspaceV4 }) {
             await save.mutateAsync(attempt.current);
           }}
           onSuccess={finish}
-          onCancel={() => void navigate(`/offers/${offer.id}`)}
+          onCancel={() => void navigate(`/offers/${offer.id}`, { state: { returnTo } })}
         />
       </div>
     </>

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import {
   Alert,
   Button,
@@ -11,7 +11,7 @@ import {
   Select,
   Spinner,
   StatusChip,
-  Table,
+  Textarea,
   type TagPhase,
 } from "@markiro/ui";
 import {
@@ -21,6 +21,10 @@ import {
   type PlatformBillingRequestStatusMutationDto,
 } from "@markiro/platform-contracts";
 
+import { Facts, RecordHeader, Registry, registryPage } from "../commerce/Registry.js";
+import { useCommerceFormat } from "../commerce/format.js";
+import { registryReturnTo } from "../commerce/registryReturnTo.js";
+import { TenantFilter } from "../tenants/TenantFilter.js";
 import { ApiRequestError } from "../../api/client.js";
 import { usePlatformPrincipal } from "../../auth/PlatformAuthBoundary.js";
 import { SupportTranscript } from "../support/SupportTranscript.js";
@@ -33,7 +37,6 @@ import {
   listBillingRequests,
   type BillingRequestLinkTarget,
   transitionBillingRequest,
-  type BillingRequestListItem,
 } from "./api.js";
 
 const listKey = ["platform", "billing", "requests"] as const;
@@ -94,131 +97,187 @@ export function BillingRequestsPage() {
 
 function BillingRequestsWorkspace({ writable }: { writable: boolean }) {
   const { requestId } = useParams();
-  return requestId ? <RequestDetail requestId={requestId} writable={writable} /> : <RequestList />;
+  return requestId ? (
+    <RequestDetail key={requestId} requestId={requestId} writable={writable} />
+  ) : (
+    <RequestList />
+  );
 }
 
 function RequestList() {
   const { t } = useTranslation();
   const [search, setSearch] = useSearchParams();
-  const query = useMemo(() => {
-    const candidate = Object.fromEntries(
-      ["tenantId", "status", "type"]
-        .map((key) => [key, search.get(key)] as const)
-        .filter(
-          (entry): entry is readonly [string, string] => entry[1] !== null && entry[1] !== "",
-        ),
-    );
-    return platformCommercialContracts.billingRequests.list.query.safeParse(candidate).data ?? {};
-  }, [search]);
+  const location = useLocation();
+  const { date, time } = useCommerceFormat();
+  const parsed = platformCommercialContracts.billingRequests.list.query.safeParse(
+    Object.fromEntries(
+      [...search].filter(([key, value]) => ["tenantId", "status", "type"].includes(key) && value),
+    ),
+  );
+  const query = parsed.data ?? {};
   const requests = useQuery({
     queryKey: [...listKey, query],
     queryFn: () => listBillingRequests(query),
+    enabled: parsed.success,
   });
   const updateFilter = (name: string, value: string) => {
     const next = new URLSearchParams(search);
+    next.delete("page");
     if (value) next.set(name, value);
     else next.delete(name);
-    setSearch(next, { replace: true });
+    // Commit URL-controlled inputs before the next keystroke or filter change.
+    setSearch(next, { replace: name !== "page", flushSync: true });
   };
+  const text = search.get("search") ?? "";
+  const needle = text.trim().toLowerCase();
+  const n = Number(search.get("page"));
+  const page = registryPage(
+    (requests.data?.items ?? []).filter((row) =>
+      [row.number, row.tenantName, row.description].some((value) =>
+        value.toLowerCase().includes(needle),
+      ),
+    ),
+    Number.isSafeInteger(n) && n > 0 ? n - 1 : 0,
+    (index) => updateFilter("page", index === 0 ? "" : String(index + 1)),
+  );
+  const reset = () => setSearch({});
   return (
-    <section className="catalog-page billing-requests-page">
+    <section className="registry-page requests-registry">
       <SectionHeader
-        eyebrow="COMMERCE / REQUESTS"
         title={t("billingRequests.title")}
         description={t("billingRequests.description")}
       />
-      <form className="billing-request-filters" aria-label={t("billingRequests.filters.title")}>
+      <form
+        className="registry-filters"
+        aria-label={t("billingRequests.filters.title")}
+        onSubmit={(event) => event.preventDefault()}
+      >
         <Input
+          label={t("tenants.filters.search")}
+          value={text}
+          placeholder={t("operationsUI.requestSearch")}
+          maxLength={200}
+          onChange={(event) => updateFilter("search", event.target.value)}
+        />
+        <TenantFilter
           label={t("billingRequests.fields.tenant")}
-          value={search.get("tenantId") ?? ""}
-          onChange={(event) => updateFilter("tenantId", event.target.value)}
+          value={query.tenantId ?? ""}
+          onChange={(value) => updateFilter("tenantId", value)}
         />
-        <label>
-          <span>{t("billingRequests.fields.status")}</span>
-          <select
-            value={search.get("status") ?? ""}
-            onChange={(event) => updateFilter("status", event.target.value)}
-          >
-            <option value="">{t("billingRequests.filters.all")}</option>
-            {requestStatuses.map((status) => (
-              <option key={status} value={status}>
-                {t(`billingRequests.status.${status}`)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          <span>{t("billingRequests.fields.type")}</span>
-          <select
-            value={search.get("type") ?? ""}
-            onChange={(event) => updateFilter("type", event.target.value)}
-          >
-            <option value="">{t("billingRequests.filters.all")}</option>
-            {requestTypes.map((type) => (
-              <option key={type} value={type}>
-                {t(`billingRequests.type.${type}`)}
-              </option>
-            ))}
-          </select>
-        </label>
-      </form>
-      {requests.isPending ? <Spinner label={t("shell.routeLoading")} /> : null}
-      {requests.error ? <Alert tone="error">{t("billingRequests.loadError")}</Alert> : null}
-      {requests.data?.truncated ? (
-        <Alert tone="warn">{t("billingRequests.truncated")}</Alert>
-      ) : null}
-      {requests.data ? (
-        <Table
-          columns={[
-            {
-              key: "number",
-              title: t("billingRequests.fields.number"),
-              render: (request: BillingRequestListItem) => (
-                <Link to={`/billing-requests/${request.id}`}>{request.number}</Link>
-              ),
-            },
-            {
-              key: "tenantName",
-              title: t("billingRequests.fields.tenant"),
-              render: (request: BillingRequestListItem) => (
-                <Link to={`/tenants/${request.tenantId}`}>{request.tenantName}</Link>
-              ),
-            },
-            {
-              key: "type",
-              title: t("billingRequests.fields.type"),
-              render: (request: BillingRequestListItem) =>
-                t(`billingRequests.type.${request.type}`),
-            },
-            {
-              key: "status",
-              title: t("billingRequests.fields.status"),
-              render: (request: BillingRequestListItem) => (
-                <StatusChip
-                  phase={BILLING_REQUEST_STATUS_TO_PHASE[request.status]}
-                  label={t(`billingRequests.status.${request.status}`)}
-                />
-              ),
-            },
-            {
-              key: "responsibleSide",
-              title: t("billingRequests.fields.responsible"),
-              render: (request: BillingRequestListItem) =>
-                t(`billingRequests.side.${request.responsibleSide}`),
-            },
-            {
-              key: "latestEvent",
-              title: t("billingRequests.fields.latestEvent"),
-              render: (request: BillingRequestListItem) =>
-                request.latestEvent
-                  ? t(`billingRequests.event.${request.latestEvent.kind}`)
-                  : t("billingRequests.none"),
-            },
+        <Select
+          native
+          label={t("billingRequests.fields.type")}
+          value={query.type ?? ""}
+          options={[
+            { value: "", label: t("billingRequests.filters.all") },
+            ...requestTypes.map((value) => ({ value, label: t("billingRequests.type." + value) })),
           ]}
-          rows={requests.data.items}
-          empty={t("billingRequests.empty")}
+          onValueChange={(value) => updateFilter("type", value)}
         />
-      ) : null}
+        <Select
+          native
+          label={t("billingRequests.fields.status")}
+          value={query.status ?? ""}
+          options={[
+            { value: "", label: t("billingRequests.filters.all") },
+            ...requestStatuses.map((value) => ({
+              value,
+              label: t("billingRequests.status." + value),
+            })),
+          ]}
+          onValueChange={(value) => updateFilter("status", value)}
+        />
+      </form>
+      {!parsed.success ? (
+        <Alert tone="error">
+          {t("operationsUI.invalid")}{" "}
+          <Button variant="ghost" onClick={reset}>
+            {t("commerce.reset")}
+          </Button>
+        </Alert>
+      ) : requests.isPending ? (
+        <Spinner label={t("shell.routeLoading")} />
+      ) : requests.error ? (
+        <Alert tone="error">
+          {t("billingRequests.loadError")}{" "}
+          <Button variant="ghost" onClick={() => void requests.refetch()}>
+            {t("offerWorkspace.retry")}
+          </Button>
+        </Alert>
+      ) : (
+        <>
+          {requests.data.truncated && <Alert tone="warn">{t("billingRequests.truncated")}</Alert>}
+          <Registry
+            name={t("billingRequests.title")}
+            page={page}
+            empty={t("billingRequests.empty")}
+            reset={needle || query.status || query.type || query.tenantId ? reset : undefined}
+            columns={[
+              {
+                key: "number",
+                width: 138,
+                mono: true,
+                title: t("billingRequests.fields.number"),
+                render: (row) => (
+                  <>
+                    <Link
+                      to={"/billing-requests/" + row.id}
+                      state={{ returnTo: "/billing-requests" + location.search }}
+                    >
+                      {row.number}
+                    </Link>
+                    <small>{date(row.createdAt)}</small>
+                  </>
+                ),
+              },
+              {
+                key: "company",
+                title: t("billingRequests.fields.tenant"),
+                render: (row) => <Link to={"/tenants/" + row.tenantId}>{row.tenantName}</Link>,
+              },
+              {
+                key: "type",
+                width: 158,
+                title: t("billingRequests.fields.type"),
+                render: (row) => t("billingRequests.type." + row.type),
+              },
+              {
+                key: "responsible",
+                width: 110,
+                title: t("operationsUI.responsible"),
+                render: (row) => t("billingRequests.side." + row.responsibleSide),
+              },
+              {
+                key: "latestEvent",
+                width: "18%",
+                title: t("billingRequests.fields.latestEvent"),
+                render: (row) =>
+                  row.latestEvent ? (
+                    <>
+                      {t("billingRequests.event." + row.latestEvent.kind)}
+                      <small>
+                        {date(row.latestEvent.createdAt)} · {time(row.latestEvent.createdAt)}
+                      </small>
+                    </>
+                  ) : (
+                    t("billingRequests.none")
+                  ),
+              },
+              {
+                key: "status",
+                width: 155,
+                title: t("billingRequests.fields.status"),
+                render: (row) => (
+                  <StatusChip
+                    phase={BILLING_REQUEST_STATUS_TO_PHASE[row.status]}
+                    label={t("billingRequests.status." + row.status)}
+                  />
+                ),
+              },
+            ]}
+          />
+        </>
+      )}
     </section>
   );
 }
@@ -226,6 +285,10 @@ function RequestList() {
 function RequestDetail({ requestId, writable }: { requestId: string; writable: boolean }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const { date, time } = useCommerceFormat();
+  const timestamp = (value: string) =>
+    date(value) + " · " + time(value) + " " + t("agreements.deal.msk");
+  const returnTo = registryReturnTo("/billing-requests", useLocation().state);
   const client = useQueryClient();
   const [comment, setComment] = useState("");
   const [commentAttempt, setCommentAttempt] = useState<PlatformBillingRequestCommentDto | null>(
@@ -401,221 +464,257 @@ function RequestDetail({ requestId, writable }: { requestId: string; writable: b
     revise.mutate(attempt);
   };
   return (
-    <section className="catalog-page billing-request-detail">
-      <SectionHeader
-        eyebrow="COMMERCE / REQUESTS / DETAIL"
+    <section className="commerce-record request-record">
+      <RecordHeader
         title={request.number}
-        description={request.description}
-        actionsLabel={t("billingRequests.actions")}
-        actions={<Link to="/billing-requests">{t("billingRequests.back")}</Link>}
+        back={{ to: returnTo, label: t("billingRequests.back") }}
+        subtitle={<Link to={"/tenants/" + request.tenantId}>{request.tenantName}</Link>}
+        status={
+          <StatusChip
+            phase={BILLING_REQUEST_STATUS_TO_PHASE[request.status]}
+            label={t("billingRequests.status." + request.status)}
+          />
+        }
       />
-      <dl className="billing-request-facts">
-        <div>
-          <dt>{t("billingRequests.fields.tenant")}</dt>
-          <dd>
-            <Link to={`/tenants/${request.tenantId}`}>{request.tenantName}</Link>
-          </dd>
-        </div>
-        <div>
-          <dt>{t("billingRequests.fields.type")}</dt>
-          <dd>{t(`billingRequests.type.${request.type}`)}</dd>
-        </div>
-        <div>
-          <dt>{t("billingRequests.fields.status")}</dt>
-          <dd>{t(`billingRequests.status.${request.status}`)}</dd>
-        </div>
-        <div>
-          <dt>{t("billingRequests.fields.responsible")}</dt>
-          <dd>{t(`billingRequests.side.${request.responsibleSide}`)}</dd>
-        </div>
-      </dl>
-      {request.type === "support" ? <SupportTranscript requestId={request.id} /> : null}
-      <section className="commerce-detail-panel" aria-labelledby="request-links-title">
-        <header>
-          <h2 id="request-links-title">{t("billingRequests.links.title")}</h2>
-        </header>
-        <ul>
-          {request.links.map((item) => (
-            <li key={item.id}>
-              {t(`billingRequests.links.${item.type}`)} ·{" "}
-              <Link to={item.targetHref}>
-                {item.targetLabel ?? t("billingRequests.links.unnamed")}
-              </Link>
-            </li>
-          ))}
-        </ul>
-        {writable ? (
-          <div className="billing-request-actions">
-            {!retainedAction ? (
-              <Link to={`/billing-requests/${request.id}/offers/new`}>
-                {t("billingRequests.createOffer")}
-              </Link>
-            ) : null}
-            {offerAction?.canCreateInvoice && !retainedAction ? (
-              <Link
-                to="/invoices/new"
-                state={{
-                  sourceOfferId: offerAction.offerId,
-                  sourceRequestId: request.id,
-                }}
-              >
-                {t("billingRequests.createInvoice")}
-              </Link>
-            ) : null}
-            {offerAction?.canRevise ? (
-              <Button
-                disabled={
-                  actionPending ||
-                  (retainedAction !== null && retainedAction !== "revise") ||
-                  (revise.isError && !retryable(revise.error))
-                }
-                loading={revise.isPending}
-                onClick={() => submitRevision(offerAction.offerId)}
-              >
-                {t("billingRequests.reviseOffer")}
-              </Button>
-            ) : null}
-            {!retainedAction ? (
-              <Link
-                to={`/billing-acts/new?tenantId=${encodeURIComponent(request.tenantId)}&requestId=${request.id}`}
-              >
-                {t("billingRequests.issueAct")}
-              </Link>
-            ) : null}
-          </div>
-        ) : null}
-      </section>
-      <section className="commerce-detail-panel" aria-labelledby="request-events-title">
-        <header>
-          <h2 id="request-events-title">{t("billingRequests.history")}</h2>
-        </header>
-        <ol className="billing-request-events">
-          {request.events.map((item) => (
-            <li key={item.id}>
-              <strong>{t(`billingRequests.event.${item.kind}`)}</strong>
-              <span>
-                {t(`billingRequests.actor.${item.actorKind}`)} ·{" "}
-                {new Date(item.createdAt).toLocaleString()}
-              </span>
-              {item.message ? <p>{item.message}</p> : null}
-            </li>
-          ))}
-        </ol>
-      </section>
-      {writable ? (
-        <section className="commerce-detail-panel" aria-labelledby="request-mutations-title">
-          <header>
-            <h2 id="request-mutations-title">{t("billingRequests.actions")}</h2>
-          </header>
-          <div className="billing-request-actions">
-            {request.allowedTransitions.map((status) => (
-              <Button
-                key={status}
-                variant="secondary"
-                disabled={
-                  actionPending ||
-                  (retainedAction !== null &&
-                    (retainedAction !== "transition" || transitionAttempt?.status !== status)) ||
-                  (transition.isError && !retryable(transition.error))
-                }
-                onClick={() => submitTransition(status)}
-              >
-                {t(`billingRequests.status.${status}`)}
-              </Button>
-            ))}
-          </div>
-          <div
-            className="billing-request-comment-form"
-            role="group"
-            aria-label={t("billingRequests.comment")}
-          >
-            <Input
-              label={t("billingRequests.comment")}
-              value={comment}
-              disabled={retainedAction !== null}
-              onChange={(event) => {
-                setComment(event.target.value);
-                setCommentAttempt(null);
-                commentMutation.reset();
-              }}
+      <div className="record-layout">
+        <aside className="record-side" aria-label={t("billingRequests.actions")}>
+          {writable ? (
+            <>
+              <section className="record-task">
+                <span className="commerce-kicker">{t("billingRequests.actions")}</span>
+                <h2>{t("operationsUI.documents")}</h2>
+                {offerAction?.canCreateInvoice && !retainedAction ? (
+                  <Link
+                    className="commerce-primary"
+                    to="/invoices/new"
+                    state={{
+                      sourceOfferId: offerAction.offerId,
+                      sourceRequestId: request.id,
+                    }}
+                  >
+                    {t("billingRequests.createInvoice")}
+                  </Link>
+                ) : null}
+                {offerAction?.canRevise ? (
+                  <Button
+                    disabled={
+                      actionPending ||
+                      (retainedAction !== null && retainedAction !== "revise") ||
+                      (revise.isError && !retryable(revise.error))
+                    }
+                    loading={revise.isPending}
+                    onClick={() => submitRevision(offerAction.offerId)}
+                  >
+                    {t("billingRequests.reviseOffer")}
+                  </Button>
+                ) : null}
+                {!retainedAction ? (
+                  <Link
+                    className={
+                      offerAction?.canCreateInvoice || offerAction?.canRevise
+                        ? "operation-secondary"
+                        : "commerce-primary"
+                    }
+                    to={`/billing-requests/${request.id}/offers/new`}
+                  >
+                    {t("billingRequests.createOffer")}
+                  </Link>
+                ) : null}
+                {!retainedAction ? (
+                  <Link
+                    className="operation-secondary"
+                    to={`/billing-acts/new?tenantId=${encodeURIComponent(request.tenantId)}&requestId=${request.id}`}
+                  >
+                    {t("billingRequests.issueAct")}
+                  </Link>
+                ) : null}
+
+                {request.allowedTransitions.length > 0 && (
+                  <>
+                    <h3>{t("operationsUI.changeStatus")}</h3>
+                    {request.allowedTransitions.map((status) => (
+                      <Button
+                        key={status}
+                        variant="secondary"
+                        disabled={
+                          actionPending ||
+                          (retainedAction !== null &&
+                            (retainedAction !== "transition" ||
+                              transitionAttempt?.status !== status)) ||
+                          (transition.isError && !retryable(transition.error))
+                        }
+                        onClick={() => submitTransition(status)}
+                      >
+                        {t(`billingRequests.status.${status}`)}
+                      </Button>
+                    ))}
+                  </>
+                )}
+                {transition.error || revise.error ? (
+                  <Alert tone="error">{t("billingRequests.actionError")}</Alert>
+                ) : null}
+              </section>
+              <section className="request-form">
+                <h2>{t("operationsUI.attach")}</h2>
+                <div className="billing-request-link-form">
+                  <Select
+                    label={t("billingRequests.links.type")}
+                    options={linkTypes.map((type) => ({
+                      value: type,
+                      label: t(`billingRequests.links.${type}`),
+                    }))}
+                    value={linkType}
+                    disabled={retainedAction !== null}
+                    onValueChange={(type) => {
+                      setLinkType(type);
+                      setTargetId("");
+                      setLinkSearch("");
+                      setDebouncedLinkSearch("");
+                      setSelectedTarget(null);
+                      setLinkAttempt(null);
+                      link.reset();
+                    }}
+                  />
+                  <Combobox
+                    label={t("billingRequests.links.target")}
+                    options={linkTargetOptions}
+                    value={targetId}
+                    placeholder={t("billingRequests.links.placeholder")}
+                    searchPlaceholder={t("billingRequests.links.searchPlaceholder")}
+                    emptyText={t("billingRequests.links.empty")}
+                    loadingText={t("billingRequests.links.loading")}
+                    loading={linkTargets.isFetching}
+                    disabled={retainedAction !== null}
+                    {...(linkTargets.error ? { error: t("billingRequests.links.loadError") } : {})}
+                    onSearchChange={setLinkSearch}
+                    onValueChange={(value) => {
+                      setTargetId(value);
+                      setSelectedTarget(
+                        linkTargets.data?.items.find((candidate) => candidate.id === value) ?? null,
+                      );
+                      setLinkAttempt(null);
+                      link.reset();
+                    }}
+                  />
+                  <Button
+                    variant="secondary"
+                    disabled={
+                      !targetId ||
+                      actionPending ||
+                      (retainedAction !== null && retainedAction !== "link") ||
+                      (link.isError && !retryable(link.error))
+                    }
+                    onClick={submitLink}
+                  >
+                    {link.isError && retryable(link.error)
+                      ? t("billingRequests.retry")
+                      : t("billingRequests.links.add")}
+                  </Button>
+                  {link.error && <Alert tone="error">{t("billingRequests.actionError")}</Alert>}
+                </div>
+              </section>
+            </>
+          ) : (
+            <Alert tone="info">{t("billingRequests.readOnly")}</Alert>
+          )}
+        </aside>
+        <div className="record-main">
+          <section>
+            <h2>{t("operationsUI.description")}</h2>
+            <p className="request-description">{request.description}</p>
+            <Facts
+              rows={[
+                [t("billingRequests.fields.type"), t("billingRequests.type." + request.type)],
+                [
+                  t("billingRequests.fields.responsible"),
+                  t("billingRequests.side." + request.responsibleSide),
+                ],
+                [t("operationsUI.created"), timestamp(request.createdAt)],
+                ...(request.desiredAt
+                  ? ([[t("operationsUI.desired"), timestamp(request.desiredAt)]] as const)
+                  : []),
+              ]}
             />
-            <Button
-              disabled={
-                !comment.trim() ||
-                actionPending ||
-                (retainedAction !== null && retainedAction !== "comment") ||
-                (commentMutation.isError && !retryable(commentMutation.error))
-              }
-              loading={commentMutation.isPending}
-              onClick={submitComment}
-            >
-              {commentMutation.isError && retryable(commentMutation.error)
-                ? t("billingRequests.retry")
-                : t("billingRequests.addComment")}
-            </Button>
-          </div>
-          <div className="billing-request-link-form">
-            <Select
-              label={t("billingRequests.links.type")}
-              options={linkTypes.map((type) => ({
-                value: type,
-                label: t(`billingRequests.links.${type}`),
-              }))}
-              value={linkType}
-              disabled={retainedAction !== null}
-              onValueChange={(type) => {
-                setLinkType(type);
-                setTargetId("");
-                setLinkSearch("");
-                setDebouncedLinkSearch("");
-                setSelectedTarget(null);
-                setLinkAttempt(null);
-                link.reset();
-              }}
-            />
-            <Combobox
-              label={t("billingRequests.links.target")}
-              options={linkTargetOptions}
-              value={targetId}
-              placeholder={t("billingRequests.links.placeholder")}
-              searchPlaceholder={t("billingRequests.links.searchPlaceholder")}
-              emptyText={t("billingRequests.links.empty")}
-              loadingText={t("billingRequests.links.loading")}
-              loading={linkTargets.isFetching}
-              disabled={retainedAction !== null}
-              {...(linkTargets.error ? { error: t("billingRequests.links.loadError") } : {})}
-              onSearchChange={setLinkSearch}
-              onValueChange={(value) => {
-                setTargetId(value);
-                setSelectedTarget(
-                  linkTargets.data?.items.find((candidate) => candidate.id === value) ?? null,
-                );
-                setLinkAttempt(null);
-                link.reset();
-              }}
-            />
-            <Button
-              variant="secondary"
-              disabled={
-                !targetId ||
-                actionPending ||
-                (retainedAction !== null && retainedAction !== "link") ||
-                (link.isError && !retryable(link.error))
-              }
-              onClick={submitLink}
-            >
-              {link.isError && retryable(link.error)
-                ? t("billingRequests.retry")
-                : t("billingRequests.links.add")}
-            </Button>
-          </div>
-          {commentMutation.error || transition.error || link.error || revise.error ? (
-            <Alert tone="error">{t("billingRequests.actionError")}</Alert>
-          ) : null}
-        </section>
-      ) : (
-        <Alert tone="info">{t("billingRequests.readOnly")}</Alert>
-      )}
+          </section>
+          {request.type === "support" && <SupportTranscript requestId={request.id} />}
+          <section aria-labelledby="request-links-title">
+            <h2 id="request-links-title">{t("billingRequests.links.title")}</h2>
+            {request.links.length ? (
+              <ul className="request-relations">
+                {request.links.map((item) => (
+                  <li key={item.id}>
+                    <span>{t("billingRequests.links." + item.type)}</span>
+                    <Link className="commerce-link" to={item.targetHref}>
+                      {item.targetLabel ?? t("billingRequests.links.unnamed")}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="document-note">{t("operationsUI.noLinks")}</p>
+            )}
+          </section>
+          <section aria-labelledby="request-events-title">
+            <h2 id="request-events-title">{t("billingRequests.history")}</h2>
+            {writable && (
+              <div
+                className="billing-request-comment-form"
+                role="group"
+                aria-label={t("billingRequests.comment")}
+              >
+                <Textarea
+                  rows={3}
+                  maxLength={2000}
+                  label={t("billingRequests.comment")}
+                  value={comment}
+                  disabled={retainedAction !== null}
+                  onChange={(event) => {
+                    setComment(event.target.value);
+                    setCommentAttempt(null);
+                    commentMutation.reset();
+                  }}
+                />
+                <Button
+                  variant="secondary"
+                  disabled={
+                    !comment.trim() ||
+                    actionPending ||
+                    (retainedAction !== null && retainedAction !== "comment") ||
+                    (commentMutation.isError && !retryable(commentMutation.error))
+                  }
+                  loading={commentMutation.isPending}
+                  onClick={submitComment}
+                >
+                  {commentMutation.isError && retryable(commentMutation.error)
+                    ? t("billingRequests.retry")
+                    : t("billingRequests.addComment")}
+                </Button>
+                {commentMutation.error && (
+                  <Alert tone="error">{t("billingRequests.actionError")}</Alert>
+                )}
+              </div>
+            )}
+            <ol className="billing-request-events">
+              {request.events.map((item) => (
+                <li key={item.id}>
+                  <strong>{t(`billingRequests.event.${item.kind}`)}</strong>
+                  <span>
+                    {t(`billingRequests.actor.${item.actorKind}`)} ·{" "}
+                    <time dateTime={item.createdAt}>{timestamp(item.createdAt)}</time>
+                  </span>
+                  {item.fromStatus && item.toStatus && (
+                    <span>
+                      {t("billingRequests.status." + item.fromStatus)} →{" "}
+                      {t("billingRequests.status." + item.toStatus)}
+                    </span>
+                  )}
+                  {item.message ? <p>{item.message}</p> : null}
+                </li>
+              ))}
+            </ol>
+          </section>
+        </div>
+      </div>
     </section>
   );
 }
