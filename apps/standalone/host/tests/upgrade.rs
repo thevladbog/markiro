@@ -54,6 +54,48 @@ async fn memory() -> SqliteConnection {
 }
 
 #[tokio::test]
+async fn upgrade_from_1_9_1_keeps_pools_and_adds_chz_fields() {
+    let mut db = memory().await;
+    Migrator {
+        migrations: MIGRATOR
+            .iter()
+            .filter(|migration| migration.version <= 79)
+            .cloned()
+            .collect::<Vec<_>>()
+            .into(),
+        ..Migrator::DEFAULT
+    }
+    .run(&mut db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO sscc_pools (id, request_id, payload, created_at, issuer_prefix,
+         box_extension, pallet_extension, boxes, pallets, copies, printed)
+         VALUES ('pool', 'req', '{}', '2026-12-17T00:00:00Z', '4601234', 2, 3, 2, 1, 2, 4)",
+    )
+    .execute(&mut db)
+    .await
+    .unwrap();
+
+    MIGRATOR.run(&mut db).await.unwrap();
+    let pool: (String, i64) =
+        sqlx::query_as("SELECT number, printed FROM sscc_pools WHERE id = 'pool'")
+            .fetch_one(&mut db)
+            .await
+            .unwrap();
+    assert_eq!(pool, ("P26001".into(), 4));
+    sqlx::query("SELECT chz_certificate, chz_production FROM products LIMIT 0")
+        .execute(&mut db)
+        .await
+        .unwrap();
+    sqlx::query("SELECT reported_production_date FROM chz_direct_attempts LIMIT 0")
+        .execute(&mut db)
+        .await
+        .unwrap();
+    assert_eq!(upgrade::pending(&mut db, &MIGRATOR).await.unwrap(), None);
+}
+
+#[tokio::test]
 async fn pending_names_what_a_database_lacks_and_nothing_for_a_new_or_a_foreign_one() {
     assert!(MIGRATOR.iter().any(|migration| migration.version == ADDED));
     let (from, to) = versions();
