@@ -2163,6 +2163,18 @@ async fn clearing_the_copies_empties_the_disposable_tables_and_nothing_else() {
     db.transaction(device_records()).await.unwrap();
     db.transaction(vec![
         statement(
+            "INSERT INTO floor_pool_early(host_id,device_id,shift_id,kind,quantity) VALUES(?,?,'shift-1','box',1)",
+            json!([HOST, DEVICE]),
+        ),
+        statement(
+            "INSERT INTO floor_pool_labels(host_id,device_id,shift_id,kind,sscc,state) VALUES(?,?,'shift-1','box','046006820000015017','pending')",
+            json!([HOST, DEVICE]),
+        ),
+        statement(
+            "INSERT INTO floor_warehouse_roll(host_id,device_id,mode) VALUES(?,?,'last')",
+            json!([HOST, DEVICE]),
+        ),
+        statement(
             "INSERT INTO floor_set_marks (host_id, device_id, shift_id, code_hash, assembly_id, is_set) \
              VALUES (?, ?, 'shift-1', ?, 'assembly-1', 1)",
             json!([
@@ -3106,7 +3118,7 @@ async fn the_floors_repeating_reads_search_an_index() {
         .await
         .unwrap();
     // (the read, the index its plan must name)
-    let reads: [(&str, &str); 110] = [
+    let reads: [(&str, &str); 112] = [
         (
             "SELECT id, kind, payload FROM outbox WHERE host_id = ? AND device_id = ? \
              AND acked_at IS NULL ORDER BY seq LIMIT ?",

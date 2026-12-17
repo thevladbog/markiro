@@ -116,15 +116,15 @@ pub async fn put_org(
     };
     if validate::issuer_prefix(&org.gln) != validate::issuer_prefix(&current.gln) {
         let issued:bool=sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM shifts s WHERE s.status='planned' AND s.sscc_pool IS NOT NULL
+            "SELECT EXISTS(SELECT 1 FROM shifts s WHERE s.status IN ('planned','active') AND s.sscc_pool IS NOT NULL
               AND NOT EXISTS(SELECT 1 FROM counterparty_sscc c WHERE c.counterparty_id=s.counterparty_id)
-              AND (EXISTS(SELECT 1 FROM sscc_pools p WHERE p.shift_id=s.id)
+              AND (s.status='active' OR EXISTS(SELECT 1 FROM sscc_pools p WHERE p.shift_id=s.id)
                    OR EXISTS(SELECT 1 FROM sscc_pool_items i WHERE i.claim_shift=s.id)))")
           .fetch_one(&mut *tx).await.map_err(ApiError::internal)?;
         if issued {
             return Err(ApiError::conflict(
                 "sscc_pool",
-                "labels already issued for planned shifts",
+                "issuer prefix required by a preprinted shift",
             ));
         }
     }

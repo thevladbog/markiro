@@ -91,6 +91,13 @@ async fn concurrent_claim_has_one_winner_and_one_replay() {
         assert_eq!(status, StatusCode::OK, "{result}");
         assert_eq!(result["snapshot"]["ssccPool"], body["ssccPool"]);
     }
+    let (_, org) = admin.call("GET", "/v1/office/org", None).await;
+    let (status,result)=admin.call("PUT","/v1/office/org",Some(json!({
+        "name":org["name"],"inn":org["inn"],"gln":"4601234000017","gs1Prefixes":org["gs1Prefixes"],
+        "timeZone":org["timeZone"],"expectedRev":org["rev"]
+    }))).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{result}");
+    assert_eq!(result["details"]["constraint"], "sscc_pool");
     let (_, roll) = admin
         .call(
             "POST",

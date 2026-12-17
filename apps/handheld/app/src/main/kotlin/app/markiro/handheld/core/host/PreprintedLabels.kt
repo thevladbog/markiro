@@ -25,11 +25,24 @@ class PoolRefusal(val error: PoolError, val deviceName: String? = null) : Except
 @Serializable
 data class Rescan(val sscc: String, val requestId: String?)
 
+/** A warehouse reservation resolved after the operator changed issuers. It is
+ * not part of stock anymore, but is still usable by its original owner. */
+@Serializable
+private data class HeldGrant(val grant: SsccClaimDto, val requestId: String, val cache: String)
+
+private data class PreparedClaim(
+    val cache: String,
+    val grant: SsccClaimDto?,
+    val requestId: String?,
+    val heldValue: String? = null,
+)
+
 data class AcquiredLabel(
     val grant: SsccClaimDto,
     val cache: String,
     val requestId: String?,
     val intentKey: String,
+    val heldValue: String? = null,
 ) {
     val assigned get() = requestId == null
     val sscc get() = grant.sscc
@@ -52,12 +65,14 @@ class PreprintedLabels(
     private val db: HandheldDatabase,
     private val api: HostApi,
     private val calls: HostCalls,
+    private val knownOffline: () -> Boolean = { false },
 ) {
     private val meta get() = db.metaDao()
     private val refreshLock = Mutex()
 
     private suspend fun cache(shiftId: String?) =
         "preprinted:cache:${meta.get(RESTORE_EPOCH) ?: db.deviceConfigDao().get()?.hostRestoreEpoch.orEmpty()}:${scope(db, shiftId)}"
+    private fun heldKey(sscc: String) = "preprinted:held:" + scope(db, null) + sscc
     private fun revision(shiftId: String?) = "preprinted:revision:" + scope(db, shiftId)
 
     private suspend fun changed(shiftId: String?) {
@@ -132,22 +147,34 @@ class PreprintedLabels(
             "org" -> WarehouseOwner(null)
             else -> WarehouseOwner(saved)
         }
-        val (cache, local, requestId) = db.recovery.exclusive {
+        val (cache, local, requestId, heldValue) = db.recovery.exclusive {
             if (db.deviceConfigDao().get()?.backend != "host" || !stillExpected()) throw PoolRefusal(PoolError.WRONG_STEP)
             if (used(db, sscc) != null) throw PoolRefusal(PoolError.TAKEN)
             val cache = cache(shiftId)
             val previous = meta.get(key)
             if (previous == null && pending(db, shiftId, kind) != null) throw PoolRefusal(PoolError.RETRY_LABEL)
             val retry = rescan?.takeIf { it.sscc == sscc }
-            val local = if (retry == null) meta.get(cache + sscc)?.let { Json.decodeFromString<SsccClaimDto>(it) } else null
-            if (local != null) return@exclusive Triple(cache, local, null)
-            val id = previous ?: retry?.requestId ?: UUID.randomUUID().toString()
+            val saved = if (shiftId == null) meta.get(heldKey(sscc)) else null
+            val held = saved?.let { Json.decodeFromString<HeldGrant>(it) }
+            if (held != null && previous == null) {
+                if (owner != null && owner.counterpartyId != held.grant.counterpartyId) throw PoolRefusal(PoolError.MISMATCH)
+                if (held.cache == cache) return@exclusive PreparedClaim(cache, held.grant, held.requestId, saved)
+            }
+            if (retry == null && held == null) {
+                meta.get(cache + sscc)?.let {
+                    return@exclusive PreparedClaim(cache, Json.decodeFromString<SsccClaimDto>(it), null)
+                }
+            }
+            // No request can leave this device yet. An unassigned scan must
+            // not create a durable lock that also blocks our offline allocation.
+            if (knownOffline()) throw PoolRefusal(PoolError.OFFLINE)
+            val id = previous ?: retry?.requestId ?: held?.requestId ?: UUID.randomUUID().toString()
             db.recovery.commit {
                 meta.put(MetaEntity(key, id))
-                if (previous != null || retry != null) meta.remove(cache + "stock")
+                if (previous != null || retry != null || held != null) meta.remove(cache + "stock")
                 changed(shiftId)
             }
-            Triple(cache, null, id)
+            PreparedClaim(cache, null, id)
         }
         val claim = local ?: run {
             checkNotNull(requestId)
@@ -173,6 +200,7 @@ class PreprintedLabels(
                             meta.remove(key)
                             if (refusal in setOf("sscc_pool_taken", "sscc_pool_spoiled", "sscc_pool_mismatch")) {
                                 meta.remove(cache + sscc)
+                                if (shiftId == null) meta.remove(heldKey(sscc))
                             }
                         } else meta.remove(cache + "stock")
                         changed(shiftId)
@@ -190,10 +218,11 @@ class PreprintedLabels(
         }
         if (!claim.valid() || claim.sscc != sscc || claim.kind != kind) throw PoolRefusal(PoolError.MISMATCH)
         if (owner != null && owner.counterpartyId != claim.counterpartyId) {
-            // A well-formed grant with a different issuer is a definite mismatch.
-            // Never adopt it into this pallet or keep prompting for that same label.
-            if (requestId != null) db.recovery.commit {
+            // The original request succeeded. Settle the attempt but retain the
+            // full grant for a compatible pallet, independently of stock refresh.
+            if (shiftId == null && requestId != null && heldValue == null) db.recovery.commit {
                 if (cache == cache(shiftId) && meta.get(key) == requestId) {
+                    meta.put(MetaEntity(heldKey(sscc), Json.encodeToString(HeldGrant(claim, requestId, cache))))
                     meta.remove(key)
                     meta.remove(cache + "stock")
                     changed(shiftId)
@@ -201,24 +230,28 @@ class PreprintedLabels(
             }
             throw PoolRefusal(PoolError.MISMATCH)
         }
-        return AcquiredLabel(claim, cache, requestId, key)
+        return AcquiredLabel(claim, cache, requestId, key, heldValue)
     }
 
     /** Runs in the same commit as the operation that adopts the SSCC. */
     suspend fun consume(shiftId: String?, acquired: AcquiredLabel) {
         val claim = acquired.grant
         val cache = cache(shiftId)
-        if (cache != acquired.cache || (!acquired.assigned && meta.get(acquired.intentKey) != acquired.requestId) ||
-            (acquired.assigned && meta.get(cache + claim.sscc) != Json.encodeToString(claim)))
-            throw PoolRefusal(PoolError.UNAVAILABLE)
+        val stillHeld = when {
+            acquired.heldValue != null -> meta.get(heldKey(claim.sscc)) == acquired.heldValue
+            acquired.assigned -> meta.get(cache + claim.sscc) == Json.encodeToString(claim)
+            else -> meta.get(acquired.intentKey) == acquired.requestId
+        }
+        if (cache != acquired.cache || !stillHeld) throw PoolRefusal(PoolError.UNAVAILABLE)
         if (used(db, claim.sscc) != null) throw PoolRefusal(PoolError.TAKEN)
+        if (shiftId == null) meta.remove(heldKey(claim.sscc))
         meta.put(MetaEntity(usedKey(claim.sscc), Json.encodeToString(claim)))
         meta.remove(cache + claim.sscc)
         // Older versions could leave denied alternatives for the same step. A
         // successful adoption settles this kind, never an outstanding other kind.
         meta.removePrefix(claimPrefix(db, shiftId) + claim.kind + ":")
         changed(shiftId)
-        stock(shiftId)?.let {
+        if (acquired.heldValue == null) stock(shiftId)?.let {
             val remaining = if (claim.kind == "box") it.copy(boxes = (it.boxes - 1).coerceAtLeast(0))
             else it.copy(pallets = (it.pallets - 1).coerceAtLeast(0))
             meta.put(MetaEntity(cache + "stock", Json.encodeToString(remaining)))
