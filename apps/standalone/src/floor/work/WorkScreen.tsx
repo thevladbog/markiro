@@ -7,6 +7,7 @@ import {
   finishEarly,
   nextPoolStep,
   poolMessage,
+  PoolError,
   unresolvedLabel,
 } from "./pool.js";
 import type { PoolStock } from "../../host/pools.js";
@@ -1761,6 +1762,19 @@ export function WorkScreen(props: WorkScreenProps) {
         try {
           const progress = await poolProgress(now);
           if (!progress) return;
+          const finishPallet = async () => {
+            const result = await closeFullPallet();
+            if (result?.kind !== "closed") throw new PoolError("pool.closePallet");
+            now.onRecorded();
+          };
+          if (progress.step === "closePallet") {
+            await finishPallet();
+            if (parseScannedSscc(raw.trim()) === progress.pallet?.sscc)
+              show("ok", now.t("pool.palletAccepted"), null);
+            else show("duplicate", now.t("pool.scanAgain"), null);
+            await refreshQuietly();
+            return;
+          }
           if (progress.step === "B" || progress.step === "P") {
             const kind = progress.step === "B" ? "box" : "pallet";
             stockSequence.current++;
@@ -1807,11 +1821,8 @@ export function WorkScreen(props: WorkScreenProps) {
                   : old,
               );
             const next = await poolProgress(now);
-            if (progress.step === "P" && progress.fullPallet && now.pallets) {
-              const result = await closeOpenPallet(palletContextOf(live), now.pallets);
-              if (result.kind !== "closed") throw new Error("pallet close");
-              now.onRecorded();
-            } else if (next?.step === "close") await closeBox(false);
+            if (next?.step === "closePallet") await finishPallet();
+            else if (next?.step === "close") await closeBox(false);
             await refreshQuietly();
             return;
           }
@@ -1861,7 +1872,18 @@ export function WorkScreen(props: WorkScreenProps) {
       live.current.onRecorded();
       await settle(outcome);
     },
-    [check, closeBox, refuse, settle, setStop, show, scanUnitWindow, unitRefused, refreshQuietly],
+    [
+      check,
+      closeBox,
+      closeFullPallet,
+      refuse,
+      settle,
+      setStop,
+      show,
+      scanUnitWindow,
+      unitRefused,
+      refreshQuietly,
+    ],
   );
 
   /**

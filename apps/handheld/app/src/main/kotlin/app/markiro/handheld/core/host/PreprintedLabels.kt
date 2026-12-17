@@ -149,7 +149,9 @@ class PreprintedLabels(
         }
         val (cache, local, requestId, heldValue) = db.recovery.exclusive {
             if (db.deviceConfigDao().get()?.backend != "host" || !stillExpected()) throw PoolRefusal(PoolError.WRONG_STEP)
-            if (used(db, sscc) != null) throw PoolRefusal(PoolError.TAKEN)
+            if (used(db, sscc) != null) {
+                throw PoolRefusal(PoolError.TAKEN)
+            }
             val cache = cache(shiftId)
             val previous = meta.get(key)
             if (previous == null && pending(db, shiftId, kind) != null) throw PoolRefusal(PoolError.RETRY_LABEL)
@@ -277,7 +279,8 @@ class PreprintedLabels(
         suspend fun observeEpoch(db: HandheldDatabase, epoch: String) = db.recovery.exclusive {
             val meta = db.metaDao()
             val known = meta.get(RESTORE_EPOCH) ?: db.deviceConfigDao().get()?.hostRestoreEpoch
-            if (known == null || known == epoch) return@exclusive
+            // The very first restore also supersedes grants from a host without an epoch.
+            if (known == epoch) return@exclusive
             db.recovery.commit {
                 meta.put(MetaEntity(RESTORE_EPOCH, epoch))
                 meta.removePrefix("preprinted:cache:")

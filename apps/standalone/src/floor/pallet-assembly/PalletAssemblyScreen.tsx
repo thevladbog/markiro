@@ -9,6 +9,7 @@ import {
   earlyLevels,
   clearEarly,
   poolMessage,
+  unresolvedLabel,
   type PoolClient,
 } from "../work/pool.js";
 import { classifyScan, isValidSscc, parseScannedSscc } from "@markiro/domain";
@@ -151,13 +152,15 @@ export function PalletAssemblyScreen({
   const [mode, setMode] = useState<"auto" | "first" | "last">("auto");
   const [held, setHeld] = useState<PoolGrant | null>(null);
   const [scanPallet, setScanPallet] = useState(false);
+  const [retryLabel, setRetryLabel] = useState<string | null>(null);
   useEffect(() => {
     if (!poolApi) return;
     const target = { local, pairing, shiftId: "warehouse" };
     let cancelled = false;
     void queue.run(async () => {
-      const [current, early, [saved]] = await Promise.all([
+      const [current, intent, early, [saved]] = await Promise.all([
         activeGrant(target, "pallet"),
+        unresolvedLabel(target, "pallet"),
         store.read().then((view) => earlyLevels(target, { pallet: view.open?.boxes.length ?? 0 })),
         local.query(
           "SELECT mode FROM floor_warehouse_roll WHERE host_id=? AND device_id=?",
@@ -167,8 +170,9 @@ export function PalletAssemblyScreen({
       ]);
       if (cancelled) return;
       setHeld(current);
+      setRetryLabel(intent?.state === "pending" ? intent.sscc : null);
       setScanPallet(early.has("pallet"));
-      setMode(saved?.mode ?? (current ? "first" : "auto"));
+      setMode(saved?.mode ?? (intent ? "first" : "auto"));
     });
     if (online)
       void poolApi
@@ -231,14 +235,16 @@ export function PalletAssemblyScreen({
   const reread = useCallback(async () => {
     const current = latest.current.load;
     if (current.kind !== "ready") return;
-    const [next, selected] = await Promise.all([
+    const [next, selected, intent] = await Promise.all([
       store.read(),
       latest.current.job === null ? null : store.get(latest.current.job.id),
+      poolApi ? unresolvedLabel({ local, pairing, shiftId: "warehouse" }, "pallet") : null,
     ]);
     if (!alive.current) return;
+    setRetryLabel(intent?.state === "pending" ? intent.sscc : null);
     receive({ kind: "ready", data: { settings: current.data.settings, view: next } });
     if (selected !== null && selected.id === latest.current.job?.id) updateJob(selected);
-  }, [receive, store, updateJob]);
+  }, [local, pairing, poolApi, receive, store, updateJob]);
 
   const initialise = useCallback(async () => {
     const generation = ++loadGeneration.current;
@@ -441,7 +447,10 @@ export function PalletAssemblyScreen({
         showFeedback({ title: all("pool.scanAgain"), sscc, tone: "warn" }, "duplicate");
         return;
       }
-      if (!active && (mode === "first" || finish)) {
+      // An uncertain POST belongs to the original pallet. Re-read inside the
+      // scan queue so even a scan queued before the timeout retries that intent.
+      const intent = await unresolvedLabel(scope, "pallet");
+      if (!active && (intent?.state === "pending" || mode === "first" || finish)) {
         try {
           const grant = await claimPoolLabel(
             scope,
@@ -1112,7 +1121,7 @@ export function PalletAssemblyScreen({
                   { value: "first", label: all("pool.first") },
                   { value: "last", label: all("pool.last") },
                 ]}
-                disabled={busy || !!held || scanPallet || !!open?.boxes.length}
+                disabled={busy || !!retryLabel || !!held || scanPallet || !!open?.boxes.length}
                 onValueChange={(next) => {
                   if (next !== "first" && next !== "last" && next !== "auto") return;
                   run(async () => {
@@ -1132,9 +1141,15 @@ export function PalletAssemblyScreen({
           {roll && (
             <div className="pool-prompt" role="status">
               <strong>
-                {all(!held && (mode === "first" || scanPallet) ? "pool.P" : "pool.scanBoxes")}
+                {all(
+                  retryLabel
+                    ? "pool.retry"
+                    : !held && (mode === "first" || scanPallet)
+                      ? "pool.P"
+                      : "pool.scanBoxes",
+                )}
               </strong>
-              {held && <code>{held.sscc}</code>}
+              {retryLabel ? <code>{retryLabel}</code> : held && <code>{held.sscc}</code>}
             </div>
           )}
           {hasConflict && <Alert tone="error">{t("conflictBlock")}</Alert>}
@@ -1181,7 +1196,7 @@ export function PalletAssemblyScreen({
         </section>
         <PalletSummary
           pallet={open}
-          disabled={busy}
+          disabled={busy || !!retryLabel}
           onContents={action(() => change({ kind: "contents" }))}
         />
       </div>
@@ -1207,6 +1222,7 @@ export function PalletAssemblyScreen({
                 {
                   primary: true,
                   disabled:
+                    !!retryLabel ||
                     (open?.boxes.length ?? 0) === 0 ||
                     hasConflict ||
                     operatorBlocked ||

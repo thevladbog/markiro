@@ -69,6 +69,8 @@ export function requiredBoxes(shift: OfficeShift | null) {
 export function poolError(error: unknown): string {
   if (error instanceof HostError) {
     switch (error.code) {
+      case "restore_pending":
+        return "office.pools.restorePending";
       case "sscc_exhausted":
         return "office.pools.notEnough";
       case "sscc_pool_stale":

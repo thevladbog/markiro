@@ -167,6 +167,7 @@ describe("office preprinted SSCC", () => {
     );
   });
   it.each([
+    ["restore_pending", "restorePending"],
     ["sscc_exhausted", "notEnough"],
     ["sscc_pool_stale", "stale"],
     ["sscc_pool_mismatch", "mismatch"],

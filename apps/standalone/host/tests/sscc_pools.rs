@@ -65,6 +65,82 @@ async fn device_call(
 }
 
 #[tokio::test]
+async fn incomplete_restore_holds_only_new_issuance_on_disputed_counters() {
+    let admin = admin().await;
+    let roll = |boxes, pallets| json!({"requestId":uuid::Uuid::new_v4(),"boxes":boxes,"pallets":pallets,"copies":if pallets == 0 { 0 } else { 1 }});
+    let block =
+        || json!({"requestId":uuid::Uuid::new_v4(),"issuerPrefix":"460068200","extension":0});
+    let issue = |body| admin.call("POST", "/v1/office/sscc/pools", Some(body));
+    let reserve = |body| {
+        device_call(
+            &admin,
+            &admin.key,
+            "POST",
+            "/v1/device/sscc/blocks",
+            Some(body),
+        )
+    };
+    let old_roll = roll(2, 0);
+    let old_block = block();
+    let rolled = issue(old_roll.clone()).await;
+    let reserved = reserve(old_block.clone()).await;
+    assert_eq!(rolled.0, StatusCode::OK);
+    assert_eq!(reserved.0, StatusCode::OK);
+
+    // Three 50k rolls outside the copy exceed the 100k restore margin.
+    sqlx::query("UPDATE sscc_counters SET history_incomplete=1,next_serial=110000 WHERE issuer_prefix='460068200' AND extension=0")
+        .execute(&admin.app.state.pool).await.unwrap();
+    let since = "2026-10-09T15:00:00Z";
+    sqlx::query("UPDATE site SET facts_held_since=? WHERE id=1")
+        .bind(since)
+        .execute(&admin.app.state.pool)
+        .await
+        .unwrap();
+    assert_eq!(reserve(old_block).await, reserved);
+    let mut safe = block();
+    safe["extension"] = json!(1);
+    assert_eq!(reserve(safe).await.0, StatusCode::OK);
+    let counters = || admin.call("GET", "/v1/office/sscc", None);
+    let before = counters().await;
+    let new_roll = roll(1, 1);
+    let new_block = block();
+    for (status, error) in [
+        issue(new_roll.clone()).await,
+        reserve(new_block.clone()).await,
+    ] {
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{error}");
+        assert_eq!(error["error"]["code"], "restore_pending");
+        assert_eq!(error["error"]["details"], json!({"since":since}));
+    }
+    assert_eq!(counters().await, before);
+    let counter = before.1["counters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["extension"] == 0)
+        .unwrap();
+    let advanced = admin
+        .call(
+            "PUT",
+            "/v1/office/sscc/counters/460068200/0",
+            Some(json!({"expectedRev":counter["rev"],"nextSerial":160000})),
+        )
+        .await;
+    assert_eq!(advanced.0, StatusCode::OK, "{advanced:?}");
+    assert_eq!(
+        reserve(new_block.clone()).await.0,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    sqlx::query("UPDATE site SET facts_held_since=NULL WHERE id=1")
+        .execute(&admin.app.state.pool)
+        .await
+        .unwrap();
+    assert_eq!(issue(old_roll).await, rolled);
+    assert_eq!(issue(new_roll).await.0, StatusCode::OK);
+    assert_eq!(reserve(new_block).await.1["fromSerial"], 160001);
+}
+
+#[tokio::test]
 async fn concurrent_claim_has_one_winner_and_one_replay() {
     let admin = admin().await;
     let setup = shift_setup(&admin).await;

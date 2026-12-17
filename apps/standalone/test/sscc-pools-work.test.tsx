@@ -47,6 +47,66 @@ describe("WorkScreen · labels scanned in packing order", () => {
       { sscc },
     ]);
   });
+  it.each(["BMP", "MBP"] as const)(
+    "retries the %s pallet close before taking the next box or mark",
+    async (order) => {
+      const early = order === "MBP";
+      const at = await palletStation({ capacity: early ? 3 : 1, boxCapacity: 1 });
+      at.shift.snapshot.ssccPool = { source: "general", order };
+      const claimLabel = vi.fn(async ({ sscc, kind }: PoolClaim) => {
+        const serial = kind === "pallet" ? 50 : 101;
+        return {
+          sscc,
+          kind,
+          counterpartyId: null,
+          block: {
+            id: crypto.randomUUID(),
+            issuerPrefix: PREFIX,
+            fromSerial: serial,
+            toSerial: serial,
+            extension: kind === "pallet" ? 1 : 0,
+          },
+        };
+      });
+      const work = renderWork(at, {
+        overrides: {
+          online: true,
+          poolApi: {
+            claimLabel,
+            labelStock: async () => ({ boxes: 3, pallets: 2, assigned: [] }),
+          },
+        },
+      });
+      await work.scanner.listening();
+      await work.settled();
+      for (const step of order.slice(0, 2))
+        await work.scan(step === "M" ? km("Z1") : buildSscc(0, PREFIX, 101));
+      if (early) {
+        await work.press("Закрыть палету досрочно");
+        await work.press("Закрыть палету");
+      }
+      const label = buildSscc(1, PREFIX, 50);
+      at.db.exec(
+        "CREATE TRIGGER reject_pallet BEFORE UPDATE OF closed_at ON floor_pallets BEGIN SELECT RAISE(ABORT,'write failed'); END",
+      );
+      await work.scan(label);
+      expect(rows(at.db, "SELECT state FROM floor_pool_labels WHERE kind='pallet'")).toEqual([
+        { state: "active" },
+      ]);
+      await work.scan(early ? km("Z2") : buildSscc(0, PREFIX, 102));
+      expect(rows(at.db, "SELECT count(*) AS n FROM floor_scans")).toEqual([{ n: 1 }]);
+      expect(claimLabel).toHaveBeenCalledTimes(2);
+      at.db.exec("DROP TRIGGER reject_pallet");
+      await work.scan(label);
+      expect(rows(at.db, "SELECT sscc FROM floor_pallets WHERE closed_at IS NOT NULL")).toEqual([
+        { sscc: label },
+      ]);
+      expect(rows(at.db, "SELECT state FROM floor_pool_labels WHERE kind='pallet'")).toEqual([
+        { state: "used" },
+      ]);
+      expect(claimLabel).toHaveBeenCalledTimes(2);
+    },
+  );
   const orders: SsccPool["order"][] = ["BM", "MB", "PBM", "PMB", "BPM", "BMP", "MPB", "MBP"];
   for (const order of orders)
     it(order + " commits exactly the scanned packages and no print jobs", async () => {

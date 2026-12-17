@@ -54,43 +54,58 @@ describe("Preprinted rolls", () => {
     expect((await earlyLevels(scope, { pallet: 3 })).has("pallet")).toBe(false);
     db.close();
   });
-  it("retries the same claim after losing a response, never spends an offline grant twice", async () => {
-    const { executor: local, db } = openLocalDb();
-    const scope = { local, pairing: { hostId: "host", deviceId: "device" }, shiftId: "shift" };
-    const grant = {
-      sscc: buildSscc(2, "4601234", 18),
-      kind: "box" as const,
-      counterpartyId: null,
-      block: {
-        id: crypto.randomUUID(),
-        issuerPrefix: "4601234",
-        extension: 2,
-        fromSerial: 18,
-        toSerial: 18,
-      },
-    };
-    await noteRestoreEpoch(local, scope.pairing, "initial", new Date());
-    const claim = vi.fn().mockRejectedValueOnce(new Error("lost")).mockResolvedValue(grant);
-    await expect(claimPoolLabel(scope, "box", grant.sscc, claim)).rejects.toThrow("lost");
-    expect(await unresolvedLabel(scope)).toEqual({ sscc: grant.sscc, state: "pending" });
-    await claimPoolLabel(scope, "box", grant.sscc, claim);
-    expect(await unresolvedLabel(scope)).toEqual({ sscc: grant.sscc, state: "active" });
-    await noteRestoreEpoch(local, scope.pairing, "restore", new Date());
-    expect(await activeGrant(scope, "box")).toBeNull();
-    await claimPoolLabel(scope, "box", grant.sscc, claim);
-    expect(claim.mock.calls[0]).toEqual(claim.mock.calls[2]);
-    expect(claim.mock.calls[0]).toEqual(claim.mock.calls[1]);
-    expect(await activeGrant(scope, "box")).toEqual(grant);
-    await local.transaction([consumeGrant(grant.block.id)]);
-    expect(await unresolvedLabel(scope)).toBeNull();
-    const otherScope = { ...scope, shiftId: "new-shift" };
-    await expect(claimPoolLabel(otherScope, "box", grant.sscc, claim)).rejects.toThrow(
-      "pool.taken",
-    );
-    expect(claim).toHaveBeenCalledTimes(3);
-    expect((await cacheStock(scope, { boxes: 1, pallets: 0, assigned: [grant] })).boxes).toBe(0);
-    await expect(claimPoolLabel(scope, "box", grant.sscc, null)).rejects.toThrow();
-    expect(await activeGrant(scope, "box")).toBeNull();
-    db.close();
-  });
+  it.each([null, "initial"])(
+    "retries open claims and drops offline grants on restore from %s",
+    async (initial) => {
+      const { executor: local, db } = openLocalDb();
+      const scope = { local, pairing: { hostId: "host", deviceId: "device" }, shiftId: "shift" };
+      const grant = {
+        sscc: buildSscc(2, "4601234", 18),
+        kind: "box" as const,
+        counterpartyId: null,
+        block: {
+          id: crypto.randomUUID(),
+          issuerPrefix: "4601234",
+          extension: 2,
+          fromSerial: 18,
+          toSerial: 18,
+        },
+      };
+      if (initial) await noteRestoreEpoch(local, scope.pairing, initial, new Date());
+      const claim = vi.fn().mockRejectedValueOnce(new Error("lost")).mockResolvedValue(grant);
+      await expect(claimPoolLabel(scope, "box", grant.sscc, claim)).rejects.toThrow("lost");
+      expect(await unresolvedLabel(scope)).toEqual({ sscc: grant.sscc, state: "pending" });
+      await claimPoolLabel(scope, "box", grant.sscc, claim);
+      expect(await unresolvedLabel(scope)).toEqual({ sscc: grant.sscc, state: "active" });
+      const spare = {
+        ...grant,
+        sscc: buildSscc(2, "4601234", 19),
+        block: { ...grant.block, id: crypto.randomUUID(), fromSerial: 19, toSerial: 19 },
+      };
+      await cacheStock(scope, { boxes: 1, pallets: 0, assigned: [spare] });
+      if (initial) {
+        expect(await noteRestoreEpoch(local, scope.pairing, initial, new Date())).toBe(false);
+        expect(await activeGrant(scope, "box")).toEqual(grant);
+      }
+      await noteRestoreEpoch(local, scope.pairing, "restore", new Date());
+      expect(await activeGrant(scope, "box")).toBeNull();
+      await claimPoolLabel(scope, "box", grant.sscc, claim);
+      expect(claim.mock.calls[0]).toEqual(claim.mock.calls[2]);
+      expect(claim.mock.calls[0]).toEqual(claim.mock.calls[1]);
+      expect(await activeGrant(scope, "box")).toEqual(grant);
+      await local.transaction([consumeGrant(grant.block.id)]);
+      expect(await unresolvedLabel(scope)).toBeNull();
+      await expect(claimPoolLabel(scope, "box", spare.sscc, null)).rejects.toThrow("pool.offline");
+      await noteRestoreEpoch(local, scope.pairing, "again", new Date());
+      const otherScope = { ...scope, shiftId: "new-shift" };
+      await expect(claimPoolLabel(otherScope, "box", grant.sscc, claim)).rejects.toThrow(
+        "pool.taken",
+      );
+      expect(claim).toHaveBeenCalledTimes(3);
+      expect((await cacheStock(scope, { boxes: 1, pallets: 0, assigned: [grant] })).boxes).toBe(0);
+      await expect(claimPoolLabel(scope, "box", grant.sscc, null)).rejects.toThrow();
+      expect(await activeGrant(scope, "box")).toBeNull();
+      db.close();
+    },
+  );
 });

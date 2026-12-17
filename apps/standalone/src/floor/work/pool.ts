@@ -15,12 +15,14 @@ export interface PoolScope {
   shiftId: string;
 }
 export type Level = PoolGrant["kind"];
-export type PoolStep = "P" | "B" | "M" | "close";
+export type PoolStep = "P" | "B" | "M" | "close" | "closePallet";
 export function nextPoolStep(
   order: SsccPool["order"],
   state: { box: boolean; pallet: boolean; marks: boolean; fullPallet: boolean },
 ): PoolStep {
-  if (state.fullPallet && !state.pallet && order.includes("P")) return "P";
+  // Claiming a label and closing a pallet are separate commits. A crash or
+  // failed close must not let a new box or mark join the previous pallet.
+  if (state.fullPallet && order.includes("P")) return state.pallet ? "closePallet" : "P";
   for (const step of order) {
     if (step === "P" && !order.endsWith("P") && !state.pallet) return "P";
     if (step === "B" && !state.box) return "B";

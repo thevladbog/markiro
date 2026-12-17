@@ -559,6 +559,7 @@ describe("Резервные копии", () => {
     fireEvent.click(within(hold).getByRole("button", { name: RESUME }));
     const dialog = await screen.findByRole("alertdialog");
     expect(within(dialog).getByText(/Не возобновляйте приём до проверок SSCC/)).toBeTruthy();
+    expect(within(dialog).getByText(/рулоны.*Следующий номер.*выше/)).toBeTruthy();
     expect(within(dialog).getByText("Вернули свои блоки SSCC: 1 из 2 станций.")).toBeTruthy();
     expect(
       within(dialog).getByText(

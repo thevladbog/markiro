@@ -221,15 +221,28 @@ pub async fn issue_block(
             "unassigned SSCC extension",
         ));
     };
-    let next: Option<i64> = sqlx::query_scalar(
-        "SELECT next_serial FROM sscc_counters WHERE issuer_prefix = ? AND extension = ?",
+    // A restore margin cannot cover arbitrarily many rolls issued after the copy.
+    // Wait for the administrator to reconcile uncertain ranges. A replay above
+    // issues nothing, and counters with complete history remain available.
+    let counter: Option<(i64, Option<String>)> = sqlx::query_as(
+        "SELECT next_serial, CASE WHEN history_incomplete=1 THEN facts_held_since END
+         FROM sscc_counters CROSS JOIN site WHERE site.id=1 AND issuer_prefix=? AND extension=?",
     )
     .bind(&request.issuer_prefix)
     .bind(i64::from(request.extension))
     .fetch_optional(&mut *tx)
     .await
     .map_err(ApiError::internal)?;
-    let next = next.ok_or_else(|| ApiError::validation("issuerPrefix", "no such SSCC counter"))?;
+    let (next, held) =
+        counter.ok_or_else(|| ApiError::validation("issuerPrefix", "no such SSCC counter"))?;
+    if let Some(since) = held {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            codes::RESTORE_PENDING,
+            "the office must reconcile missing SSCC ranges before issuing new blocks",
+        )
+        .with_details(json!({"since": since})));
+    }
     let next = u64::try_from(next).map_err(ApiError::internal)?;
     let size: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT {size_column} FROM site WHERE id = 1"

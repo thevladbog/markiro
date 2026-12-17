@@ -302,7 +302,17 @@ class PreprintedTest {
         assertEquals(epoch, db.deviceConfigDao().get()?.hostRestoreEpoch)
     }
 
-    @Test fun restoreRechecksOnlyOpenLabelsWithOriginalIdsAndKeepsMarksAndClosedFacts() = runBlocking {
+    @Test fun firstRestoreRechecksOnlyOpenLabelsWithOriginalIdsAndKeepsMarksAndClosedFacts() = runBlocking {
+        assertNull(db.deviceConfigDao().get()?.hostRestoreEpoch)
+        checkRestore()
+    }
+
+    @Test fun laterRestoreRechecksOnlyOpenLabelsWithOriginalIdsAndKeepsMarksAndClosedFacts() = runBlocking {
+        heartbeat("initial")
+        checkRestore()
+    }
+
+    private suspend fun checkRestore() {
         val shift = shift("PBM")
         val pallet = label("pallet", 1).sscc
         val first = label("box", 1).sscc
@@ -310,9 +320,13 @@ class PreprintedTest {
         for (code in listOf(pallet, first, HostFactsFixtures.KM_A, HostFactsFixtures.KM_B, second, "010460068200001321third"))
             assertNull(session().scan(shift, code, OPERATOR).error)
         val original = sent.toList()
-        heartbeat("initial")
+        assigned = listOf(label("box", 3))
+        assertTrue(labels().refresh(SHIFT))
+        assertNotNull(labels().stock(SHIFT))
+        db.deviceConfigDao().get()?.hostRestoreEpoch?.let { heartbeat(it) }
         assertEquals(second, session().progress(shift).draft.box)
         heartbeat("restored")
+        assertNull(labels().stock(SHIFT))
         db.close()
         reopen()
         val progress = session().progress(shift)
