@@ -1,13 +1,4 @@
-import {
-  Alert,
-  Button,
-  Card,
-  Checkbox,
-  DefinitionGrid,
-  Input,
-  PageHeader,
-  Select,
-} from "@markiro/ui";
+import { Alert, Button, Card, Checkbox, DefinitionGrid, Input, PageHeader } from "@markiro/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -21,11 +12,18 @@ import {
   type ChzSource,
   type ChzSubmissionParameters,
 } from "../../../host/chz-direct.js";
-import { isCivilDate } from "../../../lib/civil-date.js";
+import {
+  ProductionFields,
+  productionDraft,
+  productionParameters,
+  type Draft,
+} from "./ProductionFields.js";
 import { FormDialog } from "../../FormDialog.js";
 import { useOfficeQuery } from "../../office-query.js";
 import { useOfficeSession } from "../../office-session.js";
 import { LoadError, PageLoading } from "../../page-state.js";
+import { civilDateLabel } from "../../shifts/shift-list.js";
+import { ChzProductionSteps, productionSteps, type Operation } from "./ChzProductionSteps.js";
 import { shiftCardPath } from "../../shifts/shift-card.js";
 import {
   chzErrorCode,
@@ -36,28 +34,6 @@ import {
 } from "../connection.js";
 import { Contour, DOCUMENTS_PATH, DOCUMENTS_QUERY, RegistryBack, formatUpdated } from "./shared.js";
 import { useChzAccess } from "../access.js";
-
-const CERTIFICATES = [
-  "CONFORMITY_DECLARATION",
-  "CONFORMITY_CERTIFICATE",
-  "STATE_REGISTRATION_CERTIFICATE",
-] as const;
-const PRODUCTION = ["application", "introduction"] as const;
-
-export function ChzProductionButton({ shiftId }: { shiftId: string }) {
-  const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <Button variant="secondary" onClick={() => setOpen(true)}>
-        {t("office.chzDirect.production")}
-      </Button>
-      {open && (
-        <ChzDirectDialog sourceKind="shift" sourceId={shiftId} onClose={() => setOpen(false)} />
-      )}
-    </>
-  );
-}
 
 export function ChzDirectDialog({
   sourceKind,
@@ -81,6 +57,7 @@ export function ChzDirectDialog({
   const session = useOfficeSession();
   const navigate = useNavigate();
   const settingsKey = useChzConnectionKey();
+  const access = useChzAccess();
   const [connection] = useState(() => readChzConnection(settingsKey));
   const suz =
     connection === null ? null : readChzOrderConnection(settingsKey, connection.environment);
@@ -89,13 +66,31 @@ export function ChzDirectDialog({
     (api, token) => api.getChzDirectPreview(token, sourceKind, sourceId),
     { enabled: connection !== null },
   );
-  const [kind, setKind] = useState<ChzDirectKind>(operation ?? "application");
-  const [expirationDate, setExpirationDate] = useState("");
-  const [alcoholVolume, setAlcoholVolume] = useState("");
-  const [tnved, setTnved] = useState("");
-  const [certificateKind, setCertificateKind] = useState("");
-  const [certificateNumber, setCertificateNumber] = useState("");
-  const [certificateDate, setCertificateDate] = useState("");
+  const [choice, choose] = useState<Operation>();
+  const [sending, setSending] = useState(false);
+  const steps =
+    sourceKind === "shift" && preview.data && connection
+      ? productionSteps(preview.data, connection.environment, choice)
+      : undefined;
+  const kind = sourceKind === "shift" ? steps?.selected : operation;
+  const report = steps?.reportDone ? steps.report : undefined;
+  const reportedDate = report?.productionDate;
+  const reconcileDate =
+    kind === "introduction" && preview.data?.restoredShift === true && !reportedDate;
+  // A background refresh must never attach an existing draft to a new report.
+  const reviewKey = [preview.data?.digest, report?.id, reconcileDate].join(":");
+  const [edits, setEdits] = useState<{ key: string; draft: Draft }>();
+  const draft =
+    edits?.key === reviewKey
+      ? edits.draft
+      : productionDraft(preview.data, reconcileDate ? "" : reportedDate);
+  const [confirmation, setConfirmation] = useState<string>();
+  const dateKey = reviewKey + ":" + draft.productionDate;
+  const dateConfirmed = draft.productionDate !== "" && confirmation === dateKey;
+  function setDraft(next: Draft) {
+    if (next.productionDate !== draft.productionDate) setConfirmation(undefined);
+    setEdits({ key: reviewKey, draft: next });
+  }
   const [error, setError] = useState<string>();
   const [restoreReviewing, setRestoreReviewing] = useState(false);
   const [restoreChecked, setRestoreChecked] = useState(false);
@@ -103,23 +98,21 @@ export function ChzDirectDialog({
     connection !== null &&
     preview.data?.restoreRequiredFor?.includes(connection.environment) === true;
   const application = kind === "application";
-  const introduction = kind === "introduction";
-  const alcohol = alcoholVolume.trim().replace(",", ".");
+  const fields =
+    sourceKind === "shift" && preview.data
+      ? productionParameters(preview.data, application, draft)
+      : {};
   const ready =
+    access.allowed &&
     connection !== null &&
     preview.data !== undefined &&
     !preview.isFetching &&
     !preview.isError &&
     !restoreRequired &&
-    (!application ||
-      (suz !== null &&
-        isCivilDate(expirationDate) &&
-        expirationDate >= preview.data.productionDate &&
-        /^\d{1,2}(?:\.\d)?$/u.test(alcohol))) &&
-    (!introduction ||
-      (/^\d{10}$/u.test(tnved) &&
-        (certificateKind === "" ||
-          (certificateNumber.trim().length > 0 && isCivilDate(certificateDate)))));
+    kind !== undefined &&
+    fields !== null &&
+    (!reconcileDate || dateConfirmed) &&
+    (!application || suz !== null);
 
   async function reviewRestore() {
     if (!restoreChecked || connection === null || preview.data === undefined) return;
@@ -141,23 +134,16 @@ export function ChzDirectDialog({
   }
 
   async function submit() {
-    if (!ready || connection === null || preview.data === undefined) return;
+    if (!ready || kind === undefined || connection === null || preview.data === undefined) return;
     const parameters: ChzSubmissionParameters = {
-      ...(application ? { expirationDate, alcoholVolume: alcohol } : {}),
-      ...(introduction ? { tnved } : {}),
-      ...(introduction && certificateKind !== ""
-        ? {
-            certificate: {
-              kind: certificateKind,
-              number: certificateNumber,
-              date: certificateDate,
-            },
-          }
-        : {}),
+      ...fields,
+      ...(kind === "introduction" && report ? { reviewedApplicationId: report.id } : {}),
+      ...(reconcileDate ? { confirmedRestoredDate: draft.productionDate } : {}),
       ...(expectedMembers === undefined ? {} : { expectedMembers }),
       ...(expectedLocalMembers === undefined ? {} : { expectedLocalMembers }),
     };
     setError(undefined);
+    setSending(true);
     const digest = preview.data.digest;
     try {
       const row = await session.call((officeToken) =>
@@ -172,52 +158,53 @@ export function ChzDirectDialog({
         }),
       );
       void client.invalidateQueries({ queryKey: DOCUMENTS_QUERY });
+      void client.invalidateQueries({ queryKey: ["office", "chz-direct-preview"] });
       onClose();
       void navigate(`${DOCUMENTS_PATH}/direct/${row.id}`);
     } catch (failure) {
       setError(orderErrorText(t, failure));
+    } finally {
+      setSending(false);
     }
   }
 
   return (
     <FormDialog
       title={t(
-        operation === undefined
-          ? "office.chzDirect.production"
-          : `office.chzDirect.operation.${operation}`,
+        sourceKind === "shift"
+          ? "office.chzDirect.operation.introduction"
+          : `office.chzDirect.operation.${kind}`,
       )}
-      submitLabel={t("office.chzDirect.signAndSend")}
+      {...(sourceKind === "shift" ? { width: 680 } : {})}
+      submitLabel={t(
+        sourceKind !== "shift" || !kind
+          ? "office.chzDirect.signAndSend"
+          : application
+            ? "office.chzDirect.signReport"
+            : "office.chzDirect.signIntro",
+      )}
       submitDisabled={!ready}
       onClose={onClose}
       onSubmit={submit}
       alert={error === undefined ? undefined : <Alert tone="error">{error}</Alert>}
     >
+      {access.notice}
       {connection === null ? (
         <Alert tone="warn">
           <Link to="/chz">{t("office.chzCatalog.configure")}</Link>
         </Alert>
       ) : (
         <>
-          <div>
+          <div className="chz-documents__meta">
             <Contour environment={connection.environment} />
+            {steps && <strong>{preview.data?.groupName ?? preview.data?.group}</strong>}
           </div>
-          {sourceKind === "shift" && (
-            <Select
-              label={t("office.chzSync.documentType")}
-              options={PRODUCTION.map((value) => ({
-                value,
-                label: t(`office.chzDirect.operation.${value}`),
-              }))}
-              value={kind}
-              onValueChange={(value) => {
-                if (value === "application" || value === "introduction") setKind(value);
-              }}
-            />
-          )}
           {preview.isPending && <PageLoading />}
           {preview.isError &&
-            (chzErrorCode(preview.error) === "chz_production_group" ||
-            chzErrorCode(preview.error) === "unsupported_chz_group" ? (
+            (sourceKind === "shift" && chzErrorCode(preview.error) === "validation_failed" ? (
+              <Alert tone="warn">{t("office.chzDirect.invalidShift")}</Alert>
+            ) : chzErrorCode(preview.error) === "chz_production_group" ||
+              chzErrorCode(preview.error) === "unsupported_chz_group" ? (
               <Alert tone="warn">{orderErrorText(t, preview.error)}</Alert>
             ) : (
               <LoadError error={preview.error} onRetry={() => void preview.refetch()} />
@@ -230,11 +217,23 @@ export function ChzDirectDialog({
                   : "office.chzDirect.reviewPack",
                 {
                   count: count ?? preview.data.count,
-                  date: preview.data.productionDate,
+                  date: civilDateLabel(preview.data.productionDate),
                   sscc: preview.data.sscc,
                 },
               )}
             </p>
+          )}
+          {steps && preview.data && !preview.isError && (
+            <div inert={sending}>
+              <ChzProductionSteps
+                data={preview.data}
+                steps={steps}
+                onSelect={(next) => {
+                  choose(next);
+                  setError(undefined);
+                }}
+              />
+            </div>
           )}
           {restoreRequired && (
             <>
@@ -256,61 +255,30 @@ export function ChzDirectDialog({
               </Button>
             </>
           )}
-          {application && (
-            <>
-              {suz === null && <Alert tone="warn">{t("office.chzDirect.configureSuz")}</Alert>}
-              <Input
-                type="date"
-                label={t("office.chzDirect.expiration")}
-                value={expirationDate}
-                onChange={(event) => setExpirationDate(event.target.value)}
-              />
-              <Input
-                inputMode="decimal"
-                label={t("office.chzDirect.alcohol")}
-                value={alcoholVolume}
-                onChange={(event) => setAlcoholVolume(event.target.value)}
-              />
-            </>
+          {application && suz === null && (
+            <Alert tone="warn">
+              <Link to="/chz">{t("office.chzDirect.configureSuz")}</Link>
+            </Alert>
           )}
-          {introduction && (
-            <>
-              <Input
-                inputMode="numeric"
-                label={t("office.chzDirect.tnved")}
-                maxLength={10}
-                value={tnved}
-                onChange={(event) => setTnved(event.target.value)}
+          {steps?.selected && preview.data && !preview.isError && (
+            <div inert={sending}>
+              {reconcileDate && <Alert tone="warn">{t("office.chzDirect.restoreDate")}</Alert>}
+              <ProductionFields
+                draft={draft}
+                reportedDate={reportedDate}
+                onChange={setDraft}
+                application={application}
+                data={preview.data}
               />
-              <Select
-                label={t("office.chzDirect.certificate")}
-                value={certificateKind}
-                onValueChange={setCertificateKind}
-                options={[
-                  { value: "", label: t("office.chzDirect.noCertificate") },
-                  ...CERTIFICATES.map((value) => ({
-                    value,
-                    label: t(`office.chzDirect.certificateKind.${value}`),
-                  })),
-                ]}
-              />
-              {certificateKind !== "" && (
-                <>
-                  <Input
-                    label={t("office.chzDirect.certificateNumber")}
-                    maxLength={255}
-                    value={certificateNumber}
-                    onChange={(event) => setCertificateNumber(event.target.value)}
-                  />
-                  <Input
-                    type="date"
-                    label={t("office.chzDirect.certificateDate")}
-                    value={certificateDate}
-                    onChange={(event) => setCertificateDate(event.target.value)}
-                  />
-                </>
+              {reconcileDate && (
+                <Checkbox
+                  label={t("office.chzDirect.confirmDate")}
+                  checked={dateConfirmed}
+                  disabled={!draft.productionDate}
+                  onCheckedChange={(checked) => setConfirmation(checked ? dateKey : undefined)}
+                />
               )}
-            </>
+            </div>
           )}
         </>
       )}
@@ -358,6 +326,7 @@ export function ChzDirectDocumentPage() {
       );
       client.setQueryData(queryKey, updated);
       void client.invalidateQueries({ queryKey: DOCUMENTS_QUERY });
+      void client.invalidateQueries({ queryKey: ["office", "chz-direct-preview"] });
       setConfirmAbsent(false);
     } catch (failure) {
       setError(orderErrorText(t, failure));
@@ -375,6 +344,7 @@ export function ChzDirectDocumentPage() {
       );
       client.setQueryData(queryKey, updated);
       void client.invalidateQueries({ queryKey: DOCUMENTS_QUERY });
+      void client.invalidateQueries({ queryKey: ["office", "chz-direct-preview"] });
     } catch (failure) {
       setError(orderErrorText(t, failure));
     } finally {
@@ -408,6 +378,9 @@ export function ChzDirectDocumentPage() {
         <Alert tone={uncertain ? "warn" : "error"}>
           {error ?? t("office.chzDirect.uncertain")}
         </Alert>
+      )}
+      {type === "UTILISATION" && doc.productGroup === "beer" && (
+        <p>{t("office.chzDirect.automatic")}</p>
       )}
       {doc.status === "PARTIALLY" && (
         <Alert tone="warn" role="status">
@@ -491,6 +464,15 @@ export function ChzDirectDocumentPage() {
               description: t(`office.chzDirect.status.${doc.status}`, { defaultValue: doc.status }),
             },
             { id: "count", term: t("office.chzDirect.count"), description: doc.count },
+            ...(doc.productionDate
+              ? [
+                  {
+                    id: "production",
+                    term: t("office.chzDirect.productionDate"),
+                    description: civilDateLabel(doc.productionDate),
+                  },
+                ]
+              : []),
             {
               id: "date",
               term: t("office.chzSync.docDate"),

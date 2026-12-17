@@ -18,7 +18,14 @@ import { useOfficeSession } from "../office-session.js";
 import { useReportDirty } from "../dirty-guard.js";
 import { officeKeys } from "../office-query.js";
 import { useStoreRecord } from "../records.js";
-import { parseList, proposal, type Proposal, type InputRow } from "./catalog-import.js";
+import {
+  detailKeys,
+  detailText,
+  parseList,
+  proposal,
+  type Proposal,
+  type InputRow,
+} from "./catalog-import.js";
 import { CardStatus } from "./CatalogLookup.js";
 import { encodePhoto } from "./photo-encode.js";
 import { useSaveProductPhoto } from "./use-save-product-photo.js";
@@ -360,6 +367,21 @@ export function CatalogImportDrawer({ products, groups, onClose, onRefresh }: Pr
                         <small>
                           {source?.group?.name ?? t("office.catalogImport.noGroup")}
                           {source?.recipe && " · " + t("office.products.sets.type")}
+                          {source &&
+                            detailKeys
+                              .filter((key) => source.details[key])
+                              .map((key) => (
+                                <span key={key}>
+                                  {" · " +
+                                    t(
+                                      key === "shelfLifeDays"
+                                        ? "office.products.fields.shelfLifeDays"
+                                        : "office.chzDirect." + key,
+                                    ) +
+                                    " " +
+                                    detailText(source.details, key, t)}
+                                </span>
+                              ))}
                         </small>
                       )}
                     </li>

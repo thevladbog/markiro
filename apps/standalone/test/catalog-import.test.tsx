@@ -218,7 +218,19 @@ function enter(label: string, value: string) {
 it("previews the canonical GTIN and only creates the product on save", async () => {
   const api = await open();
   api.createProduct.mockResolvedValue({ ...milk, gtin14: gtin, name: card.name });
-  invoke.mockResolvedValue([{ gtin, card }]);
+  invoke.mockResolvedValue([
+    {
+      gtin,
+      card: {
+        ...card,
+        attributes: [
+          { name: "ТН ВЭД ЕАЭС", value: "0401 201 100" },
+          { name: "Срок годности", value: "7", unit: "сут" },
+          { id: 23557, name: "Декларация о соответствии", value: "D-17:::2024-02-29" },
+        ],
+      },
+    },
+  ]);
   click("Добавить товар");
   enter("GTIN", gtin.slice(1));
   click("Загрузить из ЧЗ");
@@ -239,6 +251,9 @@ it("previews the canonical GTIN and only creates the product on save", async () 
         gtin14: gtin,
         name: card.name,
         chzProductGroupCode: 8,
+        chzProduction: { tnved: "0401201100" },
+        shelfLifeDays: 7,
+        chzCertificate: { kind: "CONFORMITY_DECLARATION", number: "D-17", date: "2024-02-29" },
         boxCapacity: null,
         palletBoxCapacity: null,
       }),
@@ -755,4 +770,136 @@ it("allows stopping after the current product without submitting the rest", asyn
   await act(async () => finish({ ...milk, name: card.name, gtin14: gtin }));
   expect(await screen.findByText("Создано товаров 1 из 2.")).toBeTruthy();
   expect(api.createProduct).toHaveBeenCalledTimes(1);
+});
+
+it("does not choose between permits, guess units or turn a short classification into a TN VED", () => {
+  const data = proposal(
+    {
+      gtin,
+      card: {
+        ...card,
+        group: 15,
+        isSet: false,
+        isKit: false,
+        composition: [],
+        categories: [],
+        detailedStatuses: [],
+        attributes: [
+          { name: "Срок годности", value: "12", unit: "мес" },
+          { name: "Объёмная доля этилового спирта", value: "4,7", unit: "%" },
+          { name: "ТН ВЭД ЕАЭС", value: "2203" },
+        ],
+      },
+    },
+    [{ code: 15, name: "Пиво", alias: "beer" }],
+    [],
+  );
+  expect(data.create).toMatchObject({
+    chzProduction: { alcoholVolume: "4.7" },
+    shelfLifeDays: null,
+  });
+  const mixed = proposal(
+    {
+      gtin,
+      card: {
+        ...card,
+        isSet: false,
+        isKit: false,
+        composition: [],
+        categories: [],
+        detailedStatuses: [],
+        attributes: [
+          { name: "ТН ВЭД ЕАЭС", value: "0401" },
+          { name: "ТН ВЭД ЕАЭС", value: "0401201100" },
+          { id: 23557, name: "Декларация о соответствии", value: "D-17:::2024-02-29" },
+          { id: 23561, name: "Сертификат соответствия", value: "C-10:::2024-02-29" },
+        ],
+      },
+    },
+    [{ code: 8, name: "Молоко", alias: "milk" }],
+    [],
+  );
+  expect(mixed.create).not.toHaveProperty("chzCertificate");
+  expect(mixed.create).not.toHaveProperty("chzProduction");
+});
+
+it("offers the permit type on update and only applies selected catalog details", async () => {
+  const existing = {
+    ...milk,
+    chzProduction: { tnved: "0401201100" },
+    chzCertificate: { kind: "CONFORMITY_DECLARATION" as const, number: "D-17", date: "2024-02-29" },
+  };
+  const api = await open([existing]);
+  api.updateProduct.mockResolvedValue(existing);
+  invoke.mockResolvedValue([
+    {
+      gtin: milk.gtin14,
+      card: {
+        ...card,
+        attributes: [
+          { id: 23561, name: "Сертификат соответствия", value: "D-17:::2024-02-29" },
+          { name: "Код ТНВЭД ЕАЭС", value: "0401209900" },
+          { name: "Срок годности", value: "17 дней" },
+        ],
+      },
+    },
+  ]);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Изменить товар «" + milk.name + "»" }),
+  );
+  click("Обновить из ЧЗ");
+  await screen.findByText("Луг");
+  const choice = screen.getByRole("checkbox", { name: /Разрешительный документ/ });
+  expect(choice.getAttribute("aria-checked") === "true").toBe(false);
+  expect(screen.getByText(/Декларация о соответствии.*→.*Сертификат соответствия/u)).toBeTruthy();
+  fireEvent.click(choice);
+  fireEvent.click(screen.getByRole("checkbox", { name: /Код ТН ВЭД ЕАЭС/ }));
+  click("Применить выбранное");
+  click("Сохранить");
+  await waitFor(() =>
+    expect(api.updateProduct.mock.calls[0]?.[2]).toMatchObject({
+      chzProduction: { tnved: "0401209900" },
+      shelfLifeDays: 10,
+      chzCertificate: { kind: "CONFORMITY_CERTIFICATE", number: "D-17", date: "2024-02-29" },
+    }),
+  );
+});
+
+it("uses structured GTIN details and never resurrects an expired, inactive or ambiguous permit from attributes", () => {
+  const permit = {
+    kind: "CONFORMITY_DECLARATION",
+    number: "D-17",
+    date: "2024-02-29",
+    dateTo: "2099-12-31",
+  };
+  const suggested = (permits: (typeof permit)[]) =>
+    proposal(
+      {
+        gtin,
+        card: {
+          ...card,
+          isSet: false,
+          isKit: false,
+          composition: [],
+          categories: [],
+          detailedStatuses: [],
+          tnved: "0401201100",
+          permits,
+          attributes: [
+            { id: 23557, name: "Декларация о соответствии", value: "D-17:::2024-02-29" },
+          ],
+        },
+      },
+      [{ code: 8, name: "Молоко", alias: "milk" }],
+      [],
+    ).create;
+  expect(suggested([permit])).toMatchObject({
+    chzProduction: { tnved: "0401201100" },
+    chzCertificate: { kind: permit.kind, number: permit.number, date: permit.date },
+  });
+  expect(suggested([permit])?.chzCertificate).not.toHaveProperty("dateTo");
+  expect(suggested([])).not.toHaveProperty("chzCertificate");
+  expect(suggested([{ ...permit, dateTo: "2024-12-31" }])).not.toHaveProperty("chzCertificate");
+  expect(suggested([{ ...permit, dateTo: "wrong" }])).not.toHaveProperty("chzCertificate");
+  expect(suggested([permit, { ...permit, number: "D-18" }])).not.toHaveProperty("chzCertificate");
 });

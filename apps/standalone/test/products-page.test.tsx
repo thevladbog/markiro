@@ -125,6 +125,40 @@ function pagerNav(): HTMLElement {
 }
 
 describe("office products", () => {
+  it("saves a certificate from the product drawer and clears it on explicit selection", async () => {
+    const chzCertificate = {
+      kind: "CONFORMITY_DECLARATION",
+      number: "ЕАЭС № 17",
+      date: "2024-02-29",
+    } as const;
+    const fake = session([MILK]);
+    fake.api.updateProduct.mockResolvedValue({ ...MILK, chzCertificate, rev: 66 });
+    renderOffice(fake, { initialPath: `/products?product=${MILK.id}` });
+    const dialog = await screen.findByRole("dialog", { name: /Молоко/ });
+    chooseText("Разрешительный документ", "Декларация о соответствии");
+    fireEvent.change(within(dialog).getByLabelText("Номер документа"), {
+      target: { value: "  ЕАЭС № 17  " },
+    });
+    fireEvent.change(within(dialog).getByLabelText("Дата документа"), {
+      target: { value: chzCertificate.date },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Сохранить" }));
+    await waitFor(() =>
+      expect(fake.api.updateProduct.mock.calls[0]?.[2]).toMatchObject({ chzCertificate }),
+    );
+    cleanup();
+    const existing = session([{ ...MILK, chzCertificate }]);
+    existing.api.updateProduct.mockResolvedValue({ ...MILK, rev: 66 });
+    renderOffice(existing, { initialPath: `/products?product=${MILK.id}` });
+    const reopened = await screen.findByRole("dialog", { name: /Молоко/ });
+    expect(within(reopened).getByDisplayValue(chzCertificate.number)).toBeTruthy();
+    chooseText("Разрешительный документ", "Не указывать");
+    fireEvent.click(within(reopened).getByRole("button", { name: "Сохранить" }));
+    await waitFor(() =>
+      expect(existing.api.updateProduct.mock.calls[0]?.[2]).toMatchObject({ chzCertificate: null }),
+    );
+  });
+
   it("opens the product found by global search and removes the selection when closed", async () => {
     renderOffice(session(), { initialPath: `/products?product=${MILK.id}` });
     const dialog = await screen.findByRole("dialog", {

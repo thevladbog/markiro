@@ -21,6 +21,7 @@ export function registryFilters(params: URLSearchParams): ChzDocumentFilters {
   const state = knownValue(DOCUMENT_STATES, params.get("state"));
   const environment = knownValue(ENVIRONMENTS, params.get("environment"));
   const query = params.get("q")?.trim();
+  const shiftId = params.get("shiftId");
   const from = params.get("from");
   const to = params.get("to");
   const page = Number(params.get("page"));
@@ -29,6 +30,7 @@ export function registryFilters(params: URLSearchParams): ChzDocumentFilters {
     ...(state === undefined ? {} : { state }),
     ...(environment === undefined ? {} : { environment }),
     ...(query ? { query } : {}),
+    ...(query && shiftId ? { shiftId } : {}),
     ...(from !== null && isCivilDate(from) ? { from } : {}),
     ...(to !== null && isCivilDate(to) ? { to } : {}),
     page: Number.isSafeInteger(page) && page >= 1 ? page : 1,

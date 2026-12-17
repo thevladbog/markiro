@@ -1,5 +1,8 @@
 {
   "cases": [
+    { "client": 10, "host": { "protocol": 10, "minProtocol": 1 }, "expected": "compatible" },
+    { "client": 9, "host": { "protocol": 10, "minProtocol": 1 }, "expected": "compatible" },
+    { "client": 10, "host": { "protocol": 9, "minProtocol": 1 }, "expected": "host_too_old" },
     { "client": 8, "host": { "protocol": 8, "minProtocol": 1 }, "expected": "compatible" },
     { "client": 7, "host": { "protocol": 8, "minProtocol": 1 }, "expected": "compatible" },
     { "client": 6, "host": { "protocol": 8, "minProtocol": 1 }, "expected": "compatible" },

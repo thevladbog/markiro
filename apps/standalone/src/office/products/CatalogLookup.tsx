@@ -17,7 +17,15 @@ import { catalogErrorText } from "../chz/connection.js";
 import { Contour } from "../chz/Contour.js";
 import { useChzAccess } from "../chz/access.js";
 import { useOfficeSession } from "../office-session.js";
-import { proposal, recipeLabel, type Proposal, type CatalogChange } from "./catalog-import.js";
+import {
+  detailKeys,
+  detailText,
+  type CatalogDetails,
+  proposal,
+  recipeLabel,
+  type Proposal,
+  type CatalogChange,
+} from "./catalog-import.js";
 import { encodePhoto } from "./photo-encode.js";
 import { usePhotoWritePending } from "./use-save-product-photo.js";
 import "./catalog-import.css";
@@ -29,6 +37,7 @@ interface LookupProps {
   products?: readonly OfficeProduct[];
   name: string;
   group: string;
+  details?: Record<keyof CatalogDetails, string>;
   recipe?: string;
   hasPhoto: boolean;
   submitting: boolean;
@@ -84,10 +93,12 @@ function Details({ card }: { card: ImportCard }) {
         <details>
           <summary>{t("office.catalogImport.details")}</summary>
           <dl className="nk-attributes">
-            {card.attributes.map(({ name, value }, index) => (
+            {card.attributes.map(({ name, value, unit }, index) => (
               <div key={index}>
                 <dt>{name}</dt>
-                <dd>{value}</dd>
+                <dd>
+                  {value} {unit}
+                </dd>
               </div>
             ))}
           </dl>
@@ -114,6 +125,7 @@ function Compare({
   const [useName, setName] = useState(!editing && !fields.name.trim());
   const [useGroup, setGroup] = useState(!editing && !fields.group);
   const [useRecipe, setRecipe] = useState(!editing && !fields.recipe);
+  const [selected, setSelected] = useState<Partial<Record<keyof CatalogDetails, boolean>>>({});
   const [usePhoto, setPhoto] = useState(!editing && !fields.hasPhoto);
   const url = card.photo;
   const photo = useQuery({
@@ -141,7 +153,22 @@ function Compare({
   if (selectGroup && useGroup) change.group = group.code;
   if (differentRecipe && useRecipe) change.recipe = recipe;
   if (photo.data && usePhoto) change.photo = photo.data;
-  const differences = differentName || selectGroup || differentRecipe || !!photo.data;
+  const sameGroup =
+    group && String(group.code) === (change.group ? String(change.group) : fields.group);
+  const choices =
+    fields.details && sameGroup
+      ? detailKeys.filter(
+          (key) =>
+            source.details[key] && detailText(source.details, key, t) !== fields.details?.[key],
+        )
+      : [];
+  const checked = (key: keyof CatalogDetails) =>
+    selected[key] ?? (!editing && !fields.details?.[key]);
+  for (const key of choices) {
+    if (checked(key)) change.details = { ...change.details, [key]: source.details[key] };
+  }
+  const differences =
+    choices.length > 0 || differentName || selectGroup || differentRecipe || !!photo.data;
   return (
     <>
       {!name && <small>{t("office.catalogImport.noName")}</small>}
@@ -168,6 +195,19 @@ function Compare({
             onCheckedChange={setGroup}
           />
         )}
+        {choices.map((key) => (
+          <Checkbox
+            key={key}
+            label={t(
+              key === "shelfLifeDays"
+                ? "office.products.fields.shelfLifeDays"
+                : "office.chzDirect." + key,
+            )}
+            hint={difference(fields.details?.[key], detailText(source.details, key, t))}
+            checked={checked(key)}
+            onCheckedChange={(value) => setSelected((prev) => ({ ...prev, [key]: value }))}
+          />
+        ))}
         {differentRecipe && (
           <Checkbox
             label={t("office.products.sets.composition")}

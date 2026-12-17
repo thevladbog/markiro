@@ -32,7 +32,47 @@ pub enum Kind {
     RemoveMembers,
 }
 
+/// Domestic production, unit codes. True API §4.1.4.1 and SUZ §4.4.11.1.
+/// Keep this list independent of ordering and aggregation support.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProductionFlow {
+    /// SUZ creates the introduction after processing the report.
+    Automatic,
+    Separate,
+    /// The group has a separate introduction but no local application form.
+    ExternalApplication,
+}
+
+pub fn production_flow(group: &str) -> Option<ProductionFlow> {
+    match group {
+        "beer" => Some(ProductionFlow::Automatic),
+        "chemistry" | "milk" | "softdrinks" | "nabeer" | "water" => Some(ProductionFlow::Separate),
+        "lp" | "shoes" | "perfumery" | "tires" | "electronics" | "bicycle" | "wheelchairs"
+        | "bio" | "antiseptic" | "petfood" | "seafood" | "meat" | "vetpharma" | "toys"
+        | "radio" | "titan" | "conserve" | "vegetableoil" | "opticfiber" | "books" | "grocery"
+        | "construction" | "fire" | "heater" | "cableraw" | "autofluids" | "polymer" | "sweets"
+        | "carparts" | "furslp" | "nicotindev" | "gadgets" | "frozen" | "fertilizers"
+        | "homeware" | "industrial" | "pyrotechnics" => Some(ProductionFlow::ExternalApplication),
+        _ => None,
+    }
+}
+
 impl Kind {
+    pub fn allowed_for_group(self, group: &str) -> bool {
+        match self {
+            Self::Application => matches!(
+                production_flow(group),
+                Some(ProductionFlow::Automatic | ProductionFlow::Separate)
+            ),
+            Self::Introduction => matches!(
+                production_flow(group),
+                Some(ProductionFlow::Separate | ProductionFlow::ExternalApplication)
+            ),
+            _ => true,
+        }
+    }
+
     pub fn api_type(self) -> &'static str {
         match self {
             Self::Application => "UTILISATION",
@@ -89,7 +129,33 @@ pub struct Code {
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ProductionDocument {
+    pub id: Uuid,
+    pub environment: Environment,
+    pub document_kind: String,
+    pub status: String,
+    pub matches_source: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub production_date: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Preview {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub restored_shift: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flow: Option<ProductionFlow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub certificate: Option<crate::ChzCertificate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub defaults: Option<crate::ChzProduction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shelf_life_days: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub documents: Vec<ProductionDocument>,
     pub digest: String,
     pub group: String,
     pub inn: String,
@@ -110,6 +176,11 @@ pub struct RestoreReview {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Reserve {
+    /// Local review evidence only. Neither field is part of the signed True API payload.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewed_application_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirmed_restored_date: Option<String>,
     pub id: Uuid,
     pub environment: Environment,
     pub source_kind: SourceKind,
@@ -119,6 +190,8 @@ pub struct Reserve {
     pub oms_id: Option<Uuid>,
     pub count: usize,
     pub payload_digest: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub production_date: Option<String>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -161,6 +234,8 @@ pub struct Attempt {
     pub document_kind: String,
     pub participant_inn: String,
     pub product_group: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub production_date: Option<String>,
     pub oms_id: Option<Uuid>,
     pub status: String,
     #[serde(skip_serializing_if = "Option::is_none")]

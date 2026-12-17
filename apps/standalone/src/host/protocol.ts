@@ -11,9 +11,10 @@ import { PAIRING_CODE_ALPHABET, PAIRING_CODE_LENGTH } from "./pairing-code.js";
  * plan РЕЖ part A (the shift modes), 5 since its part B (the duplicate print),
  * 6 since plan ТСД (the handheld on the host: pallet events, the box registry,
  * `handheld-host-v1`), 7 since plan 2b (several devices in one shift), 8
- * since handheld warehouse-pallet disassembly, and 9 since marked set assembly.
+ * since handheld warehouse-pallet disassembly, 9 since marked set assembly,
+ * 10 for CHZ production dates and product document fields.
  */
-export const PROTOCOL_VERSION = 9;
+export const PROTOCOL_VERSION = 10;
 /** Mirrors `markiro_proto::DEFAULT_PORT`. */
 export const DEFAULT_HOST_PORT = 45710;
 /** The host on this computer, when the app runs next to the service. */
@@ -806,6 +807,58 @@ export const productGroupSchema = z.object({
 });
 export type ProductGroup = z.infer<typeof productGroupSchema>;
 
+export const certificateKinds = [
+  "CONFORMITY_DECLARATION",
+  "CONFORMITY_CERTIFICATE",
+  "STATE_REGISTRATION_CERTIFICATE",
+] as const;
+export const chzCertificateSchema = z.strictObject({
+  kind: z.enum(certificateKinds),
+  number: z
+    .string()
+    .trim()
+    .min(1)
+    .max(255)
+    .refine((value) => ![...value].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)),
+  date: z.iso.date(),
+});
+
+export const chzProductionSchema = z.strictObject({
+  tnved: z
+    .string()
+    .regex(/^\d{10}$/u)
+    .optional(),
+  alcoholVolume: z
+    .string()
+    .regex(/^\d{1,2}(?:\.\d)?$/u)
+    .optional(),
+  kpp: z
+    .string()
+    .regex(/^\d{9}$/u)
+    .optional(),
+  fiasId: z
+    .guid()
+    .refine((value) => value !== "00000000-0000-0000-0000-000000000000")
+    .optional(),
+  wellNumber: chzCertificateSchema.shape.number.optional(),
+  licenceNumber: chzCertificateSchema.shape.number.optional(),
+  licenceDate: z.iso.date().optional(),
+});
+export type ChzProduction = z.infer<typeof chzProductionSchema>;
+
+// A newer host can add fields. Only known attributes may enter an office draft.
+export const chzCertificateResponseSchema = z.object(chzCertificateSchema.shape);
+export const chzProductionResponseSchema = z.object(chzProductionSchema.shape);
+
+export function productionValues(defaults?: ChzProduction | null) {
+  const values: Partial<Record<keyof ChzProduction, string>> = {};
+  for (const key of chzProductionSchema.keyof().options) {
+    const value = defaults?.[key];
+    if (value !== undefined) values[key] = value;
+  }
+  return values;
+}
+
 /**
  * A product's EGAIS code as the office sends it (plan ТОВ, the cloud's
  * `egaisCode`): 1 to 64 characters after trimming; only a product of ЧЗ
@@ -847,6 +900,8 @@ export const officeProductSchema = z.object({
   defaultPalletTemplateId: z.uuid().nullable(),
   defaultPalletSheetId: z.uuid().nullable().default(null),
   egaisCode: z.string().nullable().default(null),
+  chzCertificate: chzCertificateResponseSchema.nullable().optional(),
+  chzProduction: chzProductionResponseSchema.nullable().optional(),
   defaultCounterpartyId: z.uuid().nullable().default(null),
   photoChecksum: sha256HexSchema.nullable().default(null),
   /** The wizard's demo product (spec 2026-10-21): read-only, sent only when true. */
@@ -2124,6 +2179,8 @@ export const productCreateSchema = z
     defaultPalletTemplateId: z.uuid().nullable(),
     defaultPalletSheetId: z.uuid().nullable(),
     egaisCode: egaisCodeSchema.nullable(),
+    chzCertificate: chzCertificateSchema.nullable().optional(),
+    chzProduction: chzProductionSchema.nullable().optional(),
     defaultCounterpartyId: z.uuid().nullable(),
   })
   .strict();
@@ -2149,6 +2206,8 @@ export const productUpdateSchema = z
     defaultPalletTemplateId: z.uuid().nullable(),
     defaultPalletSheetId: z.uuid().nullable(),
     egaisCode: egaisCodeSchema.nullable(),
+    chzCertificate: chzCertificateSchema.nullable().optional(),
+    chzProduction: chzProductionSchema.nullable().optional(),
     defaultCounterpartyId: z.uuid().nullable(),
     archived: z.boolean(),
     expectedRev: z.number().int(),

@@ -609,8 +609,8 @@ describe("protocol 4: the shift modes (plan РЕЖ)", () => {
 
   it("advertises the current protocol and the station’s supported shift capabilities", () => {
     // Protocol 4 brought the modes, 5 the duplicate print, 6 the handheld on the host, 7 several devices in one shift,
-    // 8 warehouse-pallet disassembly, and 9 set assembly.
-    expect(PROTOCOL_VERSION).toBe(9);
+    // 8 warehouse-pallet disassembly, 9 set assembly, 10 the CHZ production fields.
+    expect(PROTOCOL_VERSION).toBe(10);
     expect(SHIFT_SUPPORTS).toStrictEqual({
       validation: "validation-v1",
       validationDmDuplicate: "validation-dm-duplicate-v1",
@@ -1920,6 +1920,27 @@ describe("catalog shapes", () => {
     const [stock] = request.templates ?? [];
     expect(stockTemplateSchema.safeParse({ ...stock, orgDefault: null }).success).toBe(false);
     expect(bootstrapRequestSchema.safeParse({ ...request, templates: null }).success).toBe(false);
+  });
+
+  it("ignores future CHZ attributes in product responses but refuses to write them", () => {
+    const product = officeProductSchema.parse(fixture("office-product.json"));
+    const create = productCreateSchema.parse(fixture("product-create.json"));
+    const update = productUpdateSchema.parse(fixture("product-update.json"));
+    const certificate = { kind: "CONFORMITY_DECLARATION", number: "D-1", date: "2024-02-29" };
+    const production = { tnved: "0401201100" };
+    const fields = {
+      chzCertificate: { ...certificate, futureField: true },
+      chzProduction: { ...production, futureField: 1 },
+    };
+    expect(officeProductSchema.parse({ ...product, ...fields })).toEqual({
+      ...product,
+      chzCertificate: certificate,
+      chzProduction: production,
+    });
+    for (const [field, value] of Object.entries(fields)) {
+      expect(productCreateSchema.safeParse({ ...create, [field]: value }).success).toBe(false);
+      expect(productUpdateSchema.safeParse({ ...update, [field]: value }).success).toBe(false);
+    }
   });
 
   it("read a draft product, and refuse an unknown status, a count that is no whole number or an id that is no UUID", () => {
@@ -3576,7 +3597,7 @@ describe("protocol 5: the duplicate print (plan РЕЖ, part B)", () => {
   const frozen = entered.snapshot.validationPrint;
 
   it("speaks protocol 5 with the domain's names", () => {
-    expect(PROTOCOL_VERSION).toBe(9);
+    expect(PROTOCOL_VERSION).toBe(10);
     expect(LABEL_VERIFICATIONS).toStrictEqual(["none", "required"]);
     expect(REPRINT_REASONS).toStrictEqual(["not_printed", "damaged", "lost"]);
     expect(UNIT_LABEL_EVENTS).toStrictEqual([
@@ -3976,7 +3997,7 @@ describe("protocol 6: the handheld on the host (plan ТСД-П)", () => {
   type Row = Record<string, unknown>;
 
   it("is the version of the current hello fixtures, and the future one stays ahead", () => {
-    expect(PROTOCOL_VERSION).toBe(9);
+    expect(PROTOCOL_VERSION).toBe(10);
     for (const name of ["hello.json", "hello-restored.json", "hello-replaced.json"]) {
       expect((fixture(name) as Row).protocol, name).toBe(PROTOCOL_VERSION);
     }

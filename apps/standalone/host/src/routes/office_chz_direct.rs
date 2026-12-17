@@ -2,8 +2,8 @@ use axum::{extract::State, Json};
 use markiro_proto::{
     chz_aggregation::{valid_document_id, valid_inn, Environment},
     chz_direct::{
-        valid_digest, Attempt, Code, Kind, Preview, Reserve, RestoreReview, Source, SourceKind,
-        Update,
+        production_flow, valid_digest, Attempt, Code, Kind, Preview, ProductionDocument, Reserve,
+        RestoreReview, Source, SourceKind, Update,
     },
     office_pallet_create::normalize_sscc,
 };
@@ -16,7 +16,7 @@ use crate::{
     auth::OfficeContext,
     clock::format_timestamp,
     db::begin_write,
-    error::{ApiError, ApiJson, ApiPath},
+    error::{ApiError, ApiJson, ApiPath, ApiQuery},
     server::AppState,
 };
 
@@ -75,7 +75,7 @@ async fn read_source(
         .ok_or_else(|| invalid("organization INN is missing"))?;
     let group = Option::<String>::filter(group, |value| {
         if kind == SourceKind::Shift {
-            value == "chemistry"
+            production_flow(value).is_some()
         } else {
             markiro_proto::chz_aggregation::supported_product_group(value)
         }
@@ -247,7 +247,74 @@ pub async fn preview(
         }
     }
 
+    // Defaults are editable up to signing. Never include these in the historical source digest.
+    let mut certificate = None;
+    let mut defaults = None;
+    let mut shelf_life_days = None;
+    let mut documents = Vec::new();
+    let mut flow = None;
+    if kind == SourceKind::Shift {
+        flow = production_flow(&source.group);
+        // A later catalog edit must never change the expiry printed on the shift's labels.
+        let (cert, production, days): (Option<String>,Option<String>,Option<u32>) = sqlx::query_as(
+            "SELECT p.chz_certificate, p.chz_production, json_extract(s.snapshot, '$.product.shelfLifeDays')
+             FROM shifts s LEFT JOIN products p ON p.id=s.product_id AND p.gtin14=?
+                AND p.chz_group_code=(SELECT code FROM chz_product_groups WHERE alias=?)
+             WHERE s.id=?",
+        )
+        .bind(&source.gtin)
+        .bind(&source.group)
+        .bind(id.to_string())
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(ApiError::internal)?;
+        shelf_life_days = days;
+        defaults = production
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(ApiError::internal)?;
+        certificate = cert
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(ApiError::internal)?;
+        let rows: Vec<(String,String,String,String,bool,Option<String>)>=sqlx::query_as(
+            "SELECT id,environment,document_kind,status,source_digest IS ?,reported_production_date FROM (
+                SELECT *,ROW_NUMBER() OVER (PARTITION BY environment, document_kind ORDER BY created_at DESC,rowid DESC) AS position
+                FROM chz_direct_attempts WHERE source_kind='shift' AND source_id=? AND participant_inn=? AND product_group=?
+             ) WHERE position=1"
+        ).bind(&digest).bind(id.to_string()).bind(&source.inn).bind(&source.group)
+          .fetch_all(&mut *tx).await.map_err(ApiError::internal)?;
+        for (doc, env, document_kind, status, matches_source, production_date) in rows {
+            documents.push(ProductionDocument {
+                id: Uuid::parse_str(&doc).map_err(ApiError::internal)?,
+                environment: serde_json::from_value(json!(env)).map_err(ApiError::internal)?,
+                document_kind,
+                status,
+                matches_source,
+                production_date,
+            });
+        }
+    }
+    let group_name = if flow.is_some() {
+        sqlx::query_scalar("SELECT name FROM chz_product_groups WHERE alias=?")
+            .bind(&source.group)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(ApiError::internal)?
+    } else {
+        None
+    };
+    let restored_shift = kind == SourceKind::Shift && is_restored_shift(&mut tx, id).await?;
     Ok(Json(Preview {
+        restored_shift,
+        group_name,
+        defaults,
+        shelf_life_days,
+        certificate,
+        documents,
+        flow,
         digest,
         group: source.group,
         inn: source.inn,
@@ -258,14 +325,94 @@ pub async fn preview(
     }))
 }
 
+#[derive(serde::Deserialize)]
+pub struct SourceQuery {
+    production: Option<u8>,
+}
+
 pub async fn source(
     State(state): State<AppState>,
     context: OfficeContext,
     ApiPath((kind, id)): ApiPath<(SourceKind, Uuid)>,
+    ApiQuery(query): ApiQuery<SourceQuery>,
 ) -> Result<Json<Source>, ApiError> {
     context.require_admin()?;
     let mut tx = state.pool.begin().await.map_err(ApiError::internal)?;
-    Ok(Json(read_source(&mut tx, kind, id).await?))
+    let source = read_source(&mut tx, kind, id).await?;
+    // A previous office builds the chemistry attributes for every group.
+    if kind == SourceKind::Shift && source.group != "chemistry" && query.production != Some(2) {
+        return Err(ApiError::conflict(
+            "chz_production_group",
+            "update office to report this group",
+        ));
+    }
+    Ok(Json(source))
+}
+
+async fn is_restored_shift(db: &mut SqliteConnection, id: Uuid) -> Result<bool, ApiError> {
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM chz_direct_restored_shifts WHERE shift_id=?)")
+        .bind(id.to_string())
+        .fetch_one(db)
+        .await
+        .map_err(ApiError::internal)
+}
+
+// An application can finish in another office while an introduction is open.
+// Its id and reported date are immutable. Recheck under the reservation's writer
+// lock, independently of the shift digest (which deliberately excludes documents).
+async fn check_introduction_review(
+    db: &mut SqliteConnection,
+    source: &Source,
+    request: &Reserve,
+) -> Result<(), ApiError> {
+    let reports: Vec<(String, Option<String>, bool)> = sqlx::query_as(
+        "SELECT id,reported_production_date,source_digest IS ? FROM chz_direct_attempts
+         WHERE source_kind='shift' AND source_id=? AND environment=?
+           AND participant_inn=? AND product_group=? AND document_kind='UTILISATION'
+           AND status IN ('CHECKED_OK','ACCEPTED','SUCCESS') LIMIT 2",
+    )
+    .bind(&request.digest)
+    .bind(request.source_id.to_string())
+    .bind(request.environment.as_str())
+    .bind(&source.inn)
+    .bind(&source.group)
+    .fetch_all(&mut *db)
+    .await
+    .map_err(ApiError::internal)?;
+    let changed =
+        || ApiError::conflict("chz_application_changed", "review the current application");
+    let (accepted, reported) = match reports.as_slice() {
+        [] => (None, None),
+        [(id, date, true)] => (Some(id.as_str()), date.as_deref()),
+        _ => return Err(changed()),
+    };
+    if request.production_date.is_some() {
+        if request
+            .reviewed_application_id
+            .map(|id| id.to_string())
+            .as_deref()
+            != accepted
+        {
+            return Err(changed());
+        }
+    } else if reported.is_some_and(|date| date != source.production_date) {
+        // Protocol 9 always signs the frozen shift date.
+        return Err(ApiError::conflict(
+            "chz_production_date_required",
+            "update the office and review the reported production date",
+        ));
+    }
+    if reported.is_none()
+        && is_restored_shift(db, request.source_id).await?
+        && (request.production_date.is_none()
+            || request.confirmed_restored_date != request.production_date)
+    {
+        return Err(ApiError::conflict(
+            "chz_restore_date_required",
+            "confirm the production date against SUZ after restore",
+        ));
+    }
+    Ok(())
 }
 
 pub async fn reserve(
@@ -287,6 +434,31 @@ pub async fn reserve(
     context.require_admin_in(&mut tx).await?;
     crate::license::gate::require_chz(&state, &mut tx).await?;
     let source = read_source(&mut tx, request.source_kind, request.source_id).await?;
+    if let Some(value) = request.production_date.as_deref() {
+        let today = (state.clock.now() + time::Duration::hours(3)).date();
+        let date =
+            crate::shifts::civil_date(value).ok_or_else(|| invalid("invalid production date"))?;
+        if request.source_kind != SourceKind::Shift
+            || match request.kind {
+                Kind::Application => date > today,
+                Kind::Introduction => {
+                    date > today.saturating_add(time::Duration::days(1))
+                        || (date.year(), date.month(), date.day())
+                            < (today.year() - 20, today.month(), today.day())
+                }
+                _ => true,
+            }
+        {
+            return Err(invalid("production date outside permitted range"));
+        }
+    }
+    if !request.kind.allowed_for_group(&source.group)
+        || (request.source_kind == SourceKind::Shift && request.count != source.codes.len())
+    {
+        return Err(invalid(
+            "document does not match the product group or code count",
+        ));
+    }
     if restore_required(
         &mut tx,
         request.source_kind,
@@ -303,6 +475,9 @@ pub async fn reserve(
     }
     if source.digest().map_err(ApiError::internal)? != request.digest {
         return Err(invalid("source changed after review"));
+    }
+    if request.kind == Kind::Introduction {
+        check_introduction_review(&mut tx, &source, &request).await?;
     }
     let conflict: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM chz_direct_attempts
@@ -325,13 +500,13 @@ pub async fn reserve(
     let at = format_timestamp(state.clock.now());
     sqlx::query(
         "INSERT INTO chz_direct_attempts (id,environment,source_kind,source_id,shift_id,document_kind,
-          participant_inn,product_group,oms_id,status,created_at,updated_at,count,source_digest,payload_digest,source_epoch,post_started,sender_device_id)
-         VALUES (?,?,?,?,?,?,?,?,?,'reserved',?,?,?,?,?,?,0,?)",
+          participant_inn,product_group,oms_id,status,created_at,updated_at,count,source_digest,payload_digest,source_epoch,post_started,sender_device_id,reported_production_date)
+         VALUES (?,?,?,?,?,?,?,?,?,'reserved',?,?,?,?,?,?,0,?,?)",
     ).bind(request.id.to_string()).bind(request.environment.as_str()).bind(request.source_kind.as_str())
         .bind(request.source_id.to_string()).bind(source.shift_id.to_string()).bind(request.kind.api_type())
         .bind(source.inn).bind(source.group).bind(request.oms_id.map(|id| id.to_string()))
         .bind(&at).bind(&at).bind(request.count as i64)
-        .bind(&request.digest).bind(&request.payload_digest).bind(source.epoch).bind(&context.device_id)
+        .bind(&request.digest).bind(&request.payload_digest).bind(source.epoch).bind(&context.device_id).bind(request.production_date)
         .execute(&mut *tx).await.map_err(ApiError::internal)?;
     log(&mut tx, &context, &at, request.id, "reserved").await?;
     let attempt = read_attempt(&mut tx, request.id).await?;
@@ -352,6 +527,7 @@ struct Stored {
     status: String,
     source_epoch: Option<String>,
     payload_digest: Option<String>,
+    reported_production_date: Option<String>,
     sender_device_name: Option<String>,
     external_id: Option<String>,
     created_at: String,
@@ -380,6 +556,7 @@ async fn read_attempt(db: &mut SqliteConnection, id: Uuid) -> Result<Attempt, Ap
         document_kind: row.document_kind,
         participant_inn: row.participant_inn,
         product_group: row.product_group,
+        production_date: row.reported_production_date,
         oms_id: row.oms_id.as_deref().map(uuid).transpose()?,
         status: row.status,
         source_epoch: row.source_epoch,

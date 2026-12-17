@@ -10,8 +10,8 @@
 use axum::extract::State;
 use axum::Json;
 use markiro_proto::{
-    OfficeProduct, ProductCreate, ProductGroup, ProductUpdate, SetItem, TemplatePurpose,
-    MAX_SET_ITEMS,
+    ChzCertificate, ChzProduction, OfficeProduct, ProductCreate, ProductGroup, ProductUpdate,
+    SetItem, TemplatePurpose, MAX_SET_ITEMS,
 };
 use serde_json::json;
 use sqlx::SqliteConnection;
@@ -22,6 +22,72 @@ use crate::db::{begin_write, commit_with_revision, next_revision};
 use crate::error::{ApiError, ApiJson, ApiPath};
 use crate::server::AppState;
 use crate::validate;
+
+fn production(
+    value: Option<ChzProduction>,
+    group: Option<u32>,
+    now: time::OffsetDateTime,
+) -> Result<Option<ChzProduction>, ApiError> {
+    let Some(doc) = value else {
+        return Ok(None);
+    };
+    let digits = |v: &str, n| v.len() == n && v.bytes().all(|c| c.is_ascii_digit());
+    let place = matches!(group, Some(15 | 22 | 23));
+    let water = [&doc.well_number, &doc.licence_number, &doc.licence_date];
+    let valid_water = water.iter().all(|v| v.is_none())
+        || (group == Some(13)
+            && water.iter().all(|v| {
+                v.as_deref().is_some_and(|s| {
+                    (1..=255).contains(&s.trim().chars().count())
+                        && !s.chars().any(char::is_control)
+                })
+            })
+            && doc.licence_date.as_deref().is_some_and(|v| {
+                v >= "1900-01-01"
+                    && crate::shifts::civil_date(v)
+                        .is_some_and(|date| date <= (now + time::Duration::hours(3)).date())
+            }));
+    if group.is_none()
+        || doc
+            .tnved
+            .as_deref()
+            .is_some_and(|v| group == Some(15) || !digits(v, 10))
+        || doc.alcohol_volume.as_deref().is_some_and(|v| {
+            !matches!(group, Some(15 | 35)) || !markiro_proto::valid_alcohol_volume(v)
+        })
+        || doc.kpp.as_deref().is_some_and(|v| !place || !digits(v, 9))
+        || doc.fias_id.as_deref().is_some_and(|v| {
+            !place || v.len() != 36 || !uuid::Uuid::parse_str(v).is_ok_and(|id| !id.is_nil())
+        })
+        || !valid_water
+    {
+        return Err(ApiError::validation(
+            "chzProduction",
+            "invalid production defaults for this product group",
+        ));
+    }
+    Ok((doc != ChzProduction::default()).then_some(doc))
+}
+
+fn certificate(
+    value: Option<ChzCertificate>,
+    now: time::OffsetDateTime,
+) -> Result<Option<ChzCertificate>, ApiError> {
+    let Some(mut doc) = value else {
+        return Ok(None);
+    };
+    if !doc.valid_fields()
+        || !crate::shifts::civil_date(&doc.date)
+            .is_some_and(|date| date <= (now + time::Duration::hours(3)).date())
+    {
+        return Err(ApiError::validation(
+            "chzCertificate",
+            "invalid certificate kind, number or date",
+        ));
+    }
+    doc.number = doc.number.trim().to_owned();
+    Ok(Some(doc))
+}
 
 /// `GET /v1/office/product-groups`: every group, by code.
 pub async fn list_product_groups(
@@ -42,7 +108,7 @@ pub async fn list_product_groups(
 
 const SELECT: &str = "SELECT p.id, p.gtin14, p.name, p.print_name, p.chz_group_code, \
      p.box_capacity, p.pallet_box_capacity, p.shelf_life_days, p.default_box_template_id, \
-     p.default_pallet_template_id, p.default_pallet_sheet_id, p.egais_code, \
+     p.default_pallet_template_id, p.default_pallet_sheet_id, p.egais_code, p.chz_certificate, p.chz_production, \
      p.default_counterparty_id, \
      (SELECT ph.checksum FROM product_photos ph WHERE ph.product_id = p.id) AS photo_checksum, \
      p.demo, p.archived, p.status, p.rev, p.set_items FROM products p";
@@ -61,6 +127,8 @@ struct ProductRow {
     default_pallet_template_id: Option<String>,
     default_pallet_sheet_id: Option<String>,
     egais_code: Option<String>,
+    chz_certificate: Option<String>,
+    chz_production: Option<String>,
     default_counterparty_id: Option<String>,
     photo_checksum: Option<String>,
     demo: bool,
@@ -85,6 +153,18 @@ fn record(row: ProductRow) -> Result<OfficeProduct, ApiError> {
         default_pallet_template_id: row.default_pallet_template_id,
         default_pallet_sheet_id: row.default_pallet_sheet_id,
         egais_code: row.egais_code,
+        chz_production: row
+            .chz_production
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(ApiError::internal)?,
+        chz_certificate: row
+            .chz_certificate
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(ApiError::internal)?,
         default_counterparty_id: row.default_counterparty_id,
         photo_checksum: row.photo_checksum,
         demo: row.demo,
@@ -427,6 +507,12 @@ pub async fn create_product(
 ) -> Result<Json<OfficeProduct>, ApiError> {
     context.require_catalog()?;
     let mut fields = Sent::from(&create).validate()?;
+    let chz_production = production(
+        create.chz_production.clone(),
+        fields.chz_product_group_code,
+        state.now(),
+    )?;
+    let chz_certificate = certificate(create.chz_certificate.clone(), state.now())?;
     let egais_code = effective_egais_code(&fields, None)?;
     let default_counterparty_id = fields.default_counterparty_id.clone().flatten();
     let at = state.timestamp();
@@ -454,9 +540,9 @@ pub async fn create_product(
     sqlx::query(
         "INSERT INTO products (id, gtin14, name, print_name, chz_group_code, box_capacity, \
          pallet_box_capacity, shelf_life_days, default_box_template_id, \
-         default_pallet_template_id, default_pallet_sheet_id, egais_code, \
+         default_pallet_template_id, default_pallet_sheet_id, egais_code, chz_certificate, chz_production, \
          default_counterparty_id, archived, rev, set_items) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)",
     )
     .bind(&id)
     .bind(&fields.gtin14)
@@ -475,6 +561,14 @@ pub async fn create_product(
             .and_then(Option::as_deref),
     )
     .bind(&egais_code)
+    .bind(
+        chz_certificate
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(ApiError::internal)?,
+    )
+    .bind(chz_production.as_ref().map(serde_json::to_string).transpose().map_err(ApiError::internal)?)
     .bind(&default_counterparty_id)
     .bind(rev)
     .bind(
@@ -496,17 +590,26 @@ pub async fn create_product(
             target_type: Some("product"),
             target_id: Some(&id),
             outcome: Outcome::Ok,
-            details: if let Some(items) = set_items {
-                json!({ "gtin14": fields.gtin14, "name": fields.name, "setItems": items })
-            } else if egais_code.is_some() || default_counterparty_id.is_some() {
-                json!({
-                    "gtin14": fields.gtin14,
-                    "name": fields.name,
-                    "egaisCode": egais_code,
-                    "defaultCounterpartyId": default_counterparty_id,
-                })
-            } else {
-                json!({ "gtin14": fields.gtin14, "name": fields.name })
+            details: {
+                let mut details = if let Some(items) = set_items {
+                    json!({ "gtin14": fields.gtin14, "name": fields.name, "setItems": items })
+                } else if egais_code.is_some() || default_counterparty_id.is_some() {
+                    json!({
+                        "gtin14": fields.gtin14,
+                        "name": fields.name,
+                        "egaisCode": egais_code,
+                        "defaultCounterpartyId": default_counterparty_id,
+                    })
+                } else {
+                    json!({ "gtin14": fields.gtin14, "name": fields.name })
+                };
+                if let Some(doc) = &chz_production {
+                    details["chzProduction"] = json!(doc);
+                }
+                if let Some(doc) = &chz_certificate {
+                    details["chzCertificate"] = json!(doc);
+                }
+                details
             },
         },
     )
@@ -587,6 +690,18 @@ pub async fn update_product(
         .default_pallet_sheet_id
         .clone()
         .unwrap_or_else(|| current.default_pallet_sheet_id.clone());
+    let same_identity = fields.gtin14 == current.gtin14
+        && fields.chz_product_group_code == current.chz_product_group_code;
+    let chz_production = match update.chz_production {
+        Some(doc) => production(doc, fields.chz_product_group_code, state.now())?,
+        None if same_identity => current.chz_production.clone(),
+        None => None,
+    };
+    let chz_certificate = match update.chz_certificate {
+        Some(doc) => certificate(doc, state.now())?,
+        None if same_identity => current.chz_certificate.clone(),
+        None => None,
+    };
     let egais_code = effective_egais_code(&fields, current.egais_code.as_deref())?;
     let default_counterparty_id = fields
         .default_counterparty_id
@@ -643,6 +758,16 @@ pub async fn update_product(
         ),
         ("egaisCode", json!(current.egais_code), json!(egais_code)),
         (
+            "chzProduction",
+            json!(current.chz_production),
+            json!(chz_production),
+        ),
+        (
+            "chzCertificate",
+            json!(current.chz_certificate),
+            json!(chz_certificate),
+        ),
+        (
             "defaultCounterpartyId",
             json!(current.default_counterparty_id),
             json!(default_counterparty_id),
@@ -659,7 +784,7 @@ pub async fn update_product(
         "UPDATE products SET gtin14 = ?, name = ?, print_name = ?, chz_group_code = ?, \
          box_capacity = ?, pallet_box_capacity = ?, shelf_life_days = ?, \
          default_box_template_id = ?, default_pallet_template_id = ?, \
-         default_pallet_sheet_id = ?, egais_code = ?, default_counterparty_id = ?, \
+         default_pallet_sheet_id = ?, egais_code = ?, chz_certificate = ?, chz_production = ?, default_counterparty_id = ?, \
          archived = ?, rev = ?, set_items = ? WHERE id = ?",
     )
     .bind(&fields.gtin14)
@@ -673,6 +798,8 @@ pub async fn update_product(
     .bind(&fields.default_pallet_template_id)
     .bind(&default_pallet_sheet_id)
     .bind(&egais_code)
+    .bind(chz_certificate.as_ref().map(serde_json::to_string).transpose().map_err(ApiError::internal)?)
+    .bind(chz_production.as_ref().map(serde_json::to_string).transpose().map_err(ApiError::internal)?)
     .bind(&default_counterparty_id)
     .bind(update.archived)
     .bind(rev)

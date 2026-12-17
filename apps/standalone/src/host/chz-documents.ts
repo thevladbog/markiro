@@ -28,6 +28,7 @@ export interface ChzDocumentFilters {
   environment?: z.infer<typeof chzEnvironmentSchema>;
   state?: z.infer<typeof documentState>;
   query?: string;
+  shiftId?: string;
   from?: string;
   to?: string;
   page?: number;

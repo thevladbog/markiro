@@ -295,6 +295,8 @@ export interface ProductInput {
   defaultPalletSheetId: string | null;
   /** The EGAIS code (plan ТОВ): only for ЧЗ group 15, `null` otherwise. */
   egaisCode: string | null;
+  chzCertificate?: ProductCreate["chzCertificate"];
+  chzProduction?: ProductCreate["chzProduction"];
   /** The counterparty the shift dialog offers (plan ТОВ). */
   defaultCounterpartyId: string | null;
 }
@@ -314,6 +316,8 @@ export function productCreate(product: ProductInput): ProductCreate {
     defaultPalletTemplateId: product.defaultPalletTemplateId,
     defaultPalletSheetId: product.defaultPalletSheetId,
     egaisCode: product.egaisCode,
+    ...(product.chzCertificate === undefined ? {} : { chzCertificate: product.chzCertificate }),
+    ...(product.chzProduction === undefined ? {} : { chzProduction: product.chzProduction }),
     defaultCounterpartyId: product.defaultCounterpartyId,
   };
 }
@@ -340,6 +344,8 @@ export function productUpdate(
     defaultPalletTemplateId: product.defaultPalletTemplateId,
     defaultPalletSheetId: product.defaultPalletSheetId,
     egaisCode: product.egaisCode,
+    ...(product.chzCertificate === undefined ? {} : { chzCertificate: product.chzCertificate }),
+    ...(product.chzProduction === undefined ? {} : { chzProduction: product.chzProduction }),
     defaultCounterpartyId: product.defaultCounterpartyId,
     archived,
     expectedRev,

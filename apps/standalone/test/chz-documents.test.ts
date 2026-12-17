@@ -135,6 +135,18 @@ describe("registry URL state", () => {
   });
 });
 
+it("ignores future fields in the product defaults of a production preview", () => {
+  const certificate = { kind: "CONFORMITY_DECLARATION", number: "D-1", date: "2024-02-29" };
+  const defaults = { tnved: "0401201100" };
+  expect(
+    chzDirectPreview.parse({
+      ...directFixture.preview,
+      certificate: { ...certificate, futureField: 1 },
+      defaults: { ...defaults, futureField: true },
+    }),
+  ).toEqual({ ...directFixture.preview, certificate, defaults });
+});
+
 it("shares preview and production document shapes with the Rust protocol", () => {
   expect(chzDirectPreview.parse(directFixture.preview)).toEqual(directFixture.preview);
   expect(chzDirectAttempt.parse(directFixture.attempt)).toEqual(directFixture.attempt);
@@ -178,6 +190,9 @@ it("pins the native direct-document wire contract in the shared fixture", () => 
     omsId: z.uuid().nullable(),
     count: z.number().int().positive(),
     payloadDigest: sha256,
+    productionDate: z.iso.date().optional(),
+    reviewedApplicationId: z.uuid().optional(),
+    confirmedRestoredDate: z.iso.date().optional(),
   });
   const update = z.discriminatedUnion("state", [
     z.strictObject({

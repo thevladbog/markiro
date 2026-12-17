@@ -1,7 +1,15 @@
 import { gtinMatchesPrefix, isEgaisApplicable } from "@markiro/domain";
 import { z } from "zod";
 
-import type { CounterpartyRecord, OfficeProduct } from "../../host/protocol.js";
+import { civilToday } from "../../lib/civil-date.js";
+import {
+  chzCertificateSchema,
+  chzProductionSchema,
+  type ChzProduction,
+  productionValues,
+  type CounterpartyRecord,
+  type OfficeProduct,
+} from "../../host/protocol.js";
 import type { ProductInput } from "../../host/requests.js";
 import {
   boxCapacityRule,
@@ -39,6 +47,12 @@ export const productFieldsSchema = z
     defaultPalletTemplateId: z.string(),
     defaultPalletSheetId: z.string(),
     egaisCode: z.string(),
+    certificateKind: z.string(),
+    certificateNumber: z.string(),
+    certificateDate: z.string(),
+    hadCertificate: z.boolean(),
+    production: z.partialRecord(chzProductionSchema.keyof(), z.string()),
+    hadProduction: z.boolean(),
     defaultCounterpartyId: z.string(),
     archived: z.boolean(),
   })
@@ -55,6 +69,42 @@ export const productFieldsSchema = z
         }
       }
     }
+    const { certificate, keys } = documentFields(values.chzProductGroupCode);
+    const defaults = productionDefaults(values.production, keys);
+    for (const key of keys) {
+      const value = defaults[key];
+      const water = key === "wellNumber" || key === "licenceNumber" || key === "licenceDate";
+      if (
+        !value &&
+        !(water && (defaults.wellNumber || defaults.licenceNumber || defaults.licenceDate))
+      )
+        continue;
+      if (
+        !value ||
+        !chzProductionSchema.shape[key].safeParse(value).success ||
+        (key === "licenceDate" && !validDocumentDate("STATE_REGISTRATION_CERTIFICATE", value))
+      ) {
+        context.addIssue({
+          code: "custom",
+          path: ["production", key],
+          message: "office.chzDirect." + productionErrors[key],
+        });
+      }
+    }
+    if (certificate && values.certificateKind) {
+      if (!chzCertificateSchema.shape.number.safeParse(values.certificateNumber).success)
+        context.addIssue({
+          code: "custom",
+          path: ["certificateNumber"],
+          message: "office.chzDirect.invalidNumber",
+        });
+      if (!validDocumentDate(values.certificateKind, values.certificateDate))
+        context.addIssue({
+          code: "custom",
+          path: ["certificateDate"],
+          message: "office.chzDirect.invalidDate",
+        });
+    }
     if (!showsEgais(values.chzProductGroupCode)) return;
     const checked = egaisCodeRule.safeParse(values.egaisCode);
     if (checked.success) return;
@@ -62,6 +112,48 @@ export const productFieldsSchema = z
       context.addIssue({ code: "custom", path: ["egaisCode"], message: issue.message });
     }
   });
+const productionErrors = {
+  tnved: "invalidTnved",
+  alcoholVolume: "invalidVolume",
+  kpp: "invalidKpp",
+  fiasId: "invalidId",
+  wellNumber: "invalidNumber",
+  licenceNumber: "invalidNumber",
+  licenceDate: "invalidDate",
+};
+
+// Codes in chz_product_groups for production_flow (proto/src/chz_direct.rs).
+// Unknown groups must not inherit another category's form.
+const productionGroups = new Set([
+  1, 2, 4, 5, 6, 8, 9, 10, 13, 15, 17, 19, 20, 21, 22, 23, 25, 26, 27, 28, 31, 32, 33, 34, 35, 36,
+  37, 39, 40, 41, 42, 43, 44, 45, 48, 49, 50, 51, 52, 53, 54, 57, 59,
+]);
+export function documentFields(code: string) {
+  const keys: (keyof ChzProduction)[] = [];
+  const supported = productionGroups.has(Number(code));
+  if (supported && code !== "15") keys.push("tnved");
+  if (code === "15" || code === "35") keys.push("alcoholVolume");
+  if (["15", "22", "23"].includes(code)) keys.push("kpp", "fiasId");
+  if (code === "13") keys.push("wellNumber", "licenceNumber", "licenceDate");
+  return { keys, certificate: supported && !["15", "17", "26"].includes(code) };
+}
+
+function productionDefaults(values: ChzProduction, keys: (keyof ChzProduction)[]): ChzProduction {
+  const result: ChzProduction = {};
+  for (const key of keys) {
+    const value = values[key]?.trim();
+    if (value) result[key] = key === "alcoholVolume" ? value.replace(",", ".") : value;
+  }
+  return result;
+}
+
+export function validDocumentDate(kind: string, date: string) {
+  return (
+    chzCertificateSchema.shape.date.safeParse(date).success &&
+    date >= (kind === "STATE_REGISTRATION_CERTIFICATE" ? "1900-01-01" : "2000-01-01") &&
+    date <= civilToday("Europe/Moscow", new Date())
+  );
+}
 export type ProductFields = z.input<typeof productFieldsSchema>;
 
 /** The host names a product's fields as the form does (`routes/products.rs`). */
@@ -74,6 +166,8 @@ export const PRODUCT_FIELDS = {
   palletBoxCapacity: "palletBoxCapacity",
   shelfLifeDays: "shelfLifeDays",
   egaisCode: "egaisCode",
+  chzCertificate: "certificateKind",
+  chzProduction: "chzProductGroupCode",
   defaultCounterpartyId: "defaultCounterpartyId",
 } as const;
 
@@ -129,6 +223,12 @@ export function productFields(product: OfficeProduct | null): ProductFields {
     defaultPalletTemplateId: product?.defaultPalletTemplateId ?? "",
     defaultPalletSheetId: product?.defaultPalletSheetId ?? "",
     egaisCode: product?.egaisCode ?? "",
+    certificateKind: product?.chzCertificate?.kind ?? "",
+    certificateNumber: product?.chzCertificate?.number ?? "",
+    certificateDate: product?.chzCertificate?.date ?? "",
+    hadCertificate: product?.chzCertificate != null,
+    production: productionValues(product?.chzProduction),
+    hadProduction: product?.chzProduction != null,
     defaultCounterpartyId: product?.defaultCounterpartyId ?? "",
     archived: product?.archived ?? false,
   };
@@ -149,7 +249,25 @@ export function storedGtin14(gtin: string): string {
  * as its 14 digits, `null` for a field left blank.
  */
 export function toProductInput(values: ProductFields): ProductInput {
+  const { keys, certificate } = documentFields(values.chzProductGroupCode);
+  const production = productionDefaults(values.production, keys);
   return {
+    ...(Object.keys(production).length
+      ? { chzProduction: production }
+      : values.hadProduction
+        ? { chzProduction: null }
+        : {}),
+    ...(certificate && values.certificateKind
+      ? {
+          chzCertificate: chzCertificateSchema.parse({
+            kind: values.certificateKind,
+            number: values.certificateNumber,
+            date: values.certificateDate,
+          }),
+        }
+      : values.hadCertificate
+        ? { chzCertificate: null }
+        : {}),
     gtin14: values.archived ? storedGtin14(values.gtin14) : toGtin14(values.gtin14),
     name: values.name.trim(),
     printName: toOptionalText(values.printName),

@@ -321,6 +321,9 @@ it("lets the admin release an unsent reservation from the shift while exchange i
   const card = await screen.findByRole("dialog", { name: `Смена ${shift.number}` });
   await within(card).findByRole("link", { name: "Лицензия" });
   expect(within(card).queryByRole("button", { name: "Агрегация в Честном знаке" })).toBeNull();
+  expect(within(card).queryByRole("button", { name: "Ввод в оборот" })).toBeNull();
+  expect(within(card).queryByRole("button", { name: "Запустить проверку" })).toBeNull();
+  expect(within(card).getByRole("button", { name: "Документы ЧЗ по смене" })).toBeTruthy();
   fireEvent.click(within(card).getByRole("button", { name: "Резервы агрегации" }));
   fireEvent.click(await screen.findByRole("button", { name: "Снять резерв отправки" }));
   await waitFor(() =>

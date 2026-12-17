@@ -101,6 +101,7 @@ export function ChzDocumentsPage() {
     setParams(
       (current) => {
         const next = new URLSearchParams(current);
+        if (key === "q") next.delete("shiftId");
         if (value) next.set(key, value);
         else next.delete(key);
         if (key !== "page") next.delete("page");

@@ -1247,3 +1247,61 @@ async fn the_update_audits_the_egais_code_and_the_counterparty() {
         (json!("0150320000007654321"), north["id"].clone())
     );
 }
+
+#[tokio::test]
+async fn product_certificate_is_validated_preserved_for_old_offices_and_explicitly_clearable() {
+    let a = admin().await;
+    let mut body = milk();
+    let cert = json!({"kind":"CONFORMITY_DECLARATION","number":"ЕАЭС № 17","date":"2024-02-29"});
+    let production = json!({"tnved":"0401201100"});
+    body["chzProduction"] = production.clone();
+    body["chzCertificate"] = cert.clone();
+    body["chzCertificate"]["number"] = json!("  ЕАЭС № 17  ");
+    let saved = create(&a, body).await;
+    assert_eq!(saved["chzCertificate"], cert);
+    let mut old = full(&saved, saved["rev"].as_i64().unwrap());
+    assert_eq!(saved["chzProduction"], production);
+    old.as_object_mut().unwrap().remove("chzProduction");
+    old.as_object_mut().unwrap().remove("chzCertificate");
+    old["name"] = json!("Новое название");
+    let (status, next) = a.call("PUT", &path(&saved), Some(old)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(next["chzCertificate"], cert);
+    let mut update = full(&next, next["rev"].as_i64().unwrap());
+    for (field, invalid) in [
+        ("kind", "UNKNOWN"),
+        ("number", "  "),
+        ("number", "A\nB"),
+        ("date", "2025-02-29"),
+    ] {
+        let mut bad = update.clone();
+        bad["chzCertificate"][field] = json!(invalid);
+        assert!(a
+            .call("PUT", &path(&saved), Some(bad))
+            .await
+            .0
+            .is_client_error());
+    }
+    assert_eq!(next["chzProduction"], production);
+    for invalid in [
+        json!({"tnved":"1234"}),
+        json!({"alcoholVolume":"5.4"}),
+        json!({"kpp":"1234"}),
+        json!({"batchNumber":"old"}),
+    ] {
+        let mut bad = update.clone();
+        bad["chzProduction"] = invalid;
+        assert!(a
+            .call("PUT", &path(&saved), Some(bad))
+            .await
+            .0
+            .is_client_error());
+    }
+    update["chzProduction"] = Value::Null;
+    update["chzCertificate"] = Value::Null;
+    let (status, cleared) = a.call("PUT", &path(&saved), Some(update)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(cleared["chzProduction"].is_null());
+    assert!(cleared["chzCertificate"].is_null());
+    assert!(cleared["rev"].as_i64().unwrap() > next["rev"].as_i64().unwrap());
+}
