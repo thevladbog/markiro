@@ -1102,10 +1102,12 @@ fn without_0016(rows: Vec<Value>, before: &[Value]) -> Vec<Value> {
                         (old["sql"].as_str().unwrap(), row["sql"].as_str().unwrap());
                     // SQLite puts the column after the last one, before the table's constraints.
                     const COLUMN: &str = ", planned_date TEXT\n  CHECK (planned_date IS NULL\n    OR planned_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]')";
+                    const POOL: &str = ", pool_source TEXT CHECK(pool_source IN ('general','shift'))";
+                    assert!(new_sql.contains(POOL));
                     assert_eq!(
-                        new_sql.replacen(COLUMN, "", 1),
+                        new_sql.replacen(COLUMN, "", 1).replacen(POOL, "", 1),
                         old_sql,
-                        "0018 only adds its column to floor_shifts"
+                        "0018 and 0031 only add their columns to floor_shifts"
                     );
                     row["sql"] = old["sql"].clone();
                 }

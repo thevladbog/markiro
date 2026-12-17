@@ -882,6 +882,7 @@ export function WorkScreen(props: WorkScreenProps) {
         ? shift.snapshot.palletTemplate?.spec
         : shift.snapshot.boxTemplate.spec;
   const { t } = useTranslation();
+  const [hiddenPrompt, setHiddenPrompt] = useState<"P" | "B" | null>(null);
   const [progress, setProgress] = useState<Progress>(null);
   const stockSequence = useRef(0);
   const [stock, setStock] = useState<PoolStock | null>(null);
@@ -1785,6 +1786,7 @@ export function WorkScreen(props: WorkScreenProps) {
               raw,
               now.online && now.poolApi ? now.poolApi.claimLabel : null,
             );
+            if (alive.current) setHiddenPrompt(null);
             show(
               "ok",
               now.t(kind === "box" ? "pool.boxAccepted" : "pool.palletAccepted"),
@@ -2671,7 +2673,22 @@ export function WorkScreen(props: WorkScreenProps) {
   // A stage of the work takes the place of the instruments (the cloud's exceptions do):
   // the exceptions, the close and its end, a label that waits. The instruments stay
   // mounted under it, out of reach, so that the last scan still says what became of a scan.
+  // This is a scanner prompt, not a print stop. The existing scan handler must keep
+  // receiving the next SSCC, including retries of a pending offline claim.
+  const scanPrompt =
+    (progress?.step === "B" || progress?.step === "P") &&
+    progress.step !== hiddenPrompt &&
+    !officeClosed &&
+    !leaving &&
+    !planShowing &&
+    !sending &&
+    !waitingSerials &&
+    egaisOffSheet === null &&
+    stop === null
+      ? progress.step
+      : null;
   const staged =
+    scanPrompt !== null ||
     stop?.kind === "exceptions" ||
     stop?.kind === "close" ||
     stop?.kind === "closed" ||
@@ -2913,7 +2930,13 @@ export function WorkScreen(props: WorkScreenProps) {
                           : "pool.shift",
                       )}
                     </span>
-                    <strong>{progress ? t("pool." + progress.step) : t("pool.loading")}</strong>
+                    {hiddenPrompt && progress?.step === hiddenPrompt ? (
+                      <Button size="floor" onClick={() => setHiddenPrompt(null)}>
+                        {t("pool." + hiddenPrompt)}
+                      </Button>
+                    ) : (
+                      <strong>{progress ? t("pool." + progress.step) : t("pool.loading")}</strong>
+                    )}
                     {progress?.box && (
                       <div>
                         {t("pool.box")} {formatSsccHri(progress.box.sscc)}
@@ -3024,6 +3047,58 @@ export function WorkScreen(props: WorkScreenProps) {
         work sits in it too, over the instruments.
       */}
       <div className="work-screen__overlays work-screen__alerts" aria-live="polite">
+        {scanPrompt && shift.snapshot.ssccPool && (
+          <div className="work-screen__stage work-screen__label-stage" data-centred="true">
+            <div className="label-panel-root">
+              <section
+                className="work-screen__label label-panel label-panel--info label-panel--verify"
+                aria-labelledby="pool-scan-title"
+              >
+                <header className="label-panel__header">
+                  <h2 id="pool-scan-title">{t("pool." + scanPrompt)}</h2>
+                </header>
+                <div className="label-panel__body">
+                  <div className="label-panel__stage">
+                    <div className="label-panel__scanner" aria-hidden="true">
+                      <span />
+                    </div>
+                    <p className="label-panel__message">
+                      {t("floor.work.title", { number: shift.copy.number })}
+                    </p>
+                    <p>
+                      {t(
+                        shift.snapshot.ssccPool.source === "general"
+                          ? "pool.general"
+                          : "pool.shift",
+                      )}{" "}
+                      · {poolOrderText(shift.snapshot.ssccPool.order, t)}
+                    </p>
+                    {stock && (
+                      <p>
+                        {t("pool.stock", { count: stock.boxes })}
+                        {pallets ? t("pool.stockPallet", { count: stock.pallets }) : ""}
+                      </p>
+                    )}
+                    {!props.online && <p>{t("pool.offlineHelp")}</p>}
+                    <p className="label-panel__waiting">
+                      <span aria-hidden="true" />
+                      {t("floor.print.check.waiting")}
+                    </p>
+                  </div>
+                </div>
+                <footer className="label-panel__footer">
+                  <Button
+                    size="floor"
+                    variant="secondary"
+                    onClick={() => setHiddenPrompt(scanPrompt)}
+                  >
+                    {t("pool.work")}
+                  </Button>
+                </footer>
+              </section>
+            </div>
+          </div>
+        )}
         {stop?.kind === "system_error" &&
           card(
             "error",

@@ -4,6 +4,8 @@ import { useTranslation } from "react-i18next";
 import { rollPositions, type RollPosition } from "@markiro/domain";
 import { Alert, Badge, Button, Card, Input, RowActions, type TableColumn } from "@markiro/ui";
 
+import { PoolPrint } from "./PoolPrint.js";
+import type { RollDelivery } from "./pool-print.js";
 import type { PoolAction, PoolDetail } from "../../host/pools.js";
 import type { OfficeShift } from "../../host/protocol.js";
 import { officeKeys, useOfficeMutation, useOfficeQuery } from "../office-query.js";
@@ -12,7 +14,7 @@ import { PagedTable } from "../paging/PagedTable.js";
 import { useOfficeFiles } from "../exports/office-files-context.js";
 import { saveRoll } from "../exports/sscc-roll.js";
 import type { SavedFolder } from "../exports/office-files.js";
-import { ownerName, printable, type Registry } from "./pool-model.js";
+import { deviceName, poolName, ownerName, printable, type Registry } from "./pool-model.js";
 import { PoolAssignment, PoolExport, PoolProgress, PoolSpoil, SavedRoll } from "./PoolActions.js";
 
 interface PoolCardProps {
@@ -25,8 +27,9 @@ interface PoolCardProps {
 type Dialog =
   | { kind: "assign" | "progress" }
   | { kind: "verify" | "spoil" | "repeat"; label: RollPosition }
-  | { kind: "export"; from: number };
-type Notice = { message: string } | { saved: SavedFolder };
+  | { kind: "export"; from: number }
+  | { kind: "print"; from: number; repeat: RollPosition | null };
+type Notice = { delivery: RollDelivery } | { message: string } | { saved: SavedFolder };
 export function PoolCard({ id, registry, receipt, shift, onBack }: PoolCardProps) {
   const { t } = useTranslation();
   const cache = useQueryClient();
@@ -103,7 +106,7 @@ export function PoolCard({ id, registry, receipt, shift, onBack }: PoolCardProps
       </>
     );
   const withPallets = pool.pallets > 0;
-  const name = t("office.pools.poolNamed", { id: id.slice(0, 8) });
+  const name = t("office.pools.poolNamed", { id: poolName(pool) });
   const owner = ownerName(registry, pool.counterpartyId);
   const relevant = shift ?? registry.shifts.find((s) => s.id === pool.shiftId);
   const assignedShift = pool.shiftId ? relevant : shift;
@@ -149,7 +152,9 @@ export function PoolCard({ id, registry, receipt, shift, onBack }: PoolCardProps
               {t("office.pools.statuses." + item.status)}
             </Badge>
             {item.deviceId && (
-              <span className="shift-cell__quiet">{device?.name ?? item.deviceId.slice(0, 8)}</span>
+              <span className="shift-cell__quiet">
+                {device ? deviceName(device, registry.devices) : t("office.pools.unknownDevice")}
+              </span>
             )}
           </div>
         );
@@ -207,10 +212,10 @@ export function PoolCard({ id, registry, receipt, shift, onBack }: PoolCardProps
         </Button>
       </div>
       <div className="pool-line">
-        <strong title={pool.id}>{name}</strong>
+        <strong>{name}</strong>
         <Badge tone="info">
           {pool.shiftId
-            ? t("office.pools.shift", { number: relevant?.number ?? pool.shiftId.slice(0, 8) })
+            ? t("office.pools.shift", { number: relevant?.number ?? "—" })
             : t("office.pools.general")}
         </Badge>
         <span>{owner}</span>
@@ -221,7 +226,15 @@ export function PoolCard({ id, registry, receipt, shift, onBack }: PoolCardProps
         )}
       </div>
       {notice &&
-        ("saved" in notice ? (
+        ("delivery" in notice ? (
+          <Alert tone={notice.delivery.stoppedAt ? "warn" : "ok"}>
+            {t("office.pools.queued", { sent: notice.delivery.sent })}{" "}
+            {notice.delivery.stoppedAt &&
+              t(notice.delivery.uncertain ? "office.pools.uncertain" : "office.pools.stopped", {
+                position: notice.delivery.stoppedAt,
+              })}
+          </Alert>
+        ) : "saved" in notice ? (
           <SavedRoll saved={notice.saved} />
         ) : (
           <Alert tone="ok">{t(notice.message)}</Alert>
@@ -253,10 +266,23 @@ export function PoolCard({ id, registry, receipt, shift, onBack }: PoolCardProps
           </Button>
         )}
         <Button
+          variant="secondary"
           disabled={!pool.items.some(printable)}
           onClick={() => open({ kind: "export", from: 1 })}
         >
           {t("office.pools.export")}
+        </Button>
+        <Button
+          disabled={!pool.items.some(printable)}
+          onClick={() =>
+            open({
+              kind: "print",
+              from: pool.printed < positions.length ? pool.printed + 1 : 1,
+              repeat: null,
+            })
+          }
+        >
+          {t("office.pools.print")}
         </Button>
       </div>
       <Card title={t("office.pools.order")}>
@@ -276,6 +302,19 @@ export function PoolCard({ id, registry, receipt, shift, onBack }: PoolCardProps
           empty={t("office.pools.searchEmpty")}
         />
       </Card>
+      {dialog?.kind === "print" && (
+        <PoolPrint
+          pool={pool}
+          positions={positions}
+          from={dialog.from}
+          repeat={dialog.repeat}
+          onClose={close}
+          onDelivered={(delivery) => {
+            setNotice({ delivery });
+            close();
+          }}
+        />
+      )}
       {dialog?.kind === "progress" && (
         <PoolProgress {...options} pool={pool} positions={positions} />
       )}
@@ -296,6 +335,13 @@ export function PoolCard({ id, registry, receipt, shift, onBack }: PoolCardProps
           positions={positions}
           from={dialog.kind === "export" ? dialog.from : 1}
           repeat={dialog.kind === "repeat" ? dialog.label : null}
+          onPrint={() =>
+            open({
+              kind: "print",
+              from: dialog.kind === "export" ? dialog.from : 1,
+              repeat: dialog.kind === "repeat" ? dialog.label : null,
+            })
+          }
           onSaved={(saved) => {
             setNotice({ saved });
             close();

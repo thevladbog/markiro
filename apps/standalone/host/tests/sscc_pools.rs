@@ -19,6 +19,8 @@ async fn issue_is_retry_safe_and_boxes_only_leaves_pallet_counter_untouched() {
     let before = counters().await.1;
     let (status, roll) = admin.call("POST", path, Some(body.clone())).await;
     assert_eq!(status, StatusCode::OK, "{roll}");
+    let year = &roll["createdAt"].as_str().unwrap()[2..4];
+    assert_eq!(roll["number"], format!("P{year}001"));
     assert_eq!(roll["items"].as_array().unwrap().len(), 120);
     assert_eq!(admin.call("POST", path, Some(body)).await.1, roll);
     let after = counters().await.1;
@@ -31,6 +33,41 @@ async fn issue_is_retry_safe_and_boxes_only_leaves_pallet_counter_untouched() {
         let delta = if a["extension"] == 0 { 120 } else { 0 };
         assert_eq!(a["nextSerial"].as_u64().unwrap() + delta, b["nextSerial"]);
     }
+    let next = json!({"requestId":uuid::Uuid::new_v4(),"boxes":1,"pallets":0,"copies":0});
+    let (_, second) = admin.call("POST", path, Some(next)).await;
+    assert_eq!(second["number"], format!("P{year}002"));
+    let list = admin.call("GET", path, None).await.1;
+    assert_eq!(list["pools"][0]["number"], second["number"]);
+    assert_eq!(list["pools"][1]["number"], roll["number"]);
+}
+
+#[tokio::test]
+async fn pool_numbers_backfill_in_creation_order_and_restart_each_year() {
+    use sqlx::Connection;
+    let mut db = sqlx::SqliteConnection::connect("sqlite::memory:")
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "CREATE TABLE sscc_pools(id TEXT PRIMARY KEY, created_at TEXT NOT NULL);
+        INSERT INTO sscc_pools VALUES ('z','2025-12-31T23:59:59Z'),
+        ('b','2026-01-01T00:00:00Z'),('a','2026-01-01T00:00:00Z');",
+    )
+    .execute(&mut db)
+    .await
+    .unwrap();
+    sqlx::raw_sql(include_str!("../migrations/0080_pool_numbers.sql"))
+        .execute(&mut db)
+        .await
+        .unwrap();
+    let numbers: Vec<String> = sqlx::query_scalar("SELECT number FROM sscc_pools ORDER BY rowid")
+        .fetch_all(&mut db)
+        .await
+        .unwrap();
+    assert_eq!(numbers, ["P25001", "P26001", "P26002"]);
+    let thousandth: String = sqlx::query_scalar(
+        "INSERT INTO sscc_pools(id,created_at,pool_seq) VALUES('x','2026-03-15T12:00:00Z',1000) RETURNING number",
+    ).fetch_one(&mut db).await.unwrap();
+    assert_eq!(thousandth, "P261000");
 }
 
 use serde_json::Value;
@@ -167,6 +204,17 @@ async fn concurrent_claim_has_one_winner_and_one_replay() {
         assert_eq!(status, StatusCode::OK, "{result}");
         assert_eq!(result["snapshot"]["ssccPool"], body["ssccPool"]);
     }
+    let (_, registry) = admin.call("GET", "/v1/office/sscc/pools", None).await;
+    let stations: Vec<_> = registry["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|device| device["lineId"] == setup.line && device["kind"] == "station")
+        .collect();
+    assert_eq!(stations.len(), 2);
+    assert!(stations
+        .iter()
+        .all(|device| device["lineName"] == "Линия 1"));
     let (_, org) = admin.call("GET", "/v1/office/org", None).await;
     let (status,result)=admin.call("PUT","/v1/office/org",Some(json!({
         "name":org["name"],"inn":org["inn"],"gln":"4601234000017","gs1Prefixes":org["gs1Prefixes"],

@@ -9,6 +9,22 @@ import { printStation } from "./support/printing.js";
 import { km, PREFIX, rows } from "./support/floor-work.js";
 
 describe("WorkScreen · labels scanned in packing order", () => {
+  it("can show the figures without bypassing the required box or accepting a product instead", async () => {
+    const at = await printStation();
+    at.shift.snapshot.ssccPool = { source: "general", order: "BM" };
+    const work = renderWork(at);
+    await work.scanner.listening();
+    await work.settled();
+    await work.press("К смене");
+    expect(work.view.container.querySelector(".label-panel--verify")).toBeNull();
+    await work.scan(km("Z1"));
+    await work.settled();
+    await work.press("Сканируйте SSCC короба");
+    expect(work.view.container.querySelector(".label-panel--verify")?.textContent).toContain(
+      "Сканируйте SSCC короба",
+    );
+    expect(rows(at.db, "SELECT sscc FROM floor_boxes")).toHaveLength(0);
+  });
   it("resumes the scanner when shift close needs a label for a partial box", async () => {
     const at = await printStation();
     at.shift.snapshot.ssccPool = { source: "general", order: "MB" };
@@ -142,6 +158,13 @@ describe("WorkScreen · labels scanned in packing order", () => {
       const pair = order.replace("P", "");
       let i = 0;
       for (const step of order.endsWith("P") ? pair + pair + "P" : order + pair) {
+        await work.settled();
+        const prompt = work.view.container.querySelector(".label-panel--verify");
+        if (step === "M") expect(prompt).toBeNull();
+        else
+          expect(prompt?.textContent).toContain(
+            step === "P" ? "Сканируйте SSCC палеты" : "Сканируйте SSCC короба",
+          );
         if (step === "P") await work.scan("]C100" + buildSscc(1, PREFIX, 50));
         else if (step === "B") {
           box++;

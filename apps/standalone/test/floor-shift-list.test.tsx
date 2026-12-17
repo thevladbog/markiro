@@ -231,6 +231,19 @@ describe("the shifts of the station's line", () => {
     },
   );
 
+  it("marks planned and frozen pool shifts even offline", async () => {
+    const planned = { ...PLANNED, ssccPool: { source: "general", order: "BM" } as const };
+    const entered = {
+      ...ENTERED_MINE,
+      snapshot: { ...ENTERED_MINE.snapshot, ssccPool: { source: "shift", order: "MB" } as const },
+    };
+    const { executor } = await copiesOf([MINE, planned], [entered]);
+    renderList(executor, { online: false });
+    await screen.findByText(PLANNED.number);
+    expect(within(card(PLANNED.number)).getByText("SSCC из пула")).toBeTruthy();
+    expect(within(card(MINE.number)).getByText("SSCC из пула")).toBeTruthy();
+  });
+
   it("shows the planned and frozen lot numbers on the line's cards, even offline", async () => {
     const planned = { ...PLANNED, lotNumber: "0042Бк07A" };
     const entered = { ...ENTERED_MINE, snapshot: { ...ENTERED_MINE.snapshot, lotNumber: "001Ё9" } };

@@ -13,7 +13,14 @@ import { PagedTable } from "../paging/PagedTable.js";
 import { searchableSelect } from "../select-search.js";
 import { PoolIssueDrawer } from "./PoolIssueDrawer.js";
 import { PoolCard } from "./PoolCard.js";
-import { compatible, ownerName, requiredBoxes, type Pool, type Registry } from "./pool-model.js";
+import {
+  compatible,
+  ownerName,
+  poolName,
+  requiredBoxes,
+  type Pool,
+  type Registry,
+} from "./pool-model.js";
 import "./pools.css";
 
 export function Pools({ shift = null }: { shift?: OfficeShift | null }) {
@@ -98,7 +105,7 @@ export function Pools({ shift = null }: { shift?: OfficeShift | null }) {
       key: "id",
       title: t("office.pools.pool"),
       mono: true,
-      render: (p) => <span title={p.id}>{p.id.slice(0, 8)}</span>,
+      render: (p) => poolName(p),
     },
     ...(!shift
       ? [
@@ -117,9 +124,7 @@ export function Pools({ shift = null }: { shift?: OfficeShift | null }) {
               ) : (
                 <Link to={"/shifts?shift=" + p.shiftId + "&tab=pools"}>
                   {t("office.pools.shift", {
-                    number:
-                      registry.shifts.find((s) => s.id === p.shiftId)?.number ??
-                      p.shiftId.slice(0, 8),
+                    number: registry.shifts.find((s) => s.id === p.shiftId)?.number ?? "—",
                   })}
                 </Link>
               ),
@@ -156,7 +161,7 @@ export function Pools({ shift = null }: { shift?: OfficeShift | null }) {
         <Button
           variant="secondary"
           size="compact"
-          aria-label={t("office.pools.open", { id: p.id.slice(0, 8) })}
+          aria-label={t("office.pools.open", { id: poolName(p) })}
           onClick={() => setDetail({ id: p.id, receipt: false })}
         >
           {t("office.pools.openShort")}
@@ -172,7 +177,9 @@ export function Pools({ shift = null }: { shift?: OfficeShift | null }) {
         (stock === "available"
           ? p.freeBoxes + p.freePallets > 0
           : p.freeBoxes + p.freePallets === 0)) &&
-      (p.id.includes(search.trim().toLowerCase()) || p.issuerPrefix.includes(search.trim())),
+      (poolName(p).toLowerCase().includes(search.trim().toLowerCase()) ||
+        p.id.includes(search.trim().toLowerCase()) ||
+        p.issuerPrefix.includes(search.trim())),
   );
   const all = { value: "", label: t("office.pools.all") };
   return (

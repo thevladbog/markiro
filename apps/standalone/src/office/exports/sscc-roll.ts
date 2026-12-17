@@ -43,7 +43,7 @@ export async function saveRoll(
         ? p.position >= (options.from ?? 1)
         : p.sscc === options.sscc && p.copy === 1),
   );
-  return save(files, pool.id, positions, format);
+  return save(files, pool.number ?? pool.id, positions, format);
 }
 
 /** Rebuild from closed packages only. Never infer membership from roll neighbours. */

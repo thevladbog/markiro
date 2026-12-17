@@ -481,6 +481,7 @@ export function ShiftsPage() {
                   : "office.shiftCard.sets.mode",
               )}
             </Badge>
+            {shift.ssccPool && <Badge tone="info">{t("pool.badge")}</Badge>}
             {blocker !== null && (
               // A sentence, not a chip: a long warning in a chip is a tall box in a narrow column.
               <span className="shift-cell__warn">
