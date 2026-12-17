@@ -99,5 +99,8 @@ class InventoryClassifierFixturesTest {
         assertEquals("346006820000000014", ScanClassifier.parseSscc("00346006820000000014"))
         assertEquals(null, ScanClassifier.parseSscc("346006820000000015"))
         assertEquals(null, ScanClassifier.parseSscc("0".repeat(26)))
+        assertEquals("246012340000000400", ScanClassifier.parseSscc("]C100246012340000000400\u001d"))
+        assertNull(ScanClassifier.parseSscc("]C100246012340000000400\u001d\u001d"))
+        assertNull(ScanClassifier.parseSscc("]C100246012340000000400\u001d21other"))
     }
 }

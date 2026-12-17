@@ -154,6 +154,7 @@ function scenarios(): Scenario[] {
       ],
       raw: raw("EXPECTED-1"),
     },
+    { name: "box with aim prefix and terminal GS", rows: [boxA, boxB], raw: `]C100${SSCC}${GS}` },
     { name: "box with aim prefix", rows: [boxA, boxB], raw: `]C100${SSCC}` },
     { name: "box with parentheses", rows: [boxA, boxB], raw: `(00)${SSCC}` },
     { name: "box bare twenty digits", rows: [boxA, boxB], raw: `00${SSCC}` },

@@ -18,7 +18,13 @@ object ScanClassifier {
     fun parseSscc(raw: String): String? {
         if (raw.length > 25) return null
         var rest = raw
-        if (rest.startsWith("]C1")) rest = rest.substring(3)
+        if (rest.startsWith("]C1")) {
+            rest = rest.substring(3)
+            // ASSUME_GS1 may report a Code 128 checksum of 102 as a trailing GS.
+            if (rest.length == 21 && rest.startsWith("00") && rest.endsWith('\u001d')) {
+                rest = rest.dropLast(1)
+            }
+        }
         if (rest.startsWith("(00)")) {
             rest = rest.substring(4)
         } else if (rest.length == 20 && rest.startsWith("00")) {

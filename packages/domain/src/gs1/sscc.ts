@@ -43,7 +43,13 @@ export function parseScannedSscc(
 ): string | null {
   if (raw.length > (allowLegacyBangOnePrefix ? 27 : 25)) return null;
   let rest = raw;
-  if (rest.startsWith("]C1")) rest = rest.slice(3);
+  if (rest.startsWith("]C1")) {
+    rest = rest.slice(3);
+    // ZXing with ASSUME_GS1 may expose Code 128 checksum 102 as a final GS.
+    // Accept one terminator only on a complete AIM + AI 00 scan.
+    if (rest.length === 21 && rest.startsWith("00") && rest.endsWith("\u001d"))
+      rest = rest.slice(0, -1);
+  }
   if (allowLegacyBangOnePrefix && rest.startsWith("!1")) rest = rest.slice(2);
   if (rest.startsWith("(00)")) rest = rest.slice(4);
   else if (rest.length === 20 && rest.startsWith("00")) rest = rest.slice(2);
