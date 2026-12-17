@@ -136,7 +136,7 @@ async fn decide(
     };
     let overlapping: Option<i64> = sqlx::query_scalar(
         "SELECT 1 FROM sscc_blocks WHERE issuer_prefix = ? AND extension = ? \
-         AND from_serial <= ? AND to_serial >= ? LIMIT 1",
+         AND from_serial <= ? AND to_serial >= ? UNION ALL SELECT 1 FROM sscc_pool_items WHERE issuer_prefix=?1 AND extension=?2 AND serial BETWEEN ?4 AND ?3 LIMIT 1",
     )
     .bind(&block.issuer_prefix)
     .bind(i64::from(block.extension))

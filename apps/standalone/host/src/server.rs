@@ -460,6 +460,23 @@ fn protected_routes() -> Router<AppState> {
             "/v1/office/sscc/extensions",
             put(crate::routes::sscc::put_extensions),
         )
+        .route("/v1/device/sscc/claim", post(crate::routes::pools::claim))
+        .route(
+            "/v1/device/sscc/stock/{id}",
+            get(crate::routes::pools::stock),
+        )
+        .route(
+            "/v1/office/sscc/pools",
+            post(crate::routes::pools::issue).get(crate::routes::pools::list),
+        )
+        .route(
+            "/v1/office/sscc/pools/{id}",
+            get(crate::routes::pools::detail),
+        )
+        .route(
+            "/v1/office/sscc/pools/{id}",
+            post(crate::routes::pools::action),
+        )
         .route("/v1/office/sscc", get(crate::routes::sscc::get_sscc))
         .route(
             "/v1/office/sscc/counters/{prefix}/{extension}",

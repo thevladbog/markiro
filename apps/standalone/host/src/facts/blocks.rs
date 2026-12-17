@@ -18,7 +18,26 @@ pub async fn issued(
     block_id: &str,
     extension: u8,
     serial: i64,
+    sscc: &str,
+    kind: &str,
 ) -> Result<bool, ApiError> {
+    // A one-label reservation cannot escape to another shift, to automatic
+    // packing or to the other packaging level (including old offline blocks).
+    let allowed: bool = sqlx::query_scalar(
+        "SELECT CASE WHEN s.sscc_pool IS NULL THEN i.sscc IS NULL
+          ELSE coalesce(i.claim_shift=s.id AND i.sscc=?3 AND i.kind=?4,0) END
+        FROM shifts s LEFT JOIN sscc_pool_items i ON i.block_id=?1 WHERE s.id=?2",
+    )
+    .bind(block_id)
+    .bind(&context.shift.id)
+    .bind(sscc)
+    .bind(kind)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(ApiError::internal)?;
+    if !allowed {
+        return Ok(false);
+    }
     issued_to(
         conn,
         context.device_id,

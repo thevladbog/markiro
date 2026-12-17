@@ -33,7 +33,7 @@ async fn read(
 ) -> Result<Option<SsccBlock>, ApiError> {
     let row: Option<(String, String, i64, i64, i64)> = sqlx::query_as(
         "SELECT id, issuer_prefix, extension, from_serial, to_serial FROM sscc_blocks \
-         WHERE device_id = ? AND request_id = ?",
+         WHERE device_id = ? AND request_id = ? AND NOT EXISTS(SELECT 1 FROM sscc_pool_items WHERE block_id=sscc_blocks.id)",
     )
     .bind(device_id)
     .bind(request_id)

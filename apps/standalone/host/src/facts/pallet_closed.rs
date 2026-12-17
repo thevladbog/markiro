@@ -65,7 +65,16 @@ pub async fn apply(
         extension,
         &context.shift.issuer_prefix,
         closed.serial,
-    ) || !blocks::issued(&mut *conn, context, &closed.block_id, extension, serial).await?
+    ) || !blocks::issued(
+        &mut *conn,
+        context,
+        &closed.block_id,
+        extension,
+        serial,
+        &closed.sscc,
+        "pallet",
+    )
+    .await?
     {
         return Err(Reject::new(receipt_codes::SSCC_NOT_ISSUED).into());
     }

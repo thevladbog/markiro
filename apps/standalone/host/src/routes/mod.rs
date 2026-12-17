@@ -54,6 +54,7 @@ pub mod pairing;
 pub mod pallet_close_issues;
 pub mod pallet_events;
 pub mod pallet_sheets;
+pub mod pools;
 pub mod product_photos;
 pub mod products;
 pub mod sscc;

@@ -39,7 +39,7 @@ use crate::validate;
 /// (`code_owners_shift_unboxed` of `0020`); it has no boxes and no pallets.
 const SELECT: &str =
     "SELECT id, number_month_key, number_seq, number_origin AS created_from, status, mode, \
-     pallets_enabled, product_id, line_id, counterparty_id, production_date, lot_number, \
+     sscc_pool, pallets_enabled, product_id, line_id, counterparty_id, production_date, lot_number, \
      COALESCE(planned_date, production_date) AS planned_date, planned_qty, \
      box_capacity, box_template_id, pallet_box_capacity, pallet_template_id, \
      pallet_sheet_template_id, validation_print_mode, validation_print_verification, \
@@ -108,6 +108,7 @@ struct ShiftRow {
     created_from: String,
     status: String,
     mode: String,
+    sscc_pool: Option<String>,
     pallets_enabled: bool,
     product_id: String,
     line_id: String,
@@ -170,6 +171,7 @@ fn record(row: ShiftRow) -> Result<OfficeShift, ApiError> {
         id: row.id,
         status: row.status.parse().map_err(ApiError::internal)?,
         mode: row.mode.parse().map_err(ApiError::internal)?,
+        sscc_pool: super::pools::decode(row.sscc_pool.as_deref())?,
         pallets_enabled: row.pallets_enabled,
         created_from: created_from.device_category(),
         product_id: row.product_id,
@@ -494,6 +496,7 @@ pub async fn create_shift(
         rev,
     )
     .await?;
+    super::pools::configure(&mut tx, &id, create.sscc_pool.as_ref()).await?;
     let created = read(&mut tx, &id)
         .await?
         .ok_or_else(|| ApiError::internal("shift vanished"))?;
@@ -718,7 +721,17 @@ pub async fn update_shift(
         }
         None
     };
-    let fixed_changed = mode != current.mode
+    let policy = update.sscc_pool.as_ref().unwrap_or(&current.sscc_pool);
+    let pool_changed = policy != &current.sscc_pool;
+    if pool_changed
+        || counterparty_id != current.counterparty_id
+        || pallets_enabled != current.pallets_enabled
+        || line_id != current.line_id
+    {
+        super::pools::ensure_editable(&mut tx, &id).await?;
+    }
+    let fixed_changed = pool_changed
+        || mode != current.mode
         || line_id != current.line_id
         || production_date != current.production_date
         || planned_date != current.planned_date
@@ -909,6 +922,9 @@ pub async fn update_shift(
     )
     .await
     .map_err(ApiError::internal)?;
+    if fixed_changed {
+        super::pools::configure(&mut tx, &id, policy.as_ref()).await?;
+    }
     let updated = read(&mut tx, &id)
         .await?
         .ok_or_else(|| ApiError::internal("shift vanished"))?;
@@ -938,6 +954,7 @@ pub async fn delete_shift(
         return Err(shifts::status_conflict(current.status));
     }
     let rev = next_revision(&mut tx).await.map_err(ApiError::internal)?;
+    super::pools::ensure_editable(&mut tx, &id).await?;
     sqlx::query("DELETE FROM shifts WHERE id = ?")
         .bind(&id)
         .execute(&mut *tx)
