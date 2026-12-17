@@ -79,6 +79,7 @@ const STATION_ENTRY = {
     "lot-number",
     "set-assembly-v1",
     "sscc-extensions-v1",
+    "sscc_pool",
   ],
 };
 

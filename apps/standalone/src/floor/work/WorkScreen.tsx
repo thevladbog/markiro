@@ -1,4 +1,22 @@
-import { formatSsccHri, type LabelTemplateSpec, type ShiftCloseReasonCode } from "@markiro/domain";
+import {
+  type PoolClient,
+  activeGrant,
+  cacheStock,
+  claimPoolLabel,
+  earlyLevels,
+  finishEarly,
+  nextPoolStep,
+  poolMessage,
+  unresolvedLabel,
+} from "./pool.js";
+import type { PoolStock } from "../../host/pools.js";
+import { poolOrderText } from "../../lib/pool-policy.js";
+import {
+  parseScannedSscc,
+  formatSsccHri,
+  type LabelTemplateSpec,
+  type ShiftCloseReasonCode,
+} from "@markiro/domain";
 import type { TFunction } from "i18next";
 import {
   useCallback,
@@ -224,6 +242,7 @@ export interface WorkScreenProps {
   /** `HostApi.checkCode` (300 ms). */
   checkCode: (codeHash: string, aggregation?: boolean) => Promise<CodeCheck>;
   /** `HostApi.requestSsccBlock`. */
+  poolApi?: PoolClient | undefined;
   requestBlock: (request: SsccBlockRequest) => Promise<SsccBlock>;
   /** A failed host call the shell may act on: a refused key, another certificate. */
   onHostError: (error: unknown) => void;
@@ -533,6 +552,7 @@ interface Live {
   touch: () => void;
   track: <T>(work: Promise<T>) => Promise<T>;
   checkCode: (codeHash: string, aggregation?: boolean) => Promise<CodeCheck>;
+  poolApi?: PoolClient | undefined;
   requestBlock: (request: SsccBlockRequest) => Promise<SsccBlock>;
   onHostError: (error: unknown) => void;
   onRecorded: () => void;
@@ -559,6 +579,49 @@ function pairingOf(now: Live): Pairing {
   return { hostId: now.hostId, deviceId: now.deviceId };
 }
 
+function poolScope(now: Live) {
+  return { local: now.local, pairing: pairingOf(now), shiftId: now.shift.copy.id };
+}
+async function poolProgress(now: Live) {
+  const policy = now.shift.snapshot.ssccPool;
+  if (!policy) return null;
+  const scope = poolScope(now);
+  const [box, pallet, marks, open] = await Promise.all([
+    activeGrant(scope, "box"),
+    activeGrant(scope, "pallet"),
+    readOpenBox(now.local, scope.pairing, scope.shiftId),
+    now.pallets ? readOpenPallet(now.local, scope.pairing, scope.shiftId) : null,
+  ]);
+  const markCount = marks?.itemCount ?? 0,
+    boxCount = open?.boxCount ?? 0;
+  const early = await earlyLevels(scope, { box: markCount, pallet: boxCount });
+  const enough =
+    (marks?.itemCount ?? 0) > 0 &&
+    (early.has("box") || (marks?.itemCount ?? 0) >= now.shift.copy.boxCapacity);
+  const fullPallet = !!(
+    open &&
+    now.pallets &&
+    (open.boxCount >= now.pallets.capacity || early.has("pallet"))
+  );
+  const step = nextPoolStep(policy.order, {
+    box: !!box,
+    pallet: !!pallet,
+    marks: enough,
+    fullPallet,
+  });
+  return {
+    step,
+    box,
+    pallet,
+    enough,
+    fullPallet,
+    markCount,
+    boxCount,
+    hasMarks: !!marks?.itemCount,
+    hasBoxes: !!open?.boxCount,
+  };
+}
+type Progress = Awaited<ReturnType<typeof poolProgress>>;
 function boxContextOf(live: LiveRef): BoxContext {
   const now = live.current;
   return {
@@ -739,7 +802,7 @@ async function attemptClose(env: CloseEnv, full: boolean): Promise<CloseOutcome>
       // A box of a shift with pallets joins the open pallet in its own close (plan ПЛ-Ц).
       const pallets = env.live.current.pallets;
       const steps = [
-        label,
+        ...(now.shift.snapshot.ssccPool ? [] : [label]),
         ...env.live.current.closeSteps,
         ...(pallets === null ? [] : [palletStep(palletContextOf(env.live), pallets)]),
       ];
@@ -752,7 +815,7 @@ async function attemptClose(env: CloseEnv, full: boolean): Promise<CloseOutcome>
   };
   let result = await closeSettled(close);
   let supplied: SupplyResult | null = null;
-  if (result.kind === "no_serials") {
+  if (!now.shift.snapshot.ssccPool && result.kind === "no_serials") {
     // Said while the host is asked: a close waits here for up to two calls.
     env.waiting(now.online);
     try {
@@ -818,6 +881,9 @@ export function WorkScreen(props: WorkScreenProps) {
         ? shift.snapshot.palletTemplate?.spec
         : shift.snapshot.boxTemplate.spec;
   const { t } = useTranslation();
+  const [progress, setProgress] = useState<Progress>(null);
+  const stockSequence = useRef(0);
+  const [stock, setStock] = useState<PoolStock | null>(null);
   const [totals, setTotals] = useState<WorkTotals | null>(null);
   const [previousBoxClosed, setPreviousBoxClosed] = useState(false);
   const [last, setLast] = useState<Last | null>(null);
@@ -933,6 +999,7 @@ export function WorkScreen(props: WorkScreenProps) {
     touch: props.touch,
     track: props.track,
     checkCode: props.checkCode,
+    poolApi: props.poolApi,
     requestBlock: props.requestBlock,
     onHostError: props.onHostError,
     onRecorded: props.onRecorded,
@@ -1049,7 +1116,9 @@ export function WorkScreen(props: WorkScreenProps) {
       now.shift.copy.mode === "validation"
         ? await readValidationCounts(now.local, pairingOf(now), now.shift.copy.id)
         : null;
+    const steps = await poolProgress(now);
     if (alive.current) {
+      setProgress(steps);
       setTotals(next);
       setPallet(open);
       setCounts(refusals);
@@ -1101,6 +1170,7 @@ export function WorkScreen(props: WorkScreenProps) {
       // pallet serials too, in a shift with pallets. A pallet block that comes queues the
       // full pallet's close as a turn of its own (plan ХП): the box's turn never waits for
       // the host. The gate holds the whole chain, the queued turn included.
+      if (live.current.shift.snapshot.ssccPool) return;
       for (const blocks of live.current.pallets === null ? [supply] : [supply, palletSupply]) {
         const pallet = blocks === palletSupply;
         void live.current
@@ -1302,6 +1372,20 @@ export function WorkScreen(props: WorkScreenProps) {
    */
   const closeBox = useCallback(
     async (full: boolean): Promise<void> => {
+      const now = live.current;
+      if (now.shift.snapshot.ssccPool) {
+        const p = await poolProgress(now);
+        if (!p?.hasMarks) return;
+        if (!full && !p.enough) {
+          await now.local.transaction([finishEarly(poolScope(now), "box", p.markCount)]);
+        }
+        const next = await poolProgress(now);
+        if (next?.step !== "close") {
+          if (alive.current) setProgress(next);
+          return;
+        }
+        full = false;
+      }
       const env: CloseEnv = {
         live,
         supply,
@@ -1671,6 +1755,81 @@ export function WorkScreen(props: WorkScreenProps) {
         refuse(false, stopped.kind === "closed");
         return;
       }
+      if (live.current.shift.snapshot.ssccPool && !live.current.officeClosed) {
+        const now = live.current;
+        try {
+          const progress = await poolProgress(now);
+          if (!progress) return;
+          if (progress.step === "B" || progress.step === "P") {
+            const kind = progress.step === "B" ? "box" : "pallet";
+            stockSequence.current++;
+            const recovering = (await unresolvedLabel(poolScope(now), kind))?.state === "pending";
+            const grant = await claimPoolLabel(
+              poolScope(now),
+              kind,
+              raw,
+              now.online && now.poolApi ? now.poolApi.claimLabel : null,
+            );
+            show(
+              "ok",
+              now.t(kind === "box" ? "pool.boxAccepted" : "pool.palletAccepted"),
+              formatSsccHri(grant.sscc),
+            );
+            stockSequence.current++;
+            if (recovering) {
+              setStock(null);
+              if (now.online && now.poolApi) {
+                const scope = poolScope(now);
+                const sequence = stockSequence.current;
+                void now.track(
+                  now.poolApi
+                    .labelStock(scope.shiftId)
+                    .then(async (current) => {
+                      if (sequence === stockSequence.current && alive.current) {
+                        const actual = await cacheStock(scope, current);
+                        if (sequence === stockSequence.current && alive.current) setStock(actual);
+                      }
+                    })
+                    .catch(now.onHostError),
+                );
+              }
+            } else
+              setStock((old) =>
+                old
+                  ? {
+                      ...old,
+                      [kind === "box" ? "boxes" : "pallets"]: Math.max(
+                        0,
+                        (kind === "box" ? old.boxes : old.pallets) - 1,
+                      ),
+                    }
+                  : old,
+              );
+            const next = await poolProgress(now);
+            if (progress.step === "P" && progress.fullPallet && now.pallets) {
+              const result = await closeOpenPallet(palletContextOf(live), now.pallets);
+              if (result.kind !== "closed") throw new Error("pallet close");
+              now.onRecorded();
+            } else if (next?.step === "close") await closeBox(false);
+            await refreshQuietly();
+            return;
+          }
+          if (progress.step === "close") {
+            await closeBox(false);
+            await refreshQuietly();
+            return;
+          }
+          if (parseScannedSscc(raw.trim())) {
+            show("error", now.t("pool.M"), now.t("pool.saved"));
+            return;
+          }
+        } catch (error) {
+          now.onHostError(error);
+          show("error", now.t(poolMessage(error)), now.t("pool.saved"));
+          await refreshQuietly();
+          return;
+        }
+      }
       // A validation shift has no box to close first (plan РЕЖ).
       if (live.current.shift.copy.mode !== "validation") {
         await closeBox(true);
@@ -1701,7 +1860,7 @@ export function WorkScreen(props: WorkScreenProps) {
       live.current.onRecorded();
       await settle(outcome);
     },
-    [check, closeBox, refuse, settle, setStop, show, scanUnitWindow, unitRefused],
+    [check, closeBox, refuse, settle, setStop, show, scanUnitWindow, unitRefused, refreshQuietly],
   );
 
   /**
@@ -1957,6 +2116,15 @@ export function WorkScreen(props: WorkScreenProps) {
       const now = live.current;
       const pallets = now.pallets;
       if (pallets === null) return;
+      if (now.shift.snapshot.ssccPool) {
+        const p = await poolProgress(now);
+        if (p?.hasBoxes && !p.pallet) {
+          await now.local.transaction([finishEarly(poolScope(now), "pallet", p.boxCount)]);
+          setStop(null);
+          await refreshQuietly();
+          return;
+        }
+      }
       // A pending label takes precedence over closing the pallet, including on retry.
       if ((await readOpenJob(now.local, pairingOf(now), now.shift.copy.id)) !== null) {
         await settleSafely();
@@ -1971,6 +2139,11 @@ export function WorkScreen(props: WorkScreenProps) {
       let result = await close();
       let supplied: SupplyResult | null = null;
       if (result.kind === "no_serials") {
+        if (now.shift.snapshot.ssccPool) {
+          setStop(null);
+          await refreshQuietly();
+          return;
+        }
         supplied = await palletSupply.topUp();
         if (supplied.kind === "stored") {
           live.current.onRecorded();
@@ -1996,7 +2169,7 @@ export function WorkScreen(props: WorkScreenProps) {
       // next), or the pallet changed under three tries: nothing was closed.
       setStop({ kind: "pallet_failed", fromClose });
     },
-    [palletSupply, settleSafely, setStop],
+    [palletSupply, settleSafely, setStop, refreshQuietly],
   );
 
   /** «Закрыть смену», pressed while nothing stops the work: the summary first. */
@@ -2010,6 +2183,23 @@ export function WorkScreen(props: WorkScreenProps) {
         queue.run(async () => {
           if (stopRef.current?.kind !== "close") return;
           resumeCloseAfterLabel(false);
+          const now = live.current;
+          if (now.shift.snapshot.ssccPool) {
+            const pending = await unresolvedLabel(poolScope(now));
+            const progress = await poolProgress(now);
+            if (
+              pending &&
+              (pending.state === "pending" || (!progress?.hasBoxes && !progress?.hasMarks))
+            ) {
+              setStop(null);
+              show(
+                "error",
+                now.t(pending.state === "pending" ? "pool.retry" : "pool.finish"),
+                formatSsccHri(pending.sscc),
+              );
+              return;
+            }
+          }
           await nextCloseStep();
         }),
       )
@@ -2271,8 +2461,32 @@ export function WorkScreen(props: WorkScreenProps) {
   // that waited for them goes again.
   const online = props.online;
   useEffect(() => {
+    const now = live.current;
+    const api = now.poolApi;
+    if (!online || !now.shift.snapshot.ssccPool || !api) return;
+    const scope = poolScope(now);
+    let stopped = false;
+    const update = async () => {
+      try {
+        const sequence = ++stockSequence.current;
+        const result = await api.labelStock(scope.shiftId);
+        if (stopped || sequence !== stockSequence.current) return;
+        const available = await cacheStock(scope, result);
+        if (!stopped && sequence === stockSequence.current) setStock(available);
+      } catch (error) {
+        if (!stopped) now.onHostError(error);
+      }
+    };
+    void now.track(update());
+    const timer = setInterval(() => void now.track(update()), 15000);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [online, shift.copy.id]);
+  useEffect(() => {
     // A validation shift numbers no box: it never asks for serials (plan РЕЖ).
-    if (!online || validation) return;
+    if (!online || validation || live.current.shift.snapshot.ssccPool) return;
     void live.current
       .track(
         Promise.resolve()
@@ -2299,7 +2513,7 @@ export function WorkScreen(props: WorkScreenProps) {
   // for them goes again.
   const hasPallets = pallets !== null;
   useEffect(() => {
-    if (!online || !hasPallets) return;
+    if (!online || !hasPallets || live.current.shift.snapshot.ssccPool) return;
     void live.current
       .track(
         Promise.resolve()
@@ -2419,7 +2633,12 @@ export function WorkScreen(props: WorkScreenProps) {
   // The waiting message follows what `refresh` reads: with no open pallet, or one below
   // its capacity (it closed, or a box was taken off it), nothing waits any more.
   const palletWaitsNow =
-    pallet !== null && pallets !== null && pallet.boxCount >= pallets.capacity ? palletWaits : null;
+    !shift.snapshot.ssccPool &&
+    pallet !== null &&
+    pallets !== null &&
+    pallet.boxCount >= pallets.capacity
+      ? palletWaits
+      : null;
   // A stage of the work takes the place of the instruments (the cloud's exceptions do):
   // the exceptions, the close and its end, a label that waits. The instruments stay
   // mounted under it, out of reach, so that the last scan still says what became of a scan.
@@ -2632,7 +2851,12 @@ export function WorkScreen(props: WorkScreenProps) {
                 <PalletStrip
                   boxCount={palletBoxes}
                   capacity={pallets.capacity}
-                  closeDisabled={palletBoxes === 0 || stop !== null || leaving}
+                  closeDisabled={
+                    !!(shift.snapshot.ssccPool && items > 0) ||
+                    palletBoxes === 0 ||
+                    stop !== null ||
+                    leaving
+                  }
                   onClose={() => setStop({ kind: "confirm_pallet" })}
                   warning={
                     palletWaitsNow === null
@@ -2650,13 +2874,48 @@ export function WorkScreen(props: WorkScreenProps) {
               )}
             </div>
             <div className="work-screen__secondary">
+              {shift.snapshot.ssccPool ? (
+                <>
+                  <div className="pool-prompt" role="status">
+                    <span>
+                      {t(
+                        shift.snapshot.ssccPool.source === "general"
+                          ? "pool.general"
+                          : "pool.shift",
+                      )}
+                    </span>
+                    <strong>{progress ? t("pool." + progress.step) : t("pool.loading")}</strong>
+                    {progress?.box && (
+                      <div>
+                        {t("pool.box")} {formatSsccHri(progress.box.sscc)}
+                      </div>
+                    )}
+                    {progress?.pallet && (
+                      <div>
+                        {t("pool.pallet")} {formatSsccHri(progress.pallet.sscc)}
+                      </div>
+                    )}
+                    {stock && (
+                      <small>
+                        {t("pool.stock", { count: stock.boxes })}
+                        {pallets ? t("pool.stockPallet", { count: stock.pallets }) : ""}
+                      </small>
+                    )}
+                    {!props.online && <small>{t("pool.offlineHelp")}</small>}
+                  </div>
+                  <div className="pool-order">
+                    <span>{t("pool.order")}</span>
+                    <strong>{poolOrderText(shift.snapshot.ssccPool.order, t)}</strong>
+                  </div>
+                </>
+              ) : null}
               {/*
                 A refusal is announced by its flash (an alert); the hero keeps every verdict in
                 words, and an accepted scan lights it for a moment (the tone and the counts carry
                 the rest: no overlay, no announcement per scan). A validation shift has the hero
                 in its main column; a box shift, over the history, under the box.
               */}
-              {!validation && (
+              {!validation && !shift.snapshot.ssccPool && (
                 <LastScan
                   word={lastWord(last, t)}
                   text={last === null ? t("floor.work.waiting") : lastText(last, t, capacity)}
@@ -2667,7 +2926,7 @@ export function WorkScreen(props: WorkScreenProps) {
                   lineRef={lastRef}
                 />
               )}
-              <WorkFacts facts={facts} />
+              {!shift.snapshot.ssccPool && <WorkFacts facts={facts} />}
               <ScanHistory read={history} onOpenAll={() => setStop({ kind: "scan_history" })} />
             </div>
           </div>

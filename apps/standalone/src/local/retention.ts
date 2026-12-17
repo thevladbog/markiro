@@ -35,6 +35,8 @@ export const RETAINED_TABLES = [
   "floor_boxes",
   "floor_pallets",
   "floor_set_marks",
+  "floor_pool_labels",
+  "floor_pool_early",
   "floor_unit_labels",
   "floor_shift_participation",
   "outbox",

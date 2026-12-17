@@ -1207,7 +1207,13 @@ export type DeviceShiftTotals = z.infer<typeof deviceShiftTotalsSchema>;
  * `closeReasonText` is the office's words. The pallet capacity and template
  * are set exactly when `palletsEnabled` (plan ПЛ-Х).
  */
+export const ssccPoolSchema = z.object({
+  source: z.enum(["general", "shift"]),
+  order: z.enum(["PBM", "PMB", "BPM", "BMP", "MPB", "MBP", "BM", "MB"]),
+});
+export type SsccPool = z.infer<typeof ssccPoolSchema>;
 const officeShiftObject = z.object({
+  ssccPool: ssccPoolSchema.optional(),
   setItems: setItemsSchema.optional(),
   id: z.uuid(),
   number: z.string().min(1),
@@ -1523,6 +1529,7 @@ export const shiftSnapshotOrganizationSchema = z.object({
  * freezes its pallet template too (protocol 3); one without has none.
  */
 export const shiftSnapshotSchema = z.object({
+  ssccPool: ssccPoolSchema.optional(),
   ssccExtensions: ssccExtensionsSchema.optional(),
   product: shiftSnapshotProductSchema,
   boxTemplate: shiftSnapshotTemplateSchema,
@@ -1555,6 +1562,7 @@ const deviceShiftObject = z.object({
   number: z.string().min(1),
   status: shiftStatusSchema,
   mode: shiftModeSchema,
+  ssccPool: ssccPoolSchema.optional(),
   palletsEnabled: z.boolean(),
   createdFrom: shiftOriginSchema,
   lineId: z.uuid(),
@@ -1635,6 +1643,7 @@ export const SHIFT_SUPPORTS = {
   lotNumber: "lot-number",
   setAssembly: "set-assembly-v1",
   ssccExtensions: "sscc-extensions-v1",
+  ssccPool: "sscc_pool",
 } as const;
 
 /**
@@ -2227,6 +2236,7 @@ export const shiftCreateSchema = z
     plannedQty: z.number().int().positive().nullable().optional(),
     counterpartyId: z.uuid().nullable().optional(),
     mode: shiftModeSchema.optional(),
+    ssccPool: ssccPoolSchema.optional(),
     palletsEnabled: z.boolean().optional(),
     palletBoxCapacity: z.number().int().positive().optional(),
     palletTemplateId: z.uuid().optional(),
@@ -2260,6 +2270,7 @@ export const shiftUpdateSchema = z
     plannedQty: z.number().int().positive().nullable().optional(),
     counterpartyId: z.uuid().nullable().optional(),
     mode: shiftModeSchema.optional(),
+    ssccPool: ssccPoolSchema.nullable().optional(),
     palletsEnabled: z.boolean().optional(),
     palletBoxCapacity: z.number().int().positive().optional(),
     palletTemplateId: z.uuid().optional(),
@@ -2347,6 +2358,7 @@ export const deviceShiftCreateSchema = z
     boxCapacity: z.number().int().positive().optional(),
     plannedQty: z.number().int().positive().nullable().optional(),
     counterpartyId: z.uuid().nullable().optional(),
+    ssccPool: ssccPoolSchema.optional(),
     palletsEnabled: z.boolean().optional(),
     palletBoxCapacity: z.number().int().positive().optional(),
     palletTemplateId: z.uuid().optional(),

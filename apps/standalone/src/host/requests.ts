@@ -474,6 +474,7 @@ export interface ShiftPallets {
  * counterparty or no pallets.
  */
 export interface ShiftInput {
+  ssccPool?: OfficeShift["ssccPool"];
   productId: string;
   lineId: string;
   productionDate: string;
@@ -501,6 +502,7 @@ export interface ShiftInput {
  */
 export function shiftCreate(shift: ShiftInput): ShiftCreate {
   return {
+    ...(shift.ssccPool ? { ssccPool: shift.ssccPool } : {}),
     productId: shift.productId,
     lineId: shift.lineId,
     productionDate: shift.productionDate,
@@ -530,6 +532,7 @@ export function shiftCreate(shift: ShiftInput): ShiftCreate {
  * `counterpartyId` and `pallets` take `null` for none.
  */
 export interface ShiftChange {
+  ssccPool?: OfficeShift["ssccPool"] | null;
   lineId?: string;
   productionDate?: string;
   plannedDate?: string;
@@ -574,10 +577,15 @@ export function shiftUpdate(
     | "validationPrint"
     | "rev"
   > &
-    Partial<Pick<OfficeShift, "plannedDate" | "lotNumber">>,
+    Partial<Pick<OfficeShift, "plannedDate" | "lotNumber" | "ssccPool">>,
   next: ShiftChange,
 ): ShiftUpdate {
   const update: ShiftUpdate = { expectedRev: shift.rev };
+  if (
+    next.ssccPool !== undefined &&
+    JSON.stringify(next.ssccPool ?? null) !== JSON.stringify(shift.ssccPool ?? null)
+  )
+    update.ssccPool = next.ssccPool;
   if (next.lotNumber !== undefined && next.lotNumber !== (shift.lotNumber ?? null)) {
     update.lotNumber = next.lotNumber;
   }
@@ -698,11 +706,13 @@ export const STATION_SHIFT_ENTER: ShiftEnter = {
     SHIFT_SUPPORTS.lotNumber,
     SHIFT_SUPPORTS.setAssembly,
     SHIFT_SUPPORTS.ssccExtensions,
+    SHIFT_SUPPORTS.ssccPool,
   ],
 };
 
 /** What a station's new shift carries: the operator's choices and the request's id. */
 export interface DeviceShiftInput {
+  ssccPool?: OfficeShift["ssccPool"];
   requestId: string;
   productId: string;
   boxTemplateId?: string | undefined;
@@ -735,6 +745,7 @@ export interface DeviceShiftInput {
 export function deviceShiftCreate(shift: DeviceShiftInput): DeviceShiftCreate {
   return {
     requestId: shift.requestId,
+    ...(shift.ssccPool ? { ssccPool: shift.ssccPool } : {}),
     productId: shift.productId,
     ...(shift.boxTemplateId === undefined ? {} : { boxTemplateId: shift.boxTemplateId }),
     productionDate: shift.productionDate,

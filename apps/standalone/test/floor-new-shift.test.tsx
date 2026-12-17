@@ -65,6 +65,7 @@ const ENTRY = {
     "lot-number",
     "set-assembly-v1",
     "sscc-extensions-v1",
+    "sscc_pool",
   ],
 };
 const ENTERED: EnteredShift = enteredShiftSchema.parse(fixture("device-shift-entered.json"));
@@ -504,6 +505,7 @@ function screenButtons(container: HTMLElement): HTMLButtonElement[] {
   return Array.from(container.querySelectorAll("button")).filter(
     (button) =>
       button.closest(".mk-date-picker") === null &&
+      !button.matches(".pool-policy .mk-select__control") &&
       // The kit's own controls (keys, radios, switch cards, readouts) are floor-kit-controls.css's:
       // their 64 px floor is pinned by test/floor-kit-controls-css.test.ts.
       !button.matches(
@@ -1518,6 +1520,8 @@ describe("a new shift on the station", () => {
   it("keeps every button at the floor's 64 px", async () => {
     const { view } = renderNew(await copiesOf(CATALOG));
     await chooseMilk();
+    const source = screen.getByRole("combobox", { name: "Источник SSCC" });
+    expect(source.style.height).toBe("var(--control-floor)");
     // «Далее», «Другой товар», «Назад».
     const buttons = screenButtons(view.container);
     expect(buttons.length).toBeGreaterThanOrEqual(3);

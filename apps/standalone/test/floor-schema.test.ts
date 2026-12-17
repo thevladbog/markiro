@@ -286,6 +286,9 @@ describe("the station's own production tables (migration 0006)", () => {
       [
         ...DEVICE_TABLES,
         ...WAREHOUSE_TABLES,
+        "floor_pool_labels",
+        "floor_pool_early",
+        "floor_warehouse_roll",
         "floor_restore_epochs",
         "floor_set_marks",
         "floor_shift_participation",

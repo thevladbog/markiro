@@ -47,7 +47,18 @@ export async function noteRestoreEpoch(
   epoch: string,
   now: Date,
 ): Promise<boolean> {
-  const [changed] = await local.transaction([
+  const [, , changed] = await local.transaction([
+    {
+      // Before recording a new epoch, invalidate unconfirmed holds from the old host.
+      // Keep marks and the original request id. Rescanning asks the restored host
+      // to replay its grant or to arbitrate competing claims again.
+      sql: "UPDATE floor_pool_labels SET state='pending',block_id=NULL,payload=NULL WHERE host_id=? AND device_id=? AND state='active' AND EXISTS (SELECT 1 FROM floor_restore_epochs WHERE host_id=? AND device_id=? AND epoch<>?)",
+      values: [pairing.hostId, pairing.deviceId, pairing.hostId, pairing.deviceId, epoch],
+    },
+    {
+      sql: "DELETE FROM floor_pool_labels WHERE host_id=? AND device_id=? AND state='assigned' AND EXISTS (SELECT 1 FROM floor_restore_epochs WHERE host_id=? AND device_id=? AND epoch<>?)",
+      values: [pairing.hostId, pairing.deviceId, pairing.hostId, pairing.deviceId, epoch],
+    },
     {
       sql: NOTE_SQL,
       values: [pairing.hostId, pairing.deviceId, epoch, now.toISOString()],

@@ -775,6 +775,44 @@ pub fn existing_folder_in(base: &Path, segments: &[String]) -> Result<PathBuf, O
     walk_existing(base, &segments[1..])
 }
 
+/// Dedicated geometry-only command. The general file writer still rejects PDFs.
+#[tauri::command]
+pub async fn save_sscc_pdf(
+    state: tauri::State<'_, OfficeFilesState>,
+    segments: Vec<String>,
+    pages: Vec<crate::sscc_pdf::Page>,
+) -> Result<SavedFolder, String> {
+    check_exports_segments(&segments).map_err(|e| e.code().to_owned())?;
+    if segments.len() != 3 || segments[1] != "SSCC" || uuid::Uuid::parse_str(&segments[2]).is_err()
+    {
+        return Err(OfficeFilesError::InvalidRequest.code().to_owned());
+    }
+    let custom = state.exports_folder();
+    let base = match &custom {
+        Some(p) => p.clone(),
+        None => state.root().map_err(|e| e.code().to_owned())?,
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let pdf = crate::sscc_pdf::render(&pages)
+            .filter(|pdf| pdf.len() <= MAX_TOTAL_BYTES)
+            .ok_or(OfficeFilesError::InvalidRequest)?;
+        let skip = usize::from(custom.is_some());
+        let mut saved = save_decoded(
+            &base,
+            &segments[skip..],
+            vec![("SSCC.pdf".to_owned(), pdf)],
+            write_into,
+        )?;
+        if skip > 0 {
+            saved.segments.insert(0, EXPORTS_ROOT.to_owned())
+        }
+        Ok::<_, OfficeFilesError>(saved)
+    })
+    .await
+    .map_err(|_| OfficeFilesError::Storage.code().to_owned())?
+    .map_err(|e| e.code().to_owned())
+}
+
 /// Saves the office's files (see the module); off the IPC thread.
 #[tauri::command]
 pub async fn save_office_files(

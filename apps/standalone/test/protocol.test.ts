@@ -619,6 +619,7 @@ describe("protocol 4: the shift modes (plan РЕЖ)", () => {
       lotNumber: "lot-number",
       setAssembly: "set-assembly-v1",
       ssccExtensions: "sscc-extensions-v1",
+      ssccPool: "sscc_pool",
     });
     // The station works validation, prints its duplicate and, since plan 2b, joins a shift
     // another device works (`multi-station-v1`), and says so on every entry.
@@ -627,6 +628,7 @@ describe("protocol 4: the shift modes (plan РЕЖ)", () => {
         ...(shiftEnterSchema.parse(fixture("shift-enter-lot.json")).supports ?? []),
         "set-assembly-v1",
         "sscc-extensions-v1",
+        "sscc_pool",
       ],
     });
     expect(shiftEnterSchema.parse(STATION_SHIFT_ENTER)).toStrictEqual(STATION_SHIFT_ENTER);

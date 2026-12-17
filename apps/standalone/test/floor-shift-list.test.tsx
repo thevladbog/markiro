@@ -321,6 +321,7 @@ describe("the shifts of the station's line", () => {
         "lot-number",
         "set-assembly-v1",
         "sscc-extensions-v1",
+        "sscc_pool",
       ],
     });
     const [shift] = handlers.onEntered.mock.calls[0] ?? [];
@@ -1451,6 +1452,7 @@ describe("the shifts several devices work (plan 2b)", () => {
       "lot-number",
       "set-assembly-v1",
       "sscc-extensions-v1",
+      "sscc_pool",
     ],
   };
 
