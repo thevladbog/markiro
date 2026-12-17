@@ -111,20 +111,34 @@ struct Scope {
     dedicated: bool,
 }
 async fn scope(c: &mut Db, id: &str, device: Option<&str>) -> Result<Scope, E> {
-    let (customer, pallets, policy): (Option<String>, bool, String) = sqlx::query_as(
-        "SELECT s.counterparty_id,s.pallets_enabled,s.sscc_pool FROM shifts s
+    let (customer, pallets, policy, snapshot): (Option<String>, bool, String, Option<String>) =
+        sqlx::query_as(
+            "SELECT s.counterparty_id,s.pallets_enabled,s.sscc_pool,s.snapshot FROM shifts s
  WHERE s.id=?1 AND s.sscc_pool IS NOT NULL AND s.status IN ('planned','active') AND
  (?2 IS NULL OR (s.status='active' AND EXISTS (SELECT 1 FROM shift_participants sp
  WHERE sp.shift_id=s.id AND sp.device_id=?2 AND sp.state='active')))",
-    )
-    .bind(id)
-    .bind(device)
-    .fetch_optional(&mut *c)
-    .await
-    .map_err(E::internal)?
-    .ok_or_else(mismatch)?;
+        )
+        .bind(id)
+        .bind(device)
+        .fetch_optional(&mut *c)
+        .await
+        .map_err(E::internal)?
+        .ok_or_else(mismatch)?;
+    let mut issuer = owner(c, customer.as_deref()).await?;
+    if let Some(snapshot) = snapshot {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct IssuerSnapshot {
+            issuer_prefix: String,
+            #[serde(default)]
+            sscc_extensions: Option<SsccExtensions>,
+        }
+        let frozen: IssuerSnapshot = serde_json::from_str(&snapshot).map_err(E::internal)?;
+        issuer.prefix = frozen.issuer_prefix;
+        issuer.digits = frozen.sscc_extensions.unwrap_or_default();
+    }
     Ok(Scope {
-        owner: owner(c, customer.as_deref()).await?,
+        owner: issuer,
         pallets,
         dedicated: decode(Some(&policy))?.ok_or_else(mismatch)?.source == "shift",
     })
@@ -244,6 +258,7 @@ pub async fn issue(
         }
         return read(&mut tx, &id).await;
     }
+    crate::cloud_history::require_ready(&mut tx).await?;
     let o = if let Some(id) = &r.shift_id {
         let s = scope(&mut tx, id, None).await?;
         if !s.dedicated || (!s.pallets && r.pallets > 0) {
@@ -343,7 +358,15 @@ pub async fn issue(
         "boxes":r.boxes,"pallets":r.pallets,"copies":r.copies,
         "issuerPrefix":o.prefix,"boxExtension":o.digits.box_digit,"palletExtension":o.digits.pallet,
     });
-    log(&mut tx, &at, ctx.actor(), "sscc.pool.issue", &id, details).await?;
+    log(
+        &mut tx,
+        &at,
+        ctx.actor(),
+        audit::actions::SSCC_POOL_ISSUE,
+        &id,
+        details,
+    )
+    .await?;
     let result = read(&mut tx, &id).await?;
     commit_with_revision(tx, &app.revisions, rev)
         .await
@@ -353,6 +376,7 @@ pub async fn issue(
 #[derive(sqlx::FromRow, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Pool {
+    unavailable_boxes: u32,
     free_boxes: u32,
     free_pallets: u32,
     used: u32,
@@ -386,7 +410,7 @@ async fn read(c: &mut Db, id: &str) -> Response {
         .ok_or_else(|| E::not_found("pool"))?;
     let items = sqlx::query_as::<_, Item>(
         "SELECT i.sscc,i.position,i.kind,b.device_id,CASE
- WHEN i.spoiled_at IS NOT NULL THEN 'spoiled' WHEN b.consumed_through IS NOT NULL THEN 'used'
+ WHEN i.spoiled_at IS NOT NULL THEN 'spoiled' WHEN i.held_at IS NOT NULL THEN 'held' WHEN b.consumed_through IS NOT NULL THEN 'used'
  WHEN b.revoked_at IS NOT NULL THEN 'revoked' WHEN i.assigned THEN 'assigned'
  WHEN i.block_id IS NOT NULL THEN 'claimed'
  ELSE 'free' END AS status FROM sscc_pool_items i
@@ -458,6 +482,7 @@ struct Label {
     issuer_prefix: String,
     shift_id: Option<String>,
     counterparty_id: Option<String>,
+    held_at: Option<String>,
     spoiled_at: Option<String>,
     block_id: Option<String>,
     device_id: Option<String>,
@@ -485,6 +510,9 @@ impl Label {
         at: &str,
         assigned: bool,
     ) -> Result<Value, E> {
+        if self.held_at.is_some() {
+            return Err(conflict("sscc_pool_held"));
+        }
         if self.spoiled_at.is_some() {
             return Err(conflict("sscc_pool_spoiled"));
         }
@@ -578,6 +606,7 @@ pub async fn claim(
     validate::client_uuid("requestId", &r.request_id)?;
     let mut tx = begin_write(&app.pool).await.map_err(E::internal)?;
     device_ok(&mut tx, &d).await?;
+    crate::cloud_history::require_ready(&mut tx).await?;
     let label = sqlx::query_as::<_, Label>(sqlx::AssertSqlSafe(format!("{LABEL} WHERE i.sscc=?")))
         .bind(&r.sscc)
         .fetch_optional(&mut *tx)
@@ -612,7 +641,7 @@ pub async fn claim(
             &mut tx,
             &at,
             Actor::Device(&d.id),
-            "sscc.pool.claim",
+            audit::actions::SSCC_POOL_CLAIM,
             &label.pool_id,
             json!({"shiftId":r.shift_id,"sscc":r.sscc,"kind":r.kind}),
         )
@@ -628,6 +657,7 @@ pub async fn stock(
 ) -> Response {
     let mut tx = app.pool.begin().await.map_err(E::internal)?;
     device_ok(&mut tx, &d).await?;
+    crate::cloud_history::require_ready(&mut tx).await?;
     let shift = (id != "warehouse").then_some(id.as_str());
     let s = if let Some(id) = shift {
         Some(scope(&mut tx, id, Some(&d.id)).await?)
@@ -638,8 +668,13 @@ pub async fn stock(
     let (boxes, pallets): (i64, i64) = sqlx::query_as(
         "SELECT count(*) FILTER(WHERE i.kind='box'),count(*) FILTER(WHERE i.kind='pallet')
  FROM sscc_pool_items i JOIN sscc_pools p ON i.pool_id=p.id
- WHERE p.shift_id IS ?1 AND i.spoiled_at IS NULL AND i.block_id IS NULL AND
- ((?2 IS NULL AND i.kind='pallet') OR (p.counterparty_id IS ?3 AND i.issuer_prefix=?2 AND
+ WHERE p.shift_id IS ?1 AND i.held_at IS NULL AND i.spoiled_at IS NULL AND i.block_id IS NULL AND
+ ((?2 IS NULL AND i.kind='pallet' AND (
+   (p.counterparty_id IS NULL AND EXISTS (SELECT 1 FROM org_profile o
+     WHERE o.id=1 AND substr(o.gln,1,9)=i.issuer_prefix AND o.pallet_extension=i.extension))
+   OR EXISTS(SELECT 1 FROM counterparty_sscc c WHERE c.counterparty_id=p.counterparty_id
+     AND c.issuer_prefix=i.issuer_prefix AND c.pallet_extension=i.extension)))
+ OR (p.counterparty_id IS ?3 AND i.issuer_prefix=?2 AND
  ((i.kind='box' AND i.extension=?4) OR (i.kind='pallet' AND i.extension=?5))))",
     )
     .bind(pool_shift)
@@ -669,6 +704,19 @@ pub async fn stock(
         if s.as_ref().is_some_and(|s| !label.matches(shift, s)) {
             continue;
         }
+        if shift.is_none() {
+            let current = owner(&mut tx, label.counterparty_id.as_deref()).await?;
+            if !label.matches(
+                None,
+                &Scope {
+                    owner: current,
+                    pallets: true,
+                    dedicated: false,
+                },
+            ) {
+                continue;
+            }
+        }
         assigned.push(label.grant(label.block_id.as_deref().ok_or_else(mismatch)?)?);
         if label.kind == "box" {
             boxes += 1
@@ -692,6 +740,9 @@ pub enum Action {
         position: u32,
     },
     Spoil {
+        sscc: String,
+    },
+    Verify {
         sscc: String,
     },
     Reprint {
@@ -747,10 +798,25 @@ pub async fn action(
                 return Err(conflict("sscc_pool_taken"));
             }
         }
+        Action::Verify { sscc } => {
+            crate::cloud_history::require_ready(&mut tx).await?;
+            let result = sqlx::query(
+                "UPDATE sscc_pool_items SET held_at=NULL WHERE pool_id=? AND sscc=?
+                 AND block_id IS NULL AND held_at IS NOT NULL AND spoiled_at IS NULL",
+            )
+            .bind(&id)
+            .bind(sscc)
+            .execute(&mut *tx)
+            .await
+            .map_err(E::internal)?;
+            if result.rows_affected() != 1 {
+                return Err(mismatch());
+            }
+        }
         Action::Reprint { sscc } => {
             let printable:bool=sqlx::query_scalar(
                 "SELECT EXISTS(SELECT 1 FROM sscc_pool_items i LEFT JOIN sscc_blocks b ON b.id=i.block_id
-                 WHERE i.pool_id=? AND i.sscc=? AND i.spoiled_at IS NULL AND b.revoked_at IS NULL)")
+                 WHERE i.pool_id=? AND i.sscc=? AND i.held_at IS NULL AND i.spoiled_at IS NULL AND b.revoked_at IS NULL)")
         .bind(&id)
         .bind(sscc).fetch_one(&mut *tx).await.map_err(E::internal)?;
             if !printable {
@@ -766,7 +832,9 @@ pub async fn action(
             if *from == 0 || from > to || *to > size {
                 return Err(mismatch());
             }
+            crate::cloud_history::require_ready(&mut tx).await?;
             assign(
+                &app,
                 &mut tx,
                 &pool,
                 device_id,
@@ -777,7 +845,15 @@ pub async fn action(
             .await?;
         }
     }
-    log(&mut tx, &at, ctx.actor(), "sscc.pool.update", &id, json!(a)).await?;
+    log(
+        &mut tx,
+        &at,
+        ctx.actor(),
+        audit::actions::SSCC_POOL_UPDATE,
+        &id,
+        json!(a),
+    )
+    .await?;
     let result = read(&mut tx, &id).await?;
     tx.commit().await.map_err(E::internal)?;
     Ok(result)
@@ -786,6 +862,7 @@ pub async fn action(
 /// A position denotes a physical label. A range intersecting either copy
 /// assigns the single underlying SSCC. All labels move in one transaction.
 async fn assign(
+    app: &AppState,
     c: &mut Db,
     pool: &Pool,
     device: &str,
@@ -825,6 +902,10 @@ async fn assign(
     .fetch_all(&mut *c)
     .await
     .map_err(E::internal)?;
+    if labels.iter().any(|label| label.kind == "pallet") {
+        crate::license::seats::require_feature(app, c, crate::license::seats::Feature::Pallets)
+            .await?;
+    }
     for label in labels {
         if (shift.is_none() && label.kind != "pallet") || !label.matches(shift, &s) {
             return Err(mismatch());

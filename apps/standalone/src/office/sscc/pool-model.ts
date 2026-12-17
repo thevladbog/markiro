@@ -88,7 +88,7 @@ export function poolError(error: unknown): string {
 }
 
 export function printable(item: Item) {
-  return item.status !== "spoiled" && item.status !== "revoked";
+  return item.status !== "held" && item.status !== "spoiled" && item.status !== "revoked";
 }
 /** Positions are physical, while grants cover one SSCC with all of its copies. */
 export function portion(pool: PoolDetail, from: number, to: number) {

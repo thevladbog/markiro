@@ -129,7 +129,7 @@ pub async fn require_site(
     if gln.as_deref() != Some(&m.organization.gln) {
         return Err(conflict("org_gln"));
     }
-    let occupied:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM shifts) OR EXISTS(SELECT 1 FROM code_owners) OR EXISTS(SELECT 1 FROM sscc_blocks) OR EXISTS(SELECT 1 FROM boxes) OR EXISTS(SELECT 1 FROM pallets) OR EXISTS(SELECT 1 FROM warehouse_pallets)").fetch_one(&mut *conn).await.map_err(ApiError::internal)?;
+    let occupied:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM shifts) OR EXISTS(SELECT 1 FROM code_owners) OR EXISTS(SELECT 1 FROM sscc_pools) OR EXISTS(SELECT 1 FROM sscc_blocks) OR EXISTS(SELECT 1 FROM boxes) OR EXISTS(SELECT 1 FROM pallets) OR EXISTS(SELECT 1 FROM warehouse_pallets)").fetch_one(&mut *conn).await.map_err(ApiError::internal)?;
     if occupied {
         return Err(conflict("history_site_not_empty"));
     }

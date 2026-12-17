@@ -249,3 +249,73 @@ async fn dedicated_roll_copies_spoilage_and_exclusive_offline_stock() {
         assert_eq!(refused.0, StatusCode::CONFLICT, "{refused:?}");
     }
 }
+
+#[tokio::test]
+async fn pool_only_edits_are_validated_persisted_and_audited() {
+    let a = admin().await;
+    let setup = shift_setup(&a).await;
+    let shift = plan_shift(&a, shift_body(&setup)).await;
+    let id = shift["id"].as_str().unwrap();
+    let path = format!("/v1/office/shifts/{id}");
+    let update = |rev: Value, pool: Value| {
+        a.call(
+            "PUT",
+            &path,
+            Some(json!({"expectedRev":rev,"ssccPool":pool})),
+        )
+    };
+    let invalid = update(
+        shift["rev"].clone(),
+        json!({"source":"general","order":"PBM"}),
+    )
+    .await;
+    assert!(invalid.0.is_client_error(), "{invalid:?}");
+    let policy = json!({"source":"general","order":"MB"});
+    let (status, changed) = update(shift["rev"].clone(), policy.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    assert_eq!(changed["ssccPool"], policy);
+    let (status, cleared) = update(changed["rev"].clone(), Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{cleared}");
+    assert!(cleared.get("ssccPool").is_none());
+    let row = |from: Value, to: Value| {
+        a.row(
+            "shift.update",
+            "shift",
+            id,
+            json!({"changed":["ssccPool"],"ssccPool":{"from":from,"to":to}}),
+        )
+    };
+    assert_eq!(
+        support::app::audit_trail(&a.app, "shift.update").await,
+        vec![row(Value::Null, policy.clone()), row(policy, Value::Null)]
+    );
+}
+
+#[tokio::test]
+async fn uncertain_stock_cannot_be_reused_until_physically_verified() {
+    let a = admin().await;
+    let path = "/v1/office/sscc/pools";
+    let (_, issued) = a
+        .call(
+            "POST",
+            path,
+            Some(json!({"requestId":uuid::Uuid::new_v4(),"boxes":2,"pallets":0,"copies":0})),
+        )
+        .await;
+    let id = issued["id"].as_str().unwrap();
+    let one = format!("{path}/{id}");
+    sqlx::query("UPDATE sscc_pool_items SET held_at='restore' WHERE pool_id=?")
+        .bind(id)
+        .execute(&a.app.state.pool)
+        .await
+        .unwrap();
+    let (_, roll) = a.call("GET", &one, None).await;
+    assert_eq!(roll["freeBoxes"], 0);
+    assert_eq!(roll["items"][0]["status"], "held");
+    let label = &roll["items"][0]["sscc"];
+    let (_, verified) = a
+        .call("POST", &one, Some(json!({"action":"verify","sscc":label})))
+        .await;
+    assert_eq!(verified["freeBoxes"], 1);
+    assert_eq!(verified["items"][1]["status"], "held");
+}

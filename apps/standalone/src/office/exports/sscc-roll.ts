@@ -32,7 +32,9 @@ export async function saveRoll(
   options: { from?: number; sscc?: string } = {},
 ): Promise<SavedFolder> {
   const unavailable = new Set(
-    pool.items.filter((i) => i.status === "spoiled" || i.status === "revoked").map((i) => i.sscc),
+    pool.items
+      .filter((i) => i.status === "held" || i.status === "spoiled" || i.status === "revoked")
+      .map((i) => i.sscc),
   );
   const positions = rollPositions(pool.items, pool.copies).filter(
     (p) =>
@@ -51,7 +53,7 @@ export function actualPositions(rows: ShiftExportRows, copies = 2) {
   const singles: RollItem[] = [];
   const filled = new Set(rows.items.map(({ boxId }) => boxId));
   for (const box of rows.boxes) {
-    if (box.disassembledAt || (!box.closedAt && !box.sscc && !filled.has(box.id))) continue;
+    if (box.disassembledAt || !filled.has(box.id)) continue;
     if (!box.closedAt || !box.sscc) throw new Error("box_unclosed");
     const item: RollItem = { kind: "box", sscc: box.sscc };
     if (!box.palletId) {

@@ -152,6 +152,20 @@ pub async fn issue_block(
         // Nothing to write: the transaction rolls back when dropped.
         return Ok(Json(block));
     }
+    let used: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sscc_blocks WHERE device_id=? AND request_id=?)",
+    )
+    .bind(&device.id)
+    .bind(&request.request_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(ApiError::internal)?;
+    if used {
+        return Err(ApiError::validation(
+            "requestId",
+            "request id already used for a label",
+        ));
+    }
     crate::cloud_history::require_ready(&mut tx).await?;
     // A prefix can be shared, but a given digit always has an unambiguous role.
     // Replays above still return the originally issued range after reassignment.

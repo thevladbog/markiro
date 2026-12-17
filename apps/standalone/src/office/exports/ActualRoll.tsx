@@ -15,7 +15,7 @@ import { useOfficeFiles } from "./office-files-context.js";
 import type { SavedFolder } from "./office-files.js";
 import { actualPositions, saveActualRoll } from "./sscc-roll.js";
 
-function closed(shift: OfficeShift) {
+export function readyForFinalExport(shift: OfficeShift) {
   return (
     shift.status === "closed" &&
     !shift.totals.openBoxes &&
@@ -103,7 +103,7 @@ function ActualDialog({
   const ready =
     !!shift.data &&
     shift.isSuccess &&
-    closed(shift.data) &&
+    readyForFinalExport(shift.data) &&
     clear &&
     positions.length > 0 &&
     positions.length <= 100000;
@@ -119,7 +119,7 @@ function ActualDialog({
         ),
         session.call((token) => session.api.getShiftExportSource(token, id)),
       ]);
-      if (!closed(current) || conflicts.total > 0) {
+      if (!readyForFinalExport(current) || conflicts.total > 0) {
         setError("office.pools.actualBlocked");
         return;
       }

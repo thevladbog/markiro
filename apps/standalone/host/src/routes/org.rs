@@ -114,6 +114,20 @@ pub async fn put_org(
         // the revision, writing a row nobody changed, or auditing a no-op.
         return Ok(Json(current));
     };
+    if validate::issuer_prefix(&org.gln) != validate::issuer_prefix(&current.gln) {
+        let issued:bool=sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM shifts s WHERE s.status='planned' AND s.sscc_pool IS NOT NULL
+              AND NOT EXISTS(SELECT 1 FROM counterparty_sscc c WHERE c.counterparty_id=s.counterparty_id)
+              AND (EXISTS(SELECT 1 FROM sscc_pools p WHERE p.shift_id=s.id)
+                   OR EXISTS(SELECT 1 FROM sscc_pool_items i WHERE i.claim_shift=s.id)))")
+          .fetch_one(&mut *tx).await.map_err(ApiError::internal)?;
+        if issued {
+            return Err(ApiError::conflict(
+                "sscc_pool",
+                "labels already issued for planned shifts",
+            ));
+        }
+    }
     let rev = next_revision(&mut tx).await.map_err(ApiError::internal)?;
     sqlx::query(
         "UPDATE org_profile SET name = ?, inn = ?, gln = ?, gs1_prefixes = ?, time_zone = ?, use_lot_numbers = ?, rev = ? WHERE id = 1",

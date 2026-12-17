@@ -9,6 +9,7 @@ import { FormDialog } from "../FormDialog.js";
 import { useOfficeFiles } from "../exports/office-files-context.js";
 import type { SavedFolder } from "../exports/office-files.js";
 import { saveRoll } from "../exports/sscc-roll.js";
+import { officeKeys, useOfficeQuery } from "../office-query.js";
 import { useOfficeSession } from "../office-session.js";
 import {
   compatible,
@@ -80,22 +81,23 @@ export function LabelSample({ label }: { label: RollPosition }) {
 }
 
 export function PoolSpoil({
+  verify = false,
   label,
   apply,
   failure,
   onClose,
-}: ActionProps & { label: RollPosition }) {
+}: ActionProps & { label: RollPosition; verify?: boolean }) {
   const { t } = useTranslation();
   return (
     <FormDialog
-      title={t("office.pools.spoil") + " · " + label.sscc}
+      title={t(verify ? "office.pools.verify" : "office.pools.spoil") + " · " + label.sscc}
       submitVariant="destructive"
-      submitLabel={t("office.pools.spoil")}
+      submitLabel={t(verify ? "office.pools.verify" : "office.pools.spoil")}
       onClose={onClose}
-      onSubmit={() => apply({ action: "spoil", sscc: label.sscc })}
+      onSubmit={() => apply({ action: verify ? "verify" : "spoil", sscc: label.sscc })}
     >
       <LabelSample label={label} />
-      <Alert tone="warn">{t("office.pools.spoilHint")}</Alert>
+      <Alert tone="warn">{t(verify ? "office.pools.verifyHint" : "office.pools.spoilHint")}</Alert>
       <Failure error={failure} />
     </FormDialog>
   );
@@ -157,6 +159,9 @@ export function PoolAssignment({
   onClose,
 }: ActionProps & { pool: PoolDetail; registry: Registry; shift: OfficeShift | null }) {
   const { t } = useTranslation();
+  const license = useOfficeQuery(officeKeys.license, (api, token) => api.getLicense(token), {
+    staleTime: 15000,
+  });
   const shifts = shift
     ? [shift]
     : registry.shifts.filter(
@@ -179,7 +184,13 @@ export function PoolAssignment({
     : target === "warehouse" && warehouse;
   const validRange =
     items.length > 0 &&
-    items.every((i) => i.status === "free" && (i.kind === "pallet" ? allowPallets : allowBoxes));
+    items.every(
+      (i) =>
+        i.status === "free" &&
+        (i.kind === "pallet"
+          ? license.data?.features.pallets === true && allowPallets
+          : allowBoxes),
+    );
   const devices = registry.devices.filter((d) =>
     current ? d.lineId === current.lineId : target === "warehouse" && warehouse,
   );

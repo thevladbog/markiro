@@ -47,6 +47,9 @@ pub mod actions {
     pub const OFFICE_USER_AVATAR_SET: &str = "office_user.avatar.set";
     pub const OFFICE_USER_AVATAR_CLEAR: &str = "office_user.avatar.clear";
     pub const ORG_UPDATE: &str = "org.update";
+    pub const SSCC_POOL_ISSUE: &str = "sscc.pool.issue";
+    pub const SSCC_POOL_CLAIM: &str = "sscc.pool.claim";
+    pub const SSCC_POOL_UPDATE: &str = "sscc.pool.update";
     pub const SSCC_EXTENSIONS_UPDATE: &str = "sscc.extensions.update";
     pub const SSCC_COUNTER_UPDATE: &str = "sscc.counter.update";
     pub const SSCC_BLOCK_SIZES_UPDATE: &str = "sscc.block_sizes.update";

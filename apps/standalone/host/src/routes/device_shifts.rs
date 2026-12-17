@@ -467,6 +467,9 @@ pub async fn create_device_shift(
         "lineId": created.line_id,
         "productionDate": created.production_date,
     });
+    if let Some(policy) = &created.sscc_pool {
+        details["ssccPool"] = json!(policy);
+    }
     if let Some(lot_number) = &created.lot_number {
         details["lotNumber"] = json!(lot_number);
     }

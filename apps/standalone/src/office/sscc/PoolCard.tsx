@@ -24,7 +24,7 @@ interface PoolCardProps {
 }
 type Dialog =
   | { kind: "assign" | "progress" }
-  | { kind: "spoil" | "repeat"; label: RollPosition }
+  | { kind: "verify" | "spoil" | "repeat"; label: RollPosition }
   | { kind: "export"; from: number };
 type Notice = { message: string } | { saved: SavedFolder };
 export function PoolCard({ id, registry, receipt, shift, onBack }: PoolCardProps) {
@@ -160,6 +160,16 @@ export function PoolCard({ id, registry, receipt, shift, onBack }: PoolCardProps
       title: t("office.sscc.table.actions"),
       render: (label) => {
         const item = byCode.get(label.sscc);
+        if (item?.status === "held" && label.copy === 1)
+          return (
+            <Button
+              size="compact"
+              variant="secondary"
+              onClick={() => open({ kind: "verify", label })}
+            >
+              {t("office.pools.verify")}
+            </Button>
+          );
         if (!item || !printable(item) || label.copy > 1) return null;
         return (
           <RowActions>
@@ -277,6 +287,7 @@ export function PoolCard({ id, registry, receipt, shift, onBack }: PoolCardProps
           shift={assignedShift ?? null}
         />
       )}
+      {dialog?.kind === "verify" && <PoolSpoil {...options} label={dialog.label} verify />}
       {dialog?.kind === "spoil" && <PoolSpoil {...options} label={dialog.label} />}
       {(dialog?.kind === "export" || dialog?.kind === "repeat") && (
         <PoolExport

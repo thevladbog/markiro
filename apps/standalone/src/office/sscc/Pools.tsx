@@ -79,7 +79,7 @@ export function Pools({ shift = null }: { shift?: OfficeShift | null }) {
       />
     );
   const planned = requiredBoxes(shift);
-  const boxCount = pools.reduce((n, p) => n + p.boxes, 0);
+  const boxCount = pools.reduce((n, p) => n + p.boxes - (p.unavailableBoxes ?? 0), 0);
   const freeBoxes = pools.reduce(
     (n, p) => n + (!shift || compatible(p, shift, registry, "box") ? p.freeBoxes : 0),
     0,

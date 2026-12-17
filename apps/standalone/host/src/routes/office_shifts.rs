@@ -506,6 +506,9 @@ pub async fn create_shift(
         "lineId": created.line_id,
         "productionDate": created.production_date,
     });
+    if let Some(policy) = &created.sscc_pool {
+        details["ssccPool"] = json!(policy);
+    }
     if let Some(lot_number) = &created.lot_number {
         details["lotNumber"] = json!(lot_number);
     }
@@ -818,6 +821,7 @@ pub async fn update_shift(
         status => return Err(shifts::status_conflict(status)),
     }
     let Some(details) = audit::update_details(&[
+        ("ssccPool", json!(current.sscc_pool), json!(policy)),
         ("lineId", json!(current.line_id), json!(line_id)),
         (
             "productionDate",

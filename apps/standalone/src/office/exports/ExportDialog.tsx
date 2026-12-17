@@ -34,7 +34,7 @@ import {
 } from "./export-checks.js";
 import { useExportPlan, yieldToUi } from "./export-plan.js";
 import { isAssembledSet, setExportRefusal } from "./export-source.js";
-import { ActualRoll } from "./ActualRoll.js";
+import { ActualRoll, readyForFinalExport } from "./ActualRoll.js";
 import { SetClipboardDialog } from "./SetClipboardDialog.js";
 import { OfficeFilesError, type SavedFolder } from "./office-files.js";
 import { storeExportFiles } from "./stored-files.js";
@@ -78,7 +78,7 @@ type Outcome =
 
 export interface ExportDialogProps {
   /** An active or closed shift. */
-  shift: Pick<OfficeShift, "id" | "number" | "mode">;
+  shift: Pick<OfficeShift, "id" | "number" | "mode" | "ssccPool">;
   sourceKind?: "native" | "cloud";
   setAssembly?: boolean;
   onPrintSets?: (timeZone: string) => void;
@@ -295,6 +295,12 @@ export function ExportDialog({
             setMode
               ? session.call((token) => session.api.listShiftSets(token, shift.id))
               : undefined,
+            sourceKind === "native" && shift.ssccPool
+              ? Promise.all([
+                  session.call((token) => session.api.getShift(token, shift.id)),
+                  session.call((token) => session.api.listConflicts(token, conflictQuery)),
+                ])
+              : undefined,
           ]),
           calledOffWhileReading,
         ]);
@@ -311,7 +317,11 @@ export function ExportDialog({
         setOutcome({ kind: "cancelled" });
         return;
       }
-      const [freshRows, freshSets] = fresh;
+      const [freshRows, freshSets, check] = fresh;
+      if (check && (!readyForFinalExport(check[0]) || check[1].total > 0)) {
+        setOutcome({ kind: "failed", message: t("office.pools.actualBlocked") });
+        return;
+      }
       const originalZone =
         sourceKind === "cloud"
           ? requireHistoryTimeZone(freshRows.organization.timeZone)

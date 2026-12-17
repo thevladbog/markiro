@@ -19,16 +19,18 @@ CREATE TABLE sscc_pool_items (
  pool_id TEXT NOT NULL REFERENCES sscc_pools(id),
  position INTEGER NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('box','pallet')),
  serial INTEGER NOT NULL, extension INTEGER NOT NULL, issuer_prefix TEXT NOT NULL,
- spoiled_at TEXT, block_id TEXT UNIQUE REFERENCES sscc_blocks(id),
+ held_at TEXT, spoiled_at TEXT, block_id TEXT UNIQUE REFERENCES sscc_blocks(id),
  claim_shift TEXT REFERENCES shifts(id), assigned INTEGER NOT NULL DEFAULT 0,
  UNIQUE(pool_id,position), UNIQUE(issuer_prefix,extension,serial)
 );
-CREATE INDEX sscc_stock_remaining ON sscc_pool_items(pool_id,kind) WHERE block_id IS NULL AND spoiled_at IS NULL;
+CREATE INDEX sscc_stock_remaining ON sscc_pool_items(pool_id,kind) WHERE block_id IS NULL AND held_at IS NULL AND spoiled_at IS NULL;
 CREATE INDEX sscc_stock_shift ON sscc_pool_items(claim_shift);
 
 CREATE VIEW sscc_pool_summary AS
 SELECT p.*,
- (SELECT count(*) FROM sscc_pool_items i WHERE i.pool_id=p.id AND kind='box' AND block_id IS NULL AND spoiled_at IS NULL) AS free_boxes,
- (SELECT count(*) FROM sscc_pool_items i WHERE i.pool_id=p.id AND kind='pallet' AND block_id IS NULL AND spoiled_at IS NULL) AS free_pallets,
+ (SELECT count(*) FROM sscc_pool_items i LEFT JOIN sscc_blocks b ON b.id=i.block_id WHERE i.pool_id=p.id AND kind='box'
+   AND (i.spoiled_at IS NOT NULL OR i.held_at IS NOT NULL OR (b.revoked_at IS NOT NULL AND b.consumed_through IS NULL))) AS unavailable_boxes,
+ (SELECT count(*) FROM sscc_pool_items i WHERE i.pool_id=p.id AND kind='box' AND block_id IS NULL AND held_at IS NULL AND spoiled_at IS NULL) AS free_boxes,
+ (SELECT count(*) FROM sscc_pool_items i WHERE i.pool_id=p.id AND kind='pallet' AND block_id IS NULL AND held_at IS NULL AND spoiled_at IS NULL) AS free_pallets,
  (SELECT count(*) FROM sscc_pool_items i JOIN sscc_blocks b ON b.id=i.block_id WHERE i.pool_id=p.id AND b.consumed_through IS NOT NULL) AS used
 FROM sscc_pools p;
