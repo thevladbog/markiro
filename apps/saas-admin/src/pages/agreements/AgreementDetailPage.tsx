@@ -1,22 +1,32 @@
+import { usePlatformPrincipal } from "../../auth/PlatformAuthBoundary.js";
+import {
+  AgreementConditions,
+  conditionPayload,
+  conditionsOf,
+  invalidField,
+  type Conditions,
+} from "./AgreementConditions.js";
+import { OrderForm } from "./OrderForm.js";
+import { useNavigationGuard } from "../../layout/NavigationGuard.js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useParams } from "react-router";
 import {
   AGREEMENT_TRANSITIONS,
-  type AgreementDocumentForm,
+  type AgreementChannel,
+  type AgreementProof,
+  type AgreementOrder,
   type AgreementStatus,
 } from "@markiro/platform-contracts";
 import {
   Alert,
   Button,
-  Card,
   Combobox,
   ConfirmDialog,
-  DefinitionGrid,
   EmptyState,
-  Input,
-  SectionHeader,
+  Textarea,
+  Select,
   Spinner,
   StatusChip,
 } from "@markiro/ui";
@@ -35,8 +45,11 @@ import {
   type AgreementDetail as AgreementDetailData,
   type AgreementDocument,
 } from "./api.js";
-import { AGREEMENT_STATUS_TO_PHASE } from "./AgreementsPage.js";
-import { AgreementDocumentFormField } from "./AgreementDocumentFormField.js";
+import { RecordHeader, Facts } from "../commerce/Registry.js";
+import { useCommerceFormat } from "../commerce/format.js";
+import { getInvoice } from "../billing/api.js";
+import { AgreementStatusChip } from "./AgreementsPage.js";
+
 import {
   AgreementRequisitesForm,
   fromRequisites,
@@ -56,6 +69,7 @@ const ALLOWED_UPLOAD_TYPES = new Set([
 const MAX_UPLOAD_MB = 20;
 
 type Confirming =
+  | { kind: "confirm"; status: "sent" | "signed"; document: AgreementDocument }
   | { kind: "terminate" }
   | { kind: "unlink" }
   | { kind: "delete"; document: AgreementDocument }
@@ -86,23 +100,61 @@ function AgreementDetail({ id, detail }: { id: string; detail: AgreementDetailDa
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [candidate, setCandidate] = useState<string>("");
   const [draft, setDraft] = useState<RequisitesDraft>(() => fromRequisites(detail.counterparty));
-  const [documentForm, setDocumentForm] = useState<AgreementDocumentForm>(detail.documentForm);
+  const [conditions, setConditions] = useState(() => conditionsOf(detail));
+  const [invalid, setInvalid] = useState<string | null>(null);
+  const [channel, setChannel] = useState<AgreementChannel>("email");
+  const [selected, setSelected] = useState("");
+  const [editingOrder, setEditingOrder] = useState(false);
+  const snapshot = detail.orderSnapshot;
+  const sent = detail.status === "sent";
+  const { capabilities } = usePlatformPrincipal();
+  const canWrite = capabilities.includes("agreements.write");
+  const billing = capabilities.includes("billing.read");
+  const invoiceId = snapshot?.order.invoiceId;
+  const invoice = useQuery({
+    queryKey: ["platform", "invoices", invoiceId],
+    queryFn: () => getInvoice(invoiceId ?? ""),
+    enabled: Boolean(invoiceId && billing && sent),
+    retry: false,
+  });
+  const linkedInvoice =
+    billing &&
+    invoice.data &&
+    invoice.data.id === invoiceId &&
+    invoice.data.tenantId === snapshot?.order.tenantId &&
+    invoice.data.total === snapshot.total &&
+    !invoice.isError
+      ? invoice.data
+      : undefined;
+  const paid =
+    linkedInvoice?.status === "paid" &&
+    linkedInvoice.paymentSummary?.status === "paid" &&
+    linkedInvoice.paymentSummary.remainingAmount === "0.00";
+  const { money, date } = useCommerceFormat();
+  const canEdit = canWrite && detail.editable && !sent;
+  const [downloadError, setDownloadError] = useState(false);
   const [saved, setSaved] = useState(false);
 
   const tenantName = useTenantName(detail.tenantId);
   const candidates = useQuery({
     queryKey: ["platform", "agreements", id, "tenant-candidates"],
     queryFn: () => agreementTenantCandidates(id),
-    enabled: detail.tenantId === null,
+    enabled: canWrite && detail.tenantId === null,
   });
 
   const invalidate = () => {
     void client.invalidateQueries({ queryKey: ["platform", "agreements"] });
   };
   const transition = useMutation({
-    mutationFn: (input: { status: AgreementStatus; reason?: string }) =>
-      transitionAgreement(id, input.status, input.reason),
-    onSuccess: () => {
+    mutationFn: (input: {
+      status: AgreementStatus;
+      reason?: string;
+      proof?: AgreementProof;
+      channel?: AgreementChannel;
+    }) => transitionAgreement(id, input.status, input.reason, input.proof, input.channel),
+    onSuccess: (result) => {
+      client.setQueryData(["platform", "agreements", id], result);
+      setSelected("");
       setConfirming(null);
       setTerminationReason("");
       invalidate();
@@ -134,10 +186,18 @@ function AgreementDetail({ id, detail }: { id: string; detail: AgreementDetailDa
       invalidate();
     },
   });
+  const saveOrder = useMutation({
+    mutationFn: (order: AgreementOrder) => updateAgreement(id, { order }),
+    onSuccess: (result) => {
+      client.setQueryData(["platform", "agreements", id], result);
+      setEditingOrder(false);
+      invalidate();
+    },
+  });
   const save = useMutation({
-    mutationFn: (submitted: { draft: RequisitesDraft; documentForm: AgreementDocumentForm }) =>
+    mutationFn: (submitted: { draft: RequisitesDraft; conditions: Conditions }) =>
       updateAgreement(id, {
-        documentForm: submitted.documentForm,
+        ...conditionPayload(submitted.conditions),
         counterparty: toRequisitesInput(submitted.draft),
       }),
     onSuccess: (response, submitted) => {
@@ -146,88 +206,232 @@ function AgreementDetail({ id, detail }: { id: string; detail: AgreementDetailDa
       setDraft((current) =>
         current === submitted.draft ? fromRequisites(response.agreement.counterparty) : current,
       );
-      setDocumentForm((current) =>
-        current === submitted.documentForm ? response.agreement.documentForm : current,
-      );
+      setConditions((c) => (c === submitted.conditions ? conditionsOf(response.agreement) : c));
+      client.setQueryData(["platform", "agreements", id], response);
       setSaved(true);
       invalidate();
     },
   });
 
-  const nextStatuses: readonly AgreementStatus[] = AGREEMENT_TRANSITIONS[detail.status];
+  const nextStatuses: readonly AgreementStatus[] = canWrite
+    ? AGREEMENT_TRANSITIONS[detail.status]
+    : [];
   const stored = fromRequisites(detail.counterparty);
   const dirty =
-    documentForm !== detail.documentForm ||
+    JSON.stringify(conditions) !== JSON.stringify(conditionsOf(detail)) ||
     (Object.keys(stored) as (keyof RequisitesDraft)[]).some((key) => stored[key] !== draft[key]);
-  const format = new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium" });
+  const busy =
+    transition.isPending ||
+    save.isPending ||
+    upload.isPending ||
+    removeAttachment.isPending ||
+    render.isPending ||
+    saveOrder.isPending;
+  const blocked = busy || dirty || editingOrder;
+  useNavigationGuard(detail.editable && dirty, busy);
+  const eligible = detail.documents.filter(
+    (file) =>
+      !file.stale &&
+      (snapshot
+        ? file.kind === "draft"
+        : file.kind === "attachment" &&
+          file.mediaType === "application/pdf" &&
+          file.sha256 !== detail.dispatch?.sha256),
+  );
+  const reviewed = snapshot
+    ? sent
+      ? eligible.find(
+          (file) =>
+            file.id === detail.dispatch?.documentId && file.sha256 === detail.dispatch.sha256,
+        )
+      : eligible[0]
+    : eligible.find((file) => file.id === selected);
+  const ready = Boolean(
+    reviewed &&
+    (!sent || detail.dispatch) &&
+    (!snapshot || !sent || (paid && !invoice.isFetching)) &&
+    (snapshot ||
+      (detail.city &&
+        detail.conclusionDate &&
+        detail.terms.scope &&
+        (detail.counterparty.kind !== "legal_entity" ||
+          (detail.signatory.fullName &&
+            detail.signatory.position &&
+            detail.signatory.authorityBasis)))),
+  );
+  const titleOf = (status: "sent" | "signed") =>
+    t(
+      status === "sent"
+        ? "agreements.deal.dispatch"
+        : snapshot
+          ? "agreements.deal.accept"
+          : "agreements.deal.sign",
+    );
+  const format = new Intl.DateTimeFormat(i18n.language, {
+    dateStyle: "medium",
+    timeZone: "Europe/Moscow",
+  });
   const dash = <span className="agreement-muted">—</span>;
 
   const openDocument = async (documentId: string) => {
     // Opened synchronously from the click: a popup blocker refuses a
     // window.open that happens after an await. `noopener` would make the
     // call return null, so the handle is kept and its opener cleared.
+    setDownloadError(false);
     const tab = window.open("", "_blank");
     if (tab) tab.opener = null;
     try {
       const { url } = await downloadAgreementDocument(id, documentId);
       if (tab) tab.location.replace(url);
       else window.location.assign(url);
-    } catch (error) {
+    } catch {
       tab?.close();
-      throw error;
+      setDownloadError(true);
     }
   };
 
-  const tenantFact = detail.tenantId ? (
-    <TenantLink tenantId={detail.tenantId} name={tenantName.data} />
-  ) : (
-    <span className="agreement-muted">{t("agreements.list.noTenant")}</span>
-  );
-
+  const scope = detail.terms.scope;
+  const taskTitle =
+    !detail.editable || !canWrite
+      ? t("commerce.recordState")
+      : snapshot
+        ? t(sent ? "commerce.checkPayment" : "commerce.sendOrder")
+        : t(sent ? "commerce.checkCopy" : "commerce.prepareCopy");
   return (
-    <section className="catalog-page agreement-page">
-      <SectionHeader
-        eyebrow="COMMERCE / AGREEMENTS"
+    <section className="commerce-record agreement-page">
+      <RecordHeader
         title={detail.number}
-        description={detail.counterpartyName}
-        actions={
-          <StatusChip
-            phase={AGREEMENT_STATUS_TO_PHASE[detail.status]}
-            label={t(`agreements.statuses.${detail.status}`)}
-          />
+        subtitle={detail.counterpartyName}
+        back={{ to: "/agreements", label: t("agreements.title") }}
+        status={
+          snapshot && sent && paid ? (
+            <StatusChip phase="attention" label={t("commerce.paidReview")} />
+          ) : (
+            <AgreementStatusChip offer={Boolean(snapshot)} status={detail.status} />
+          )
         }
       />
+      {!detail.editable && (
+        <Alert tone="info">
+          {t(detail.evidence ? "agreements.deal.frozen" : "agreements.deal.archive")}
+        </Alert>
+      )}
+      {detail.editable && dirty && <Alert tone="warn">{t("agreements.deal.dirty")}</Alert>}
 
-      <DefinitionGrid
-        className="agreement-facts"
-        items={[
-          {
-            id: "inn",
-            term: t("agreements.columns.inn"),
-            description: detail.counterpartyInn ?? dash,
-            mono: true,
-          },
-          {
-            id: "date",
-            term: t("agreements.columns.conclusionDate"),
-            description: detail.conclusionDate ?? dash,
-            mono: true,
-          },
-          {
-            id: "form",
-            term: t("agreements.columns.documentForm"),
-            description: t(`agreements.documentForm.${detail.documentForm}`),
-          },
-          { id: "tenant", term: t("agreements.columns.tenant"), description: tenantFact },
-        ]}
-      />
-
-      {!detail.editable && <Alert tone="info">{t("agreements.detail.frozen")}</Alert>}
-
-      <div className="agreement-layout">
-        <aside className="agreement-layout__side">
-          <Card title={t("agreements.sections.transitions")} titleAs="h2">
+      <div className="record-layout">
+        <aside className="record-side">
+          <section className="record-task">
+            <span className="commerce-kicker">
+              {t(
+                detail.editable && canWrite ? "commerce.nextAction" : "agreements.sections.status",
+              )}
+            </span>
+            <h2>{taskTitle}</h2>
             <div className="agreement-panel">
+              {canWrite && detail.editable && (
+                <>
+                  <p>
+                    {t(
+                      snapshot
+                        ? sent
+                          ? "agreements.deal.paymentHint"
+                          : "agreements.deal.sendOrderHint"
+                        : sent
+                          ? "agreements.deal.signedHint"
+                          : "agreements.deal.sendHint",
+                    )}
+                  </p>
+                  {snapshot && sent && (
+                    <div className="record-balance">
+                      <Facts
+                        rows={[
+                          [t("billing.dueDate"), date(snapshot.due)],
+                          [t("commerce.toPay"), money(snapshot.total)],
+                          [
+                            t("commerce.confirmed"),
+                            linkedInvoice?.paymentSummary
+                              ? money(linkedInvoice.paymentSummary.confirmedAmount)
+                              : "—",
+                          ],
+                        ]}
+                      />
+                      {billing && (
+                        <Link to={"/invoices/" + snapshot.order.invoiceId}>
+                          {t("commerce.openInvoice")}
+                        </Link>
+                      )}
+                      {invoice.isPending ? (
+                        <Spinner label={t("billing.loadingDetail")} />
+                      ) : !linkedInvoice ? (
+                        <Alert tone="warn">{t("commerce.balanceUnavailable")}</Alert>
+                      ) : (
+                        !paid && <p>{t("commerce.notPaid")}</p>
+                      )}
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        disabled={invoice.isFetching || busy}
+                        onClick={() => void invoice.refetch()}
+                      >
+                        {t("commerce.refreshPayment")}
+                      </Button>
+                    </div>
+                  )}
+                  {sent && !detail.dispatch && (
+                    <Alert tone="warn">{t("agreements.deal.legacySent")}</Alert>
+                  )}
+                  {!snapshot && eligible.length === 0 && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      disabled={blocked}
+                      onClick={() => fileInput.current?.click()}
+                    >
+                      {t("commerce.attachPdf")}
+                    </Button>
+                  )}
+                  {!snapshot && eligible.length > 0 && (
+                    <Select
+                      native
+                      id="deal-file"
+                      label={t(sent ? "agreements.deal.signedFile" : "agreements.deal.file")}
+                      value={selected}
+                      onValueChange={setSelected}
+                      options={[
+                        { value: "", label: t("agreements.deal.choose") },
+                        ...eligible.map((file) => ({
+                          value: file.id,
+                          label: file.filename + " · " + file.sha256.slice(0, 10),
+                        })),
+                      ]}
+                    />
+                  )}
+                  {reviewed && (
+                    <Button
+                      variant="secondary"
+                      type="button"
+                      onClick={() => void openDocument(reviewed.id)}
+                    >
+                      {t("agreements.deal.review")}
+                    </Button>
+                  )}
+                  {!ready && !snapshot && !sent && (
+                    <p className="agreement-panel__note">{t("agreements.deal.required")}</p>
+                  )}
+                </>
+              )}
+              {detail.dispatch && (
+                <p className="agreement-panel__note">
+                  {t("agreements.deal.dispatched")} ·{" "}
+                  {t("agreements.deal.via_" + detail.dispatch.channel)} ·{" "}
+                  {new Intl.DateTimeFormat(i18n.language, {
+                    dateStyle: "medium",
+                    timeStyle: "short",
+                    timeZone: "Europe/Moscow",
+                  }).format(new Date(detail.dispatch.at))}{" "}
+                  {t("agreements.deal.msk")}
+                </p>
+              )}
               {detail.terminatedAt && (
                 <p className="agreement-panel__note">
                   {t("agreements.detail.terminatedAt", {
@@ -240,60 +444,62 @@ function AgreementDetail({ id, detail }: { id: string; detail: AgreementDetailDa
                 <p className="agreement-panel__note">{t("agreements.detail.noTransitions")}</p>
               ) : (
                 <div className="agreement-transitions">
-                  {nextStatuses.map((status) => (
+                  {[...nextStatuses].reverse().map((status) => (
                     <Button
                       key={status}
                       type="button"
                       variant={
                         status === "terminated"
                           ? "destructive"
-                          : status === "signed"
+                          : status === "signed" || status === "sent"
                             ? "primary"
                             : "secondary"
                       }
-                      disabled={transition.isPending}
+                      disabled={blocked || ((status === "signed" || status === "sent") && !ready)}
                       onClick={() =>
                         status === "terminated"
                           ? setConfirming({ kind: "terminate" })
-                          : transition.mutate({ status })
+                          : status === "sent" || status === "signed"
+                            ? reviewed &&
+                              setConfirming({ kind: "confirm", status, document: reviewed })
+                            : transition.mutate({ status })
                       }
                     >
-                      {t(`agreements.transitions.${status}`)}
+                      {status === "sent" || status === "signed"
+                        ? titleOf(status)
+                        : t(`agreements.transitions.${status}`)}
                     </Button>
                   ))}
                 </div>
               )}
               {transition.error && confirming === null && (
-                <Alert tone="error">{transition.error.message}</Alert>
+                <Alert tone="error">{t("agreements.deal.conflict")}</Alert>
               )}
             </div>
-          </Card>
+          </section>
 
-          <Card title={t("agreements.sections.tenant")} titleAs="h2">
+          <section className="record-tenant">
+            <h2>{t("agreements.sections.tenant")}</h2>
             <div className="agreement-panel">
               {detail.tenantId ? (
                 <>
                   <p className="agreement-panel__value">
-                    {tenantName.data ?? (
-                      <span className="agreement-muted">
-                        {tenantName.isPending
-                          ? t("agreements.detail.tenantLoading")
-                          : detail.tenantId}
-                      </span>
-                    )}
+                    <TenantLink tenantId={detail.tenantId} name={tenantName.data} />
                   </p>
                   <div className="agreement-transitions">
                     <Link className="agreement-link-button" to={`/tenants/${detail.tenantId}`}>
                       {t("agreements.detail.openTenant")}
                     </Link>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      disabled={unlink.isPending}
-                      onClick={() => setConfirming({ kind: "unlink" })}
-                    >
-                      {t("agreements.detail.unlinkTenant")}
-                    </Button>
+                    {canWrite && !snapshot && (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        disabled={unlink.isPending}
+                        onClick={() => setConfirming({ kind: "unlink" })}
+                      >
+                        {t("agreements.detail.unlinkTenant")}
+                      </Button>
+                    )}
                   </div>
                 </>
               ) : (
@@ -331,126 +537,210 @@ function AgreementDetail({ id, detail }: { id: string; detail: AgreementDetailDa
                 </>
               )}
             </div>
-          </Card>
+          </section>
         </aside>
 
-        <div className="agreement-layout__main">
-          <Card title={t("agreements.sections.requisites")} titleAs="h2">
-            {detail.editable ? (
-              <form
-                className="agreement-panel"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  setSaved(false);
-                  save.mutate({ draft, documentForm });
-                }}
-              >
-                <div
-                  role="group"
-                  aria-label={t("agreements.sections.contract")}
-                  className="agreement-group"
-                >
-                  <h3 className="agreement-group__title">{t("agreements.sections.contract")}</h3>
-                  <div className="agreement-group__grid">
-                    <AgreementDocumentFormField
-                      value={documentForm}
-                      onChange={(next) => {
-                        setSaved(false);
-                        setDocumentForm(next);
-                      }}
-                    />
-                  </div>
-                </div>
-                <AgreementRequisitesForm
-                  value={draft}
-                  onChange={(next) => {
-                    setSaved(false);
-                    setDraft(next);
-                  }}
+        <div className="record-main">
+          {!snapshot && (
+            <section className="record-summary">
+              <h2>{t("commerce.individualTerms")}</h2>
+              <Facts
+                rows={[
+                  [
+                    t("agreements.columns.documentForm"),
+                    t("agreements.documentForm." + detail.documentForm),
+                  ],
+                  [t("agreements.fields.city"), detail.city ?? dash],
+                  [t("agreements.columns.conclusionDate"), date(detail.conclusionDate)],
+                  [t("agreements.sections.signatory"), detail.signatory.fullName],
+                  [t("agreements.fields.signatoryPosition"), detail.signatory.position],
+                  [t("agreements.fields.authorityBasis"), detail.signatory.authorityBasis],
+                  [t("commerce.plan"), scope?.plan],
+                ]}
+              />
+              {(scope ||
+                detail.terms.disputeVenue ||
+                detail.terms.penaltyRatePercent ||
+                detail.terms.penaltyCapPercent) && (
+                <details className="commerce-more">
+                  <summary>{t("commerce.conditions")}</summary>
+                  <Facts
+                    rows={[
+                      [t("commerce.site"), scope?.site],
+                      [t("agreements.deal.period"), scope?.period],
+                      [t("agreements.deal.price"), scope?.price],
+                      [t("agreements.deal.activation"), scope?.activation],
+                      [t("agreements.deal.limits"), scope?.limits],
+                      [t("agreements.deal.services"), scope?.services],
+                      [t("agreements.fields.disputeVenue"), detail.terms.disputeVenue],
+                      [t("agreements.fields.penaltyRate"), detail.terms.penaltyRatePercent],
+                      [t("agreements.fields.penaltyCap"), detail.terms.penaltyCapPercent],
+                    ]}
+                  />
+                </details>
+              )}
+            </section>
+          )}
+          {snapshot && (
+            <section className="record-summary">
+              <h2>{t("agreements.deal.offer")}</h2>
+              <div className="agreement-panel">
+                <Facts
+                  rows={[
+                    [
+                      t("agreements.deal.offerBadge"),
+                      <a href={snapshot.offer.url} target="_blank" rel="noreferrer">
+                        {snapshot.offer.code} / {snapshot.offer.revision} · PDF
+                      </a>,
+                    ],
+                    [
+                      t("agreements.deal.invoice"),
+                      billing ? (
+                        <Link to={"/invoices/" + snapshot.order.invoiceId}>
+                          {snapshot.number} · {date(snapshot.issued)}
+                        </Link>
+                      ) : (
+                        snapshot.number + " · " + date(snapshot.issued)
+                      ),
+                    ],
+                    [t("commerce.site"), snapshot.order.site],
+                    [
+                      t("commerce.programs"),
+                      snapshot.lines
+                        .map(
+                          (line) => line.name + " × " + line.quantity + " · " + money(line.amount),
+                        )
+                        .join(", "),
+                    ],
+                    [t("commerce.plan"), t("commerce.plans." + snapshot.order.plan)],
+                    [t("billing.dueDate"), date(snapshot.due)],
+                    [t("commerce.toPay"), money(snapshot.total)],
+                  ]}
                 />
-                <p className="agreement-panel__note">{t("agreements.detail.editHint")}</p>
-                {save.error && <Alert tone="error">{save.error.message}</Alert>}
-                {saved && !dirty && <Alert tone="ok">{t("agreements.detail.saved")}</Alert>}
-                <div className="agreement-transitions">
-                  <Button type="submit" disabled={!dirty || save.isPending}>
-                    {t("agreements.detail.save")}
+                <details className="commerce-more">
+                  <summary>{t("commerce.orderDetails")}</summary>
+                  <Facts
+                    rows={[
+                      [t("agreements.deal.email"), snapshot.order.email],
+                      [t("agreements.deal.contact"), snapshot.order.contact],
+                      ...(snapshot.order.factory
+                        ? ([
+                            [t("agreements.deal.lines"), snapshot.order.factory.lines],
+                            [t("agreements.deal.stations"), snapshot.order.factory.stations],
+                            [t("agreements.deal.office"), snapshot.order.factory.office],
+                          ] as const)
+                        : []),
+                      [
+                        t("commerce.handheld"),
+                        t(snapshot.order.handheld ? "commerce.included" : "commerce.notIncluded"),
+                      ],
+                      ...(snapshot.order.extraLines
+                        ? ([[t("agreements.deal.extraLines"), snapshot.order.extraLines]] as const)
+                        : []),
+                      ...(snapshot.order.extraStations
+                        ? ([
+                            [t("agreements.deal.extraStations"), snapshot.order.extraStations],
+                          ] as const)
+                        : []),
+                      [t("agreements.deal.extras"), snapshot.order.extras],
+                      [t("agreements.deal.services"), snapshot.order.services],
+                      [
+                        t("agreements.deal.adjustments"),
+                        money(snapshot.order.discount ?? "0") + " · " + snapshot.order.adjustments,
+                      ],
+                      [
+                        "SHA-256",
+                        <code className="agreement-digest">{snapshot.offer.sha256}</code>,
+                      ],
+                    ]}
+                  />
+                </details>
+                {canEdit && (
+                  <Button
+                    variant="secondary"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setEditingOrder((v) => !v)}
+                  >
+                    {t(editingOrder ? "agreements.detail.cancel" : "agreements.deal.editOrder")}
                   </Button>
+                )}
+                {editingOrder && (
+                  <OrderForm
+                    initial={snapshot.order}
+                    busy={busy}
+                    onSubmit={(order) => saveOrder.mutate(order)}
+                  />
+                )}
+                {saveOrder.error && <Alert tone="error">{t("agreements.deal.invoiceError")}</Alert>}
+              </div>
+            </section>
+          )}
+          <section className="record-documents">
+            <header>
+              <h2>{t("agreements.sections.documents")}</h2>
+              <div className="record-tools">
+                {canEdit && (
                   <Button
                     type="button"
                     variant="secondary"
-                    disabled={!dirty || save.isPending}
-                    onClick={() => {
-                      setDraft(stored);
-                      setDocumentForm(detail.documentForm);
-                    }}
+                    disabled={blocked}
+                    onClick={() => render.mutate()}
                   >
-                    {t("agreements.detail.reset")}
+                    {t(snapshot ? "agreements.deal.render" : "agreements.detail.renderDraft")}
                   </Button>
-                </div>
-              </form>
-            ) : (
-              <AgreementRequisitesSummary value={stored} />
-            )}
-          </Card>
-
-          <Card
-            title={t("agreements.sections.documents")}
-            titleAs="h2"
-            actions={
-              <>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  disabled={render.isPending}
-                  onClick={() => render.mutate()}
-                >
-                  {t("agreements.detail.renderDraft")}
-                </Button>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  disabled={upload.isPending}
-                  onClick={() => fileInput.current?.click()}
-                >
-                  {t("agreements.detail.uploadFile")}
-                </Button>
-              </>
-            }
-          >
+                )}
+                {canWrite && detail.editable && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={blocked}
+                    onClick={() => fileInput.current?.click()}
+                  >
+                    {t("agreements.detail.uploadFile")}
+                  </Button>
+                )}
+              </div>
+            </header>
             <div className="agreement-panel">
-              <input
-                ref={fileInput}
-                className="agreement-file-input"
-                type="file"
-                tabIndex={-1}
-                aria-label={t("agreements.detail.attach")}
-                accept=".pdf,.docx,.png,.jpg,.jpeg"
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  event.target.value = "";
-                  if (!file) return;
-                  // Courtesy checks that save a round trip; the byte-level
-                  // check in the API is the real control.
-                  if (!ALLOWED_UPLOAD_TYPES.has(file.type)) {
-                    setUploadError(t("agreements.detail.badAttachmentType"));
-                    return;
-                  }
-                  if (file.size > MAX_UPLOAD_MB * 1024 * 1024) {
-                    setUploadError(t("agreements.detail.tooLarge", { mb: MAX_UPLOAD_MB }));
-                    return;
-                  }
-                  setUploadError(null);
-                  upload.mutate(file);
-                }}
-              />
-              <p className="agreement-panel__note">
-                {t("agreements.detail.uploadHint", { mb: MAX_UPLOAD_MB })}
-              </p>
+              {canWrite && detail.editable && (
+                <>
+                  <input
+                    ref={fileInput}
+                    className="agreement-file-input"
+                    type="file"
+                    tabIndex={-1}
+                    aria-label={t("agreements.detail.attach")}
+                    accept=".pdf,.docx,.png,.jpg,.jpeg"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      event.target.value = "";
+                      if (!file) return;
+                      // Courtesy checks that save a round trip; the byte-level
+                      // check in the API is the real control.
+                      if (!ALLOWED_UPLOAD_TYPES.has(file.type)) {
+                        setUploadError(t("agreements.detail.badAttachmentType"));
+                        return;
+                      }
+                      if (file.size > MAX_UPLOAD_MB * 1024 * 1024) {
+                        setUploadError(t("agreements.detail.tooLarge", { mb: MAX_UPLOAD_MB }));
+                        return;
+                      }
+                      setUploadError(null);
+                      upload.mutate(file);
+                    }}
+                  />
+                  <p className="agreement-panel__note">
+                    {t("agreements.detail.uploadHint", { mb: MAX_UPLOAD_MB })}
+                  </p>
+                </>
+              )}
+              {downloadError && <Alert tone="error">{t("agreements.deal.downloadError")}</Alert>}
               {uploadError && <Alert tone="error">{uploadError}</Alert>}
-              {upload.error && <Alert tone="error">{upload.error.message}</Alert>}
-              {render.error && <Alert tone="error">{render.error.message}</Alert>}
+              {upload.error && <Alert tone="error">{t("agreements.deal.conflict")}</Alert>}
+              {render.error && <Alert tone="error">{t("agreements.deal.conflict")}</Alert>}
 
-              {detail.documents.some((document) => document.stale) && (
+              {detail.editable && detail.documents.some((document) => document.stale) && (
                 // The record says one thing and the stored file says another.
                 // Said before the download button, not after: the point is to
                 // stop an operator sending a document that no longer matches.
@@ -469,12 +759,26 @@ function AgreementDetail({ id, detail }: { id: string; detail: AgreementDetailDa
                       <div className="agreement-docs__main">
                         <span className="agreement-docs__name">{row.filename}</span>
                         <span className="agreement-docs__meta">
-                          {t(`agreements.documentKinds.${row.kind}`)}
+                          {detail.evidence?.documentId === row.id
+                            ? t(
+                                snapshot
+                                  ? "agreements.deal.accepted"
+                                  : "agreements.deal.signedFile",
+                              )
+                            : detail.dispatch?.documentId === row.id
+                              ? t("agreements.deal.dispatched")
+                              : snapshot && row.kind === "draft"
+                                ? t("agreements.deal.order")
+                                : t(`agreements.documentKinds.${row.kind}`)}
                           {" · "}
                           {t("agreements.detail.sizeKb", { count: Math.ceil(row.byteSize / 1024) })}
                           {" · "}
                           {format.format(new Date(row.createdAt))}
                         </span>
+                        <details className="commerce-more">
+                          <summary>SHA-256</summary>
+                          <code className="agreement-digest">{row.sha256}</code>
+                        </details>
                         {row.stale && (
                           <StatusChip phase="attention" label={t("agreements.detail.staleBadge")} />
                         )}
@@ -488,27 +792,168 @@ function AgreementDetail({ id, detail }: { id: string; detail: AgreementDetailDa
                         >
                           {t("agreements.detail.download")}
                         </Button>
-                        {row.kind === "attachment" && (
-                          <Button
-                            type="button"
-                            size="compact"
-                            variant="secondary"
-                            disabled={removeAttachment.isPending}
-                            onClick={() => setConfirming({ kind: "delete", document: row })}
-                          >
-                            {t("agreements.detail.deleteAttachment")}
-                          </Button>
-                        )}
+                        {canWrite &&
+                          detail.editable &&
+                          detail.dispatch?.documentId !== row.id &&
+                          row.kind === "attachment" && (
+                            <Button
+                              type="button"
+                              size="compact"
+                              variant="secondary"
+                              disabled={blocked}
+                              onClick={() => setConfirming({ kind: "delete", document: row })}
+                            >
+                              {t("agreements.detail.deleteAttachment")}
+                            </Button>
+                          )}
                       </span>
                     </li>
                   ))}
                 </ul>
               )}
             </div>
-          </Card>
+          </section>
+          <section className="record-requisites">
+            <h2>{t("agreements.sections.requisites")}</h2>
+            {canEdit && !snapshot ? (
+              <form
+                className="agreement-panel"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  setSaved(false);
+                  const error = invalidField({
+                    ...conditionPayload(conditions),
+                    counterparty: toRequisitesInput(draft),
+                  });
+                  setInvalid(error);
+                  if (!error) save.mutate({ draft, conditions });
+                }}
+              >
+                <div
+                  role="group"
+                  aria-label={t("agreements.sections.contract")}
+                  className="agreement-group"
+                >
+                  <h3 className="agreement-group__title">{t("agreements.sections.contract")}</h3>
+                  <AgreementConditions
+                    value={conditions}
+                    onChange={(v) => {
+                      setInvalid(null);
+                      setConditions(v);
+                      setSaved(false);
+                    }}
+                  />
+                </div>
+                <AgreementRequisitesForm
+                  showErrors={Boolean(invalid)}
+                  value={draft}
+                  onChange={(next) => {
+                    setSaved(false);
+                    setInvalid(null);
+                    setDraft(next);
+                  }}
+                />
+                <p className="agreement-panel__note">{t("agreements.detail.editHint")}</p>
+                {invalid && (
+                  <Alert tone="error">{t("agreements.deal.invalid", { field: invalid })}</Alert>
+                )}
+                {save.error && <Alert tone="error">{t("agreements.deal.saveError")}</Alert>}
+                {saved && !dirty && <Alert tone="ok">{t("agreements.detail.saved")}</Alert>}
+                <div className="agreement-transitions">
+                  <Button type="submit" disabled={!dirty || busy}>
+                    {t("agreements.detail.save")}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={!dirty || busy}
+                    onClick={() => {
+                      setDraft(stored);
+                      setConditions(conditionsOf(detail));
+                      setInvalid(null);
+                    }}
+                  >
+                    {t("agreements.detail.reset")}
+                  </Button>
+                </div>
+              </form>
+            ) : (
+              <AgreementRequisitesSummary value={stored} />
+            )}
+          </section>
         </div>
       </div>
 
+      {confirming?.kind === "confirm" && (
+        <ConfirmDialog
+          open
+          title={titleOf(confirming.status)}
+          description={
+            <div className="agreement-panel">
+              <p>
+                {detail.number} · {detail.counterpartyName}
+              </p>
+              <p>{confirming.document.filename}</p>
+              {confirming.status === "sent" &&
+                (snapshot ? (
+                  <p>
+                    {t("agreements.deal.channel")} · {snapshot.order.email}
+                  </p>
+                ) : (
+                  <Select
+                    native
+                    id="deal-channel"
+                    label={t("agreements.deal.channel")}
+                    value={channel}
+                    onValueChange={(v) => setChannel(v)}
+                    options={(["email", "edo", "paper"] as const).map((value) => ({
+                      value,
+                      label: t("agreements.deal.via_" + value),
+                    }))}
+                  />
+                ))}
+
+              <code className="agreement-digest">SHA-256 · {confirming.document.sha256}</code>
+              <p>
+                {t(
+                  confirming.status === "sent"
+                    ? snapshot
+                      ? "agreements.deal.confirmOrder"
+                      : "agreements.deal.confirmSent"
+                    : snapshot
+                      ? "agreements.deal.confirmPayment"
+                      : "agreements.deal.confirmSigned",
+                )}
+              </p>
+            </div>
+          }
+          confirmLabel={titleOf(confirming.status)}
+          cancelLabel={t("agreements.detail.cancel")}
+          busy={transition.isPending}
+          confirmDisabled={
+            blocked ||
+            !ready ||
+            reviewed?.sha256 !== confirming.document.sha256 ||
+            reviewed.id !== confirming.document.id
+          }
+          error={
+            transition.error
+              ? t(snapshot && sent ? "agreements.deal.noPayment" : "agreements.deal.conflict")
+              : undefined
+          }
+          onCancel={() => {
+            setConfirming(null);
+            transition.reset();
+          }}
+          onConfirm={() =>
+            transition.mutate({
+              status: confirming.status,
+              ...(confirming.status === "sent" ? { channel } : {}),
+              proof: { documentId: confirming.document.id, sha256: confirming.document.sha256 },
+            })
+          }
+        />
+      )}
       <ConfirmDialog
         open={confirming?.kind === "terminate"}
         tone="destructive"
@@ -516,7 +961,8 @@ function AgreementDetail({ id, detail }: { id: string; detail: AgreementDetailDa
         description={
           <div className="agreement-panel">
             <p>{t("agreements.detail.terminateBody")}</p>
-            <Input
+            <Textarea
+              rows={2}
               id="agreement-termination"
               label={t("agreements.fields.terminationReason")}
               value={terminationReason}

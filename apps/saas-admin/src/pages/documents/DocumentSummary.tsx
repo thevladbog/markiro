@@ -1,6 +1,8 @@
 import { Alert, Button, DatePicker, Select } from "@markiro/ui";
 import { useTranslation } from "react-i18next";
 
+import { useCommerceFormat } from "../commerce/format.js";
+import { useDocumentCalendar } from "./useDocumentCalendar.js";
 import type { DocumentDraft, DocumentKind } from "./documentDraft.js";
 
 export function DocumentSummary({
@@ -18,7 +20,7 @@ export function DocumentSummary({
   kind: DocumentKind;
   editing?: boolean;
   draft: DocumentDraft;
-  totals: { subtotal: string; vatTotal: string; total: string };
+  totals: { subtotal: string; vatTotal: string; total: string } | null;
   errors: Record<string, string>;
   submitting: boolean;
   submitError?: string;
@@ -26,7 +28,10 @@ export function DocumentSummary({
   onDateChange: (date: string) => void;
   onCancel: () => void;
 }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
+  const { money } = useCommerceFormat();
+  const calendar = useDocumentCalendar();
+  const total = draft.sourceTotal ?? totals?.total;
   const errorValues = Array.from(new Set(Object.values(errors)));
 
   return (
@@ -37,26 +42,21 @@ export function DocumentSummary({
         <dl>
           <div>
             <dt>{t("documents.subtotal")}</dt>
-            <dd>{totals.subtotal} ₽</dd>
+            <dd>{totals ? money(totals.subtotal) : "—"}</dd>
           </div>
           <div>
             <dt>{t("documents.vat")}</dt>
-            <dd>{totals.vatTotal} ₽</dd>
+            <dd>{totals ? money(totals.vatTotal) : "—"}</dd>
           </div>
           <div>
             <dt>{t("documents.total")}</dt>
-            <dd>{totals.total} ₽</dd>
+            <dd>{total ? money(total) : "—"}</dd>
           </div>
         </dl>
       </div>
       <DatePicker
         disabled={submitting}
-        locale={i18n.language}
-        placeholder={t("reports.calendar.placeholder")}
-        clearLabel={t("reports.calendar.clear")}
-        calendarLabel={t("reports.calendar.title")}
-        previousMonthLabel={t("reports.calendar.previousMonth")}
-        nextMonthLabel={t("reports.calendar.nextMonth")}
+        {...calendar}
         label={t(`documents.date.${kind}`)}
         value={draft.date}
         onValueChange={(value) => onDateChange(value ?? "")}
@@ -74,7 +74,7 @@ export function DocumentSummary({
       ) : null}
       {errorValues.length > 0 ? (
         <Alert tone="error">
-          <ul>
+          <ul className="document-summary__errors">
             {errorValues.map((error) => (
               <li key={error}>{t(`documents.errors.${error}`)}</li>
             ))}

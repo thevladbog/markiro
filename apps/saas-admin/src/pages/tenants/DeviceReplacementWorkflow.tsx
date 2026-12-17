@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Alert, Badge, Button, Checkbox, ConfirmDialog, Input } from "@markiro/ui";
+import { Alert, Badge, Button, Checkbox, ConfirmDialog, Textarea } from "@markiro/ui";
 import type {
   DeviceReplacementPreparation,
   DeviceReplacementList,
@@ -412,7 +412,8 @@ export function DeviceReplacementWorkflow({
             <p style={{ margin: 0 }}>{t(`deviceReplacement.workflow.dialog.${dialogTitle}`)}</p>
             {dialog?.kind === "emergency" || dialog?.kind === "close" ? (
               <fieldset disabled={busy} style={{ border: 0, margin: 0, padding: 0 }}>
-                <Input
+                <Textarea
+                  rows={2}
                   label={t(
                     `deviceReplacement.workflow.${dialog.kind === "close" ? "closeReason" : "emergencyReason"}`,
                   )}

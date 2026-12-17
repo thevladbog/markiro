@@ -1,4 +1,4 @@
-import { cleanup, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { platformTenantContracts } from "@markiro/platform-contracts";
@@ -118,6 +118,36 @@ describe("platform tenants", () => {
     expect((await screen.findByRole("alert")).textContent).toContain(
       "Не удалось загрузить тенантов",
     );
+  });
+
+  it("keeps the active page and all characters when typing immediately after paging", async () => {
+    installTenantApi({ me: SUPPORT_ME, total: 101 });
+    const app = renderSaasApp({ initialEntry: "/tenants?status=trial" });
+    const next = await screen.findByRole("button", { name: "Далее" });
+    const input = screen.getByRole<HTMLInputElement>("textbox", { name: "Поиск" });
+    act(() => {
+      fireEvent.click(next);
+      for (const char of "завод") fireEvent.input(input, { target: { value: input.value + char } });
+    });
+    const params = new URLSearchParams(app.router.state.location.search);
+    expect(params.get("search")).toBe("завод");
+    expect(params.get("page")).toBe("2");
+    expect(params.get("status")).toBe("trial");
+  });
+
+  it("restores the current page search and subscription filter after visiting a tenant tab", async () => {
+    installTenantApi({ me: SUPPORT_ME, total: 101 });
+    const app = renderSaasApp({ initialEntry: "/tenants?status=trial&page=2" });
+    const user = userEvent.setup();
+    const search = await screen.findByLabelText("Поиск");
+    await user.type(search, "завод");
+    expect(await screen.findByRole("table", { name: "Реестр тенантов" })).toBeDefined();
+    await user.click(screen.getByRole("link", { name: /Первый завод/ }));
+    await user.click(await screen.findByRole("tab", { name: "Оборудование" }));
+    await user.click(screen.getByRole("link", { name: "К списку тенантов" }));
+    expect((await screen.findByLabelText("Поиск")).getAttribute("value")).toBe("завод");
+    expect(new URLSearchParams(app.router.state.location.search).get("status")).toBe("trial");
+    expect(await screen.findByText("Страница 2 из 3")).toBeDefined();
   });
 
   it("truthfully searches only the bounded page and exposes all lifecycle filters", async () => {
@@ -300,7 +330,7 @@ describe("platform tenants", () => {
 
     await user.click(screen.getByRole("button", { name: "EN" }));
     expect(
-      within(screen.getByRole("alert")).getByText(
+      await within(screen.getByRole("alert")).findByText(
         "Select a published default demo plan before creating a tenant",
       ),
     ).toBeDefined();

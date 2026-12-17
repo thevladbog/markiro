@@ -1,0 +1,44 @@
+.monitoring-page strong {
+  font: var(--text-h3);
+}
+.monitoring-checks .overview-panel__header {
+  align-items: center;
+}
+.monitoring-checks .registry-cell--checked {
+  font: var(--text-body-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-2);
+}
+.monitoring-checks .registry-cell--purpose {
+  color: var(--fg-2);
+}
+.monitoring-integration {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-5) var(--sp-3);
+  border-bottom: 1px solid var(--line);
+}
+.monitoring-integration p {
+  margin: var(--sp-1) 0 0;
+  color: var(--fg-2);
+  font: var(--text-body-sm);
+}
+@media (max-width: 1260px) and (min-width: 1101px), (max-width: 980px) {
+  .monitoring-integration {
+    padding-inline: 0;
+  }
+  .monitoring-checks .registry-cell--purpose .registry-cell__caption {
+    display: none;
+  }
+}
+@media (max-width: 480px) {
+  .monitoring-page strong {
+    font: 500 16px/22px var(--font-ui);
+  }
+  .monitoring-checks .registry-table .mk-table__row {
+    grid-template-columns: minmax(0, 1fr) fit-content(56%);
+  }
+}

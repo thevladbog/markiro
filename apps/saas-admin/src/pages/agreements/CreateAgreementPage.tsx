@@ -1,192 +1,144 @@
+import { usePlatformPrincipal } from "../../auth/PlatformAuthBoundary.js";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router";
-import { Alert, Button, Card, DatePicker, Field, Input, SectionHeader } from "@markiro/ui";
+import { useNavigate, Navigate } from "react-router";
+import { Alert, Button, Card, Field, Input, Select, SectionHeader } from "@markiro/ui";
+import type { CreateDealInput } from "@markiro/platform-contracts";
 
-import type { AgreementDocumentForm } from "@markiro/platform-contracts";
-
-import { AgreementDocumentFormField } from "./AgreementDocumentFormField.js";
 import { createAgreement } from "./api.js";
 import {
   AgreementRequisitesForm,
   EMPTY_REQUISITES,
   toRequisitesInput,
-  type RequisitesDraft,
 } from "./AgreementRequisitesForm.js";
+import {
+  AgreementConditions,
+  conditionsOf,
+  conditionPayload,
+  invalidField,
+} from "./AgreementConditions.js";
+import { OrderForm } from "./OrderForm.js";
+import { useNavigationGuard } from "../../layout/NavigationGuard.js";
 
 export function CreateAgreementPage() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const navigate = useNavigate();
+  const canWrite = usePlatformPrincipal().capabilities.includes("agreements.write");
   const client = useQueryClient();
-  const [counterparty, setCounterparty] = useState<RequisitesDraft>(EMPTY_REQUISITES);
+  const [scenario, setScenario] = useState<"individual" | "offer">("individual");
   const [number, setNumber] = useState("");
-  const [conclusionDate, setConclusionDate] = useState("");
-  const [city, setCity] = useState("");
-  const [documentForm, setDocumentForm] = useState<AgreementDocumentForm>("ru");
-  const [position, setPosition] = useState("");
-  const [fullName, setFullName] = useState("");
-  const [authorityBasis, setAuthorityBasis] = useState("");
-  const [disputeVenue, setDisputeVenue] = useState("");
-  const [penaltyRatePercent, setPenaltyRatePercent] = useState("");
-  const [penaltyCapPercent, setPenaltyCapPercent] = useState("");
-  const [formError, setFormError] = useState<string | null>(null);
-
-  const nullable = (value: string) => (value.trim() === "" ? null : value.trim());
-
+  const [party, setParty] = useState(EMPTY_REQUISITES);
+  const [conditions, setConditions] = useState(() => conditionsOf());
+  const [invalid, setInvalid] = useState<string | null>(null);
   const create = useMutation({
-    mutationFn: () =>
-      createAgreement({
-        ...(number.trim() === "" ? {} : { number: number.trim() }),
-        ...(conclusionDate === "" ? {} : { conclusionDate }),
-        ...(city.trim() === "" ? {} : { city: city.trim() }),
-        documentForm,
-        counterparty: toRequisitesInput(counterparty),
-        signatory: {
-          position: nullable(position),
-          fullName: nullable(fullName),
-          authorityBasis: nullable(authorityBasis),
-        },
-        terms: {
-          disputeVenue: nullable(disputeVenue),
-          penaltyRatePercent: nullable(penaltyRatePercent),
-          penaltyCapPercent: nullable(penaltyCapPercent),
-        },
-      }),
+    mutationFn: (body: CreateDealInput) => createAgreement(body),
     onSuccess: (result) => {
       void client.invalidateQueries({ queryKey: ["platform", "agreements"] });
-      void navigate(`/agreements/${result.agreement.id}`);
+      guard.allowNextNavigation();
+      void navigate("/agreements/" + result.agreement.id);
     },
-    onError: (error: Error) => setFormError(error.message),
   });
-
+  const guard = useNavigationGuard(
+    Boolean(
+      number ||
+      party !== EMPTY_REQUISITES ||
+      JSON.stringify(conditions) !== JSON.stringify(conditionsOf()),
+    ),
+    create.isPending,
+  );
+  if (!canWrite) return <Navigate to="/agreements" replace />;
   return (
-    <section className="catalog-page">
-      <SectionHeader
-        eyebrow="COMMERCE / AGREEMENTS"
-        title={t("agreements.createTitle")}
-        description={t("agreements.createDescription")}
-      />
-
-      <form
-        className="agreement-form"
-        onSubmit={(event) => {
-          event.preventDefault();
-          setFormError(null);
-          create.mutate();
+    <section className="catalog-page agreement-editor">
+      <SectionHeader title={t("agreements.createTitle")} description={t("agreements.deal.intro")} />
+      <Select
+        native
+        id="deal-scenario"
+        label={t("agreements.deal.scenario")}
+        value={scenario}
+        options={
+          [
+            { value: "individual", label: t("agreements.deal.individual") },
+            { value: "offer", label: t("agreements.deal.offer") },
+          ] as const
+        }
+        disabled={create.isPending}
+        onValueChange={(next) => {
+          setScenario(next);
+          setInvalid(null);
+          create.reset();
         }}
-      >
-        <Card title={t("agreements.sections.requisites")} titleAs="h2">
-          <AgreementRequisitesForm value={counterparty} onChange={setCounterparty} />
-        </Card>
-
-        <div className="agreement-form__row">
-          <Card title={t("agreements.sections.signatory")} titleAs="h2">
-            <div className="agreement-group__grid agreement-group__grid--single">
-              <Field
-                label={t("agreements.fields.signatoryPosition")}
-                htmlFor="agreement-signatory-position"
-              >
-                <Input
-                  id="agreement-signatory-position"
-                  value={position}
-                  onChange={(event) => setPosition(event.target.value)}
-                />
-              </Field>
-              <Field
-                label={t("agreements.fields.signatoryName")}
-                htmlFor="agreement-signatory-name"
-              >
-                <Input
-                  id="agreement-signatory-name"
-                  value={fullName}
-                  onChange={(event) => setFullName(event.target.value)}
-                />
-              </Field>
-              <Field label={t("agreements.fields.authorityBasis")} htmlFor="agreement-authority">
-                <Input
-                  id="agreement-authority"
-                  value={authorityBasis}
-                  onChange={(event) => setAuthorityBasis(event.target.value)}
-                />
-              </Field>
-            </div>
-          </Card>
-
-          <Card title={t("agreements.sections.terms")} titleAs="h2">
-            <div className="agreement-group__grid agreement-group__grid--single">
-              <Field label={t("agreements.fields.disputeVenue")} htmlFor="agreement-venue">
-                <Input
-                  id="agreement-venue"
-                  value={disputeVenue}
-                  onChange={(event) => setDisputeVenue(event.target.value)}
-                />
-              </Field>
-              <Field label={t("agreements.fields.penaltyRate")} htmlFor="agreement-penalty-rate">
-                <Input
-                  id="agreement-penalty-rate"
-                  value={penaltyRatePercent}
-                  placeholder="0,05"
-                  onChange={(event) => setPenaltyRatePercent(event.target.value)}
-                />
-              </Field>
-              <Field label={t("agreements.fields.penaltyCap")} htmlFor="agreement-penalty-cap">
-                <Input
-                  id="agreement-penalty-cap"
-                  value={penaltyCapPercent}
-                  placeholder="10"
-                  onChange={(event) => setPenaltyCapPercent(event.target.value)}
-                />
-              </Field>
-            </div>
-          </Card>
-        </div>
-
-        <Card title={t("agreements.sections.header")} titleAs="h2">
-          <div className="agreement-group__grid">
-            <Field
-              label={t("agreements.fields.number")}
-              htmlFor="agreement-number"
-              hint={t("agreements.fields.numberHint")}
-            >
-              <Input
-                id="agreement-number"
-                value={number}
-                placeholder={t("agreements.fields.numberAuto")}
-                onChange={(event) => setNumber(event.target.value)}
-              />
-            </Field>
-            <DatePicker
-              id="agreement-date"
-              label={t("agreements.fields.conclusionDate")}
-              locale={i18n.language}
-              placeholder={t("reports.calendar.placeholder")}
-              clearLabel={t("reports.calendar.clear")}
-              calendarLabel={t("reports.calendar.title")}
-              previousMonthLabel={t("reports.calendar.previousMonth")}
-              nextMonthLabel={t("reports.calendar.nextMonth")}
-              value={conclusionDate}
-              onValueChange={(value) => setConclusionDate(value ?? "")}
+      />
+      {scenario === "offer" ? (
+        <OrderForm busy={create.isPending} onSubmit={(order) => create.mutate({ order })} />
+      ) : (
+        <form
+          className="agreement-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const counterparty = toRequisitesInput(party);
+            const { city, conclusionDate, ...rest } = conditionPayload(conditions);
+            const body = {
+              ...rest,
+              counterparty,
+              ...(city ? { city } : {}),
+              ...(conclusionDate ? { conclusionDate } : {}),
+              ...(number.trim() ? { number: number.trim() } : {}),
+            };
+            const error = invalidField(body);
+            setInvalid(error);
+            if (!error) create.mutate(body);
+          }}
+        >
+          <Card title={t("agreements.sections.requisites")} titleAs="h2">
+            <AgreementRequisitesForm
+              value={party}
+              showErrors={Boolean(invalid)}
+              onChange={(v) => {
+                setInvalid(null);
+                setParty(v);
+              }}
             />
-            <Field label={t("agreements.fields.city")} htmlFor="agreement-city">
-              <Input
-                id="agreement-city"
-                value={city}
-                onChange={(event) => setCity(event.target.value)}
+          </Card>
+          <Card title={t("agreements.sections.contract")} titleAs="h2">
+            <div className="agreement-panel">
+              <Field
+                label={t("agreements.fields.number")}
+                htmlFor="agreement-number"
+                hint={t("agreements.fields.numberHint")}
+              >
+                <Input
+                  id="agreement-number"
+                  maxLength={120}
+                  value={number}
+                  placeholder={t("agreements.fields.numberAuto")}
+                  onChange={(e) => setNumber(e.target.value)}
+                />
+              </Field>
+              <AgreementConditions
+                value={conditions}
+                onChange={(v) => {
+                  setInvalid(null);
+                  setConditions(v);
+                }}
               />
-            </Field>
-            <AgreementDocumentFormField value={documentForm} onChange={setDocumentForm} />
+            </div>
+          </Card>
+          {invalid && (
+            <Alert tone="error">{t("agreements.deal.invalid", { field: invalid })}</Alert>
+          )}
+          <div className="agreement-transitions">
+            <Button type="submit" disabled={create.isPending || !party.name.trim()}>
+              {t("agreements.createSubmit")}
+            </Button>
           </div>
-        </Card>
-
-        {formError && <Alert tone="error">{formError}</Alert>}
-
-        <div className="agreement-transitions">
-          <Button type="submit" disabled={create.isPending || counterparty.name.trim() === ""}>
-            {t("agreements.createSubmit")}
-          </Button>
-        </div>
-      </form>
+        </form>
+      )}
+      {create.error && (
+        <Alert tone="error">
+          {t(scenario === "offer" ? "agreements.deal.invoiceError" : "agreements.deal.createError")}
+        </Alert>
+      )}
     </section>
   );
 }

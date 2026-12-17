@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
   ACCOUNTANT_ME,
@@ -17,6 +17,11 @@ import {
   renderSaasApp,
 } from "./render.js";
 import { DIAG_HISTORY, DIAG_OVERVIEW, DIAG_STATISTICS } from "./diagnostics-fixtures.js";
+
+// Load the lazy module before measuring user interactions on the first visit.
+beforeAll(async () => {
+  await import("../src/pages/tenants/TenantPage.js");
+});
 
 afterEach(() => {
   cleanup();
@@ -45,9 +50,11 @@ describe("tenant subscription detail", () => {
 
     renderSaasApp({ initialEntry: `/tenants/${TENANT_ID}#tenant-subscription` });
 
-    expect(await screen.findByRole("heading", { name: "Первый завод" })).toBeDefined();
     await waitFor(() => expect(scrollIntoView).toHaveBeenCalledWith({ block: "start" }));
-    expect((scrollIntoView.mock.instances[0] as HTMLElement).id).toBe("tenant-subscription");
+    expect(screen.getByRole("heading", { name: "Первый завод" })).toBeDefined();
+    const subscription = document.getElementById("tenant-subscription");
+    expect(subscription).not.toBeNull();
+    expect(scrollIntoView.mock.instances[0]).toBe(subscription);
   });
 
   it("keeps overview stable and opens non-blocking legal data in a dedicated tab", async () => {
@@ -462,22 +469,28 @@ describe("tenant subscription detail", () => {
     expect(normalizedEndsAt.getUTCMinutes()).toBe(0);
   });
 
-  it("keeps support read-only and presents offers as deliberately unavailable", async () => {
+  it("keeps support read-only and gives accountants tenant-scoped billing links", async () => {
     installTenantApi({ me: SUPPORT_ME });
     const support = renderSaasApp({ initialEntry: `/tenants/${TENANT_ID}` });
     expect(await screen.findByRole("heading", { name: "Первый завод" })).toBeDefined();
     expect(screen.queryByLabelText("Тип операции")).toBeNull();
     expect(screen.queryByText(/₽|Цена|Оплат/)).toBeNull();
+    expect(screen.queryByRole("link", { name: "Заявки тенанта" })).toBeNull();
     support.unmount();
 
     installTenantApi({ me: ACCOUNTANT_ME });
     renderSaasApp({ initialEntry: `/tenants/${TENANT_ID}` });
-    expect(
-      await screen.findByText(
-        "Оформление предложения появится в разделе «Предложения» после его запуска.",
-      ),
-    ).toBeDefined();
-    expect(screen.queryByRole("link", { name: "Перейти к предложениям" })).toBeNull();
+    const tools = within(await screen.findByRole("complementary", { name: "Действия с тенантом" }));
+    expect(tools.getByRole("link", { name: "Создать предложение" }).getAttribute("href")).toBe(
+      `/offers/new?tenantId=${TENANT_ID}`,
+    );
+    expect(tools.getByRole("link", { name: "Создать счёт" }).getAttribute("href")).toBe(
+      `/invoices/new?tenantId=${TENANT_ID}`,
+    );
+    expect(tools.getByRole("link", { name: "Заявки тенанта" }).getAttribute("href")).toBe(
+      `/billing-requests?tenantId=${TENANT_ID}`,
+    );
+    expect(screen.queryByText(/Оформление предложения появится/)).toBeNull();
     expect(screen.queryByLabelText("Тип операции")).toBeNull();
   });
 

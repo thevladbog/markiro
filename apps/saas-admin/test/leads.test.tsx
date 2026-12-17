@@ -103,6 +103,18 @@ describe("leads list", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "ООО «Пивоварня»" })).toBeDefined();
   });
 
+  it("keeps the original lead filters and page on return from the work panel", async () => {
+    installLeadsApi();
+    const user = userEvent.setup();
+    const app = renderSaasApp({ initialEntry: "/leads?status=new&kind=invoice_request&page=2" });
+    await screen.findByRole("table", { name: "Реестр заявок" });
+    await user.click(screen.getByRole("link", { name: /ООО «Пивоварня»/ }));
+    const work = await screen.findByRole("complementary", { name: "Работа с заявкой" });
+    expect(within(work).getByLabelText("Заметка")).toBeDefined();
+    await user.click(screen.getByRole("link", { name: "Все заявки" }));
+    expect(app.router.state.location.search).toBe("?status=new&kind=invoice_request&page=2");
+  });
+
   it("sends the search box and the status filter to the server", async () => {
     const api = installLeadsApi();
     const user = userEvent.setup();

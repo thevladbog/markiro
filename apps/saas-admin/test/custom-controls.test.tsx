@@ -79,12 +79,22 @@ describe("SaaS admin custom controls", () => {
     expect(await screen.findByRole("region", { name: "Операторы платформы" })).toBeDefined();
     expect(visibleNativeSelects()).toEqual([]);
 
+    await user.click(await screen.findByRole("button", { name: /admin@example.com/ }));
     const role = screen.getByRole("combobox", { name: "Роль для admin@example.com" });
     expect(role.tagName).toBe("BUTTON");
     await user.click(role);
-    await user.keyboard("{ArrowDown}{Enter}");
+    await user.keyboard("{ArrowDown}");
+    await waitFor(() => expect(document.activeElement?.textContent).toBe("Поддержка"));
+    await user.keyboard("{Enter}");
 
-    await waitFor(() => expect(role.textContent).toContain("Поддержка"));
+    expect(api.calls()).toEqual([]);
+    await user.click(screen.getByRole("button", { name: "Изменить роль" }));
+    expect(api.calls()).toEqual([]);
+    const confirm = await screen.findByRole("alertdialog");
+    expect(confirm.textContent).toContain("Поддержка");
+    await user.click(within(confirm).getByRole("button", { name: "Изменить роль" }));
+    await screen.findByText("Роль изменена.");
+    expect(role.textContent).toContain("Поддержка");
     expect(api.calls()).toEqual([
       {
         method: "PATCH",

@@ -1,8 +1,9 @@
+import { WrappingInput } from "../../components/WrappingInput.js";
 import { DeviceReplacementWorkflow } from "./DeviceReplacementWorkflow.js";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Alert, Button, Card, ConfirmDialog, Input, Select, StatusChip } from "@markiro/ui";
+import { Alert, Button, Card, ConfirmDialog, Textarea, Select, StatusChip } from "@markiro/ui";
 import type { TagPhase } from "@markiro/ui";
 import type {
   DeviceReplacementObservation,
@@ -226,7 +227,7 @@ function PreparationEditor({
         disabled={busy || !canWrite || attempt.notice === "uncertain"}
         style={{ display: "grid", gap: "var(--sp-3)", border: 0, padding: 0, margin: 0 }}
       >
-        <Input
+        <WrappingInput
           label={t("deviceReplacement.targetName")}
           value={attempt.intent.name}
           maxLength={200}
@@ -242,7 +243,8 @@ function PreparationEditor({
             { value: "handheld", label: t("deviceReplacement.kind.handheld") },
           ]}
         />
-        <Input
+        <Textarea
+          rows={2}
           label={t("deviceReplacement.reason")}
           value={attempt.intent.reason}
           maxLength={1000}

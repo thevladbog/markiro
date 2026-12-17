@@ -45,11 +45,15 @@ export function toAgreementFields(source: AgreementFieldSource): TenantAgreement
     ...(source.conclusionDate === null ? {} : { conclusionDate: source.conclusionDate }),
     ...(source.city === null ? {} : { city: source.city }),
     customer: toPartyRequisites(source.counterparty),
-    // The operator profile carries no tax-regime field, so nothing is
-    // asserted here; the template's own default decides what prints, in one
-    // place rather than two.
+    // The document service checks the saved tax policy before rendering this template.
+    // Each locale supplies its own wording for the professional income tax regime.
     contractor: toPartyRequisites(source.contractor),
     signatory: source.signatory,
-    terms: source.terms,
+    terms: {
+      disputeVenue: source.terms.disputeVenue,
+      penaltyRatePercent: source.terms.penaltyRatePercent,
+      penaltyCapPercent: source.terms.penaltyCapPercent,
+      ...(source.terms.scope ? { scope: source.terms.scope } : {}),
+    },
   };
 }

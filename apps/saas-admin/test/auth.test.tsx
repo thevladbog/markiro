@@ -18,11 +18,19 @@ describe("platform authentication", () => {
     renderSaasApp({ initialEntry: "/login", state: authState() });
 
     const logos = await screen.findAllByRole("img", { name: "Логотип Маркиро" });
-    expect(logos.length).toBeGreaterThan(0);
+    expect(logos).toHaveLength(1);
+    expect(screen.getByRole("main").contains(logos[0] ?? null)).toBe(true);
     expect(logos.every((logo) => logo.querySelector("img"))).toBe(true);
     expect(
       screen.getByRole("complementary", { name: "Операционный контур Markiro" }),
     ).toBeDefined();
+  });
+
+  it("keeps transient session checks free of controls that disappear on navigation", async () => {
+    renderSaasApp({ state: authState({ sessionPending: true }) });
+    expect(await screen.findByRole("status")).toBeDefined();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("link")).toBeNull();
   });
 
   it("removes the backend activation fragment from browser history and exchanges it only once", async () => {
@@ -58,14 +66,11 @@ describe("platform authentication", () => {
 
     activation.unmount();
     renderSaasApp({ initialEntry: "/activate", state: authState() });
-    await user.type(await screen.findByLabelText("Новый пароль"), "second submission password");
-    await user.type(screen.getByLabelText("Повторите пароль"), "second submission password");
-    const retryButton = await screen.findByRole("button", { name: "Активировать доступ" });
-    const retryForm = retryButton.closest("form");
-    expect((retryButton as HTMLButtonElement).disabled).toBe(true);
-    expect(retryForm).not.toBeNull();
-    if (!retryForm) throw new Error("Activation form was not rendered");
-    fireEvent.submit(retryForm);
+    expect(
+      (await screen.findByRole("link", { name: "Перейти ко входу" })).getAttribute("href"),
+    ).toBe("/login");
+    expect(screen.queryByLabelText("Новый пароль")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Активировать доступ" })).toBeNull();
 
     expect(
       await screen.findByText(
@@ -95,6 +100,8 @@ describe("platform authentication", () => {
       ),
     ).toBeDefined();
     expect(screen.queryByText("Доступ активирован")).toBeNull();
+    expect(screen.queryByLabelText("Новый пароль")).toBeNull();
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
   });
 
   it("does not open a protected page for a malformed platform principal", async () => {
@@ -128,7 +135,7 @@ describe("platform authentication", () => {
     await user.type(screen.getByLabelText("Пароль"), "password-value");
     await user.click(screen.getByRole("button", { name: "Войти" }));
 
-    expect(await screen.findByRole("heading", { name: "Двухфакторная проверка" })).toBeDefined();
+    expect(await screen.findByRole("heading", { name: "Код из приложения" })).toBeDefined();
     expect(window.sessionStorage.getItem("markiro.platform.2fa-challenge")).toBe("pending");
   });
 
@@ -142,7 +149,7 @@ describe("platform authentication", () => {
     await user.type(screen.getByLabelText("Пароль"), "password-value");
     await user.click(screen.getByRole("button", { name: "Войти" }));
     await user.type(await screen.findByLabelText("Код из приложения"), "123456");
-    await user.click(screen.getByRole("button", { name: "Подтвердить код" }));
+    await user.click(screen.getByRole("button", { name: "Войти" }));
 
     expect(await screen.findByRole("heading", { name: "ООО «Пивоварня»" })).toBeDefined();
     expect(app.router.state.location.pathname).toBe(`/leads/${LEAD_ID}`);
@@ -163,7 +170,9 @@ describe("platform authentication", () => {
       await user.click(screen.getByRole("button", { name: "Создать ключ 2FA" }));
     }
     await user.type(await screen.findByLabelText("Код из приложения"), "123456");
-    await user.click(screen.getByRole("button", { name: "Подтвердить код" }));
+    await user.click(
+      screen.getByRole("button", { name: mode === "challenge" ? "Войти" : "Подтвердить код" }),
+    );
 
     expect(await screen.findByRole("heading", { name: "ООО «Пивоварня»" })).toBeDefined();
     expect(app.router.state.location.pathname).toBe(`/leads/${LEAD_ID}`);
@@ -173,11 +182,11 @@ describe("platform authentication", () => {
     window.sessionStorage.setItem("markiro.platform.2fa-challenge", "pending");
     const firstRender = renderSaasApp({ initialEntry: "/catalog", state: authState() });
 
-    expect(await screen.findByRole("heading", { name: "Двухфакторная проверка" })).toBeDefined();
+    expect(await screen.findByRole("heading", { name: "Код из приложения" })).toBeDefined();
     firstRender.unmount();
 
     renderSaasApp({ initialEntry: "/catalog", state: authState() });
-    expect(await screen.findByRole("heading", { name: "Двухфакторная проверка" })).toBeDefined();
+    expect(await screen.findByRole("heading", { name: "Код из приложения" })).toBeDefined();
 
     await userEvent.click(screen.getByRole("link", { name: "Отменить проверку" }));
     expect(await screen.findByRole("heading", { name: "Вход в платформу" })).toBeDefined();
@@ -211,7 +220,10 @@ describe("platform authentication", () => {
     });
     expect(qrCode.tagName).toBe("svg");
     expect(qrCode.querySelectorAll("path").length).toBeGreaterThan(0);
-    expect(screen.getByText(state.enrollment.totpURI)).toBeDefined();
+    expect(screen.getByText(state.enrollment.totpURI).closest("details")?.open).toBe(false);
+    await user.click(screen.getByText("Добавить ключ вручную"));
+    expect(screen.getByText(state.enrollment.totpURI).closest("details")?.open).toBe(true);
+    for (const code of state.enrollment.backupCodes) expect(screen.getByText(code)).toBeDefined();
   });
 
   it("accepts a TOTP challenge and opens the operational overview", async () => {
@@ -222,9 +234,9 @@ describe("platform authentication", () => {
     const user = userEvent.setup();
 
     await user.type(await screen.findByLabelText("Код из приложения"), "123456");
-    await user.click(screen.getByRole("button", { name: "Подтвердить код" }));
+    await user.click(screen.getByRole("button", { name: "Войти" }));
 
-    expect(await screen.findByRole("heading", { name: "Операционный обзор" })).toBeDefined();
+    expect(await screen.findByRole("heading", { name: "Обзор" })).toBeDefined();
     expect(window.sessionStorage.getItem("markiro.platform.2fa-challenge")).toBeNull();
   });
 
@@ -239,9 +251,9 @@ describe("platform authentication", () => {
       });
       const user = userEvent.setup();
       await user.type(await screen.findByLabelText("Код из приложения"), "123456");
-      await user.click(screen.getByRole("button", { name: "Подтвердить код" }));
+      await user.click(screen.getByRole("button", { name: "Войти" }));
 
-      expect(await screen.findByRole("heading", { name: "Операционный обзор" })).toBeDefined();
+      expect(await screen.findByRole("heading", { name: "Обзор" })).toBeDefined();
       expect(app.router.state.location.pathname).toBe("/");
     },
   );
@@ -258,9 +270,10 @@ describe("platform authentication", () => {
     const user = userEvent.setup();
 
     await user.type(screen.getByLabelText("Код из приложения"), "123456");
-    await user.click(screen.getByRole("button", { name: "Подтвердить код" }));
+    await user.click(screen.getByRole("button", { name: "Войти" }));
 
     expect(await screen.findByRole("heading", { name: "Вход в платформу" })).toBeDefined();
+    expect(screen.getByText("Время подтверждения истекло. Войдите ещё раз.")).toBeDefined();
     expect(window.sessionStorage.getItem("markiro.platform.2fa-challenge")).toBeNull();
   });
 
@@ -275,5 +288,113 @@ describe("platform authentication", () => {
 
     expect(await screen.findByRole("heading", { name: "Настройте 2FA" })).toBeDefined();
     expect(screen.getByText("Прежние сеансы завершены. Настройте новый ключ 2FA.")).toBeDefined();
+  });
+
+  it("validates the password before consuming the link and blocks concurrent exchanges", async () => {
+    window.history.replaceState(null, "", "/activate#token=" + crypto.randomUUID());
+    let resolveExchange: ((response: Response) => void) | undefined;
+    const pending = new Promise<Response>((resolve) => {
+      resolveExchange = resolve;
+    });
+    const fetch = vi.fn(() => pending);
+    vi.stubGlobal("fetch", fetch);
+    renderSaasApp({ initialEntry: "/activate", state: authState() });
+    const password = await screen.findByLabelText("Новый пароль");
+    const confirm = screen.getByLabelText("Повторите пароль");
+    const button = screen.getByRole("button", { name: "Активировать доступ" });
+    const form = button.closest("form");
+    if (!form) throw new Error("Missing activation form");
+    for (const field of [password, confirm])
+      fireEvent.change(field, { target: { value: "x".repeat(129) } });
+    fireEvent.submit(form);
+    await waitFor(() => expect(password.getAttribute("aria-invalid")).toBe("true"));
+    expect(fetch).not.toHaveBeenCalled();
+    for (const field of [password, confirm])
+      fireEvent.change(field, { target: { value: "x".repeat(12) } });
+    fireEvent.submit(form);
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    fireEvent.submit(form);
+    expect(screen.queryByRole("alert")).toBeNull();
+    if (!resolveExchange) throw new Error("Missing activation request");
+    resolveExchange(jsonResponse(200, { twoFactorEnrollmentRequired: true }));
+    expect(await screen.findByText("Доступ активирован")).toBeDefined();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("pastes a grouped code into one autofill field and offers a fresh attempt after rejection", async () => {
+    const client = fakeAuthClient(
+      authState({ verifyTotpResult: { data: null, error: { message: "internal failure" } } }),
+    );
+    const verify = vi.spyOn(client.twoFactor, "verifyTotp");
+    renderSaasApp({ initialEntry: "/two-factor?mode=challenge", client });
+    const user = userEvent.setup();
+    const input = await screen.findByLabelText("Код из приложения");
+    expect(input.getAttribute("autocomplete")).toBe("one-time-code");
+    expect(input.getAttribute("inputmode")).toBe("numeric");
+    await user.type(input, "91");
+    await user.keyboard("{Enter}");
+    await screen.findByText("Введите 6 цифр");
+    expect(verify).not.toHaveBeenCalled();
+    await user.paste("012 345");
+    await user.keyboard("{Enter}");
+    await screen.findByText("Проверьте код или дождитесь нового и попробуйте ещё раз.");
+    expect(verify).toHaveBeenCalledWith({ code: "012345", trustDevice: false });
+    expect(screen.queryByText("internal failure")).toBeNull();
+    expect(document.activeElement).toBe(input);
+    expect(input).toHaveProperty("value", "");
+  });
+
+  it("retains the internal destination through recovery and fresh enrollment", async () => {
+    const app = renderSaasApp({ initialEntry: "/catalog?tab=plans#rates", state: authState() });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("link", { name: "Использовать резервный код" }));
+    await user.type(await screen.findByLabelText("Резервный код"), "example");
+    await user.type(screen.getByLabelText("Пароль"), "example-value");
+    await user.click(screen.getByRole("button", { name: "Восстановить доступ" }));
+    await screen.findByRole("heading", { name: "Настройте 2FA" });
+    expect(app.router.state.location.state).toMatchObject({
+      from: "/catalog?tab=plans#rates",
+      recoveryComplete: true,
+    });
+  });
+
+  it("keeps a failed sign-in usable after a network interruption", async () => {
+    const client = fakeAuthClient(authState());
+    vi.spyOn(client.signIn, "email").mockRejectedValueOnce(new Error("network"));
+    renderSaasApp({ initialEntry: "/login", client });
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Электронная почта"), "operator@example.invalid");
+    await user.type(screen.getByLabelText("Пароль"), "example-value");
+    await user.click(screen.getByRole("button", { name: "Войти" }));
+    expect(await screen.findByText("Проверьте соединение и повторите попытку.")).toBeDefined();
+    expect(screen.getByRole("button", { name: "Войти" })).toHaveProperty("disabled", false);
+  });
+
+  it("retries the failed recovery step without spending another backup code", async () => {
+    const client = fakeAuthClient(authState());
+    const verify = vi.spyOn(client.twoFactor, "verifyBackupCode");
+    const disable = vi
+      .spyOn(client.twoFactor, "disable")
+      .mockResolvedValueOnce({ data: null, error: { code: "INVALID_PASSWORD" } });
+    const revoke = vi
+      .spyOn(client, "revokeOtherSessions")
+      .mockRejectedValueOnce(new Error("network"));
+    renderSaasApp({ initialEntry: "/recovery", client });
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Резервный код"), "example");
+    await user.type(screen.getByLabelText("Пароль"), "example-value");
+    await user.click(screen.getByRole("button", { name: "Восстановить доступ" }));
+    await screen.findByText("Код принят. Проверьте пароль и попробуйте ещё раз.");
+    expect(screen.queryByLabelText("Резервный код")).toBeNull();
+    expect(revoke).not.toHaveBeenCalled();
+    await user.type(screen.getByLabelText("Пароль"), "correct-example");
+    await user.click(screen.getByRole("button", { name: "Повторить" }));
+    await screen.findByText("Не удалось завершить остальные сеансы. Повторите попытку.");
+    expect(screen.queryByLabelText("Пароль")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Повторить" }));
+    await screen.findByRole("heading", { name: "Настройте 2FA" });
+    expect(verify).toHaveBeenCalledTimes(1);
+    expect(disable).toHaveBeenCalledTimes(2);
+    expect(revoke).toHaveBeenCalledTimes(2);
   });
 });

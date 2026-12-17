@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { calculateDocumentTotals, normalizeMoneyInput } from "../documents/documentDraft.js";
 import { formatVat } from "./CatalogVatField.js";
+import type { MonthlyServiceTermsDraft } from "./MonthlyServiceTermsFields.js";
 import type { MonthlyServiceTerms } from "@markiro/platform-contracts";
 
 /** One catalog unit, with both established document rounding conventions made explicit. */
@@ -8,12 +9,10 @@ export function CatalogPayablePreview({
   price,
   vatRateBps,
   vatIncluded,
-  serviceTerms,
 }: {
   price: string;
   vatRateBps: number | null;
   vatIncluded: boolean;
-  serviceTerms?: MonthlyServiceTerms | null;
 }) {
   const { t } = useTranslation();
   const normalized = normalizeMoneyInput(price);
@@ -46,28 +45,75 @@ export function CatalogPayablePreview({
       ) : (
         <p>{amounts(invoice)}</p>
       )}
-      {serviceTerms ? (
-        <dl>
+    </div>
+  );
+}
+
+export function MonthlyServicePreview({
+  terms,
+}: {
+  terms: MonthlyServiceTerms | MonthlyServiceTermsDraft;
+}) {
+  const { t, i18n } = useTranslation();
+  const en = i18n.language.startsWith("en");
+  const scope = (en && terms.scopeEn) || terms.scopeRu;
+  const hours = (en && terms.operatingHoursEn) || terms.operatingHoursRu;
+  const schedule = (en && terms.schedulingTermsEn) || terms.schedulingTermsRu;
+  return (
+    <div className="catalog-payable-preview">
+      <strong>{t("catalog.monthlyService.recurring")}</strong>
+      <dl>
+        <div>
+          <dt>{t("catalog.monthlyService.includedMinutes")}</dt>
+          <dd>
+            {/^[1-9]\d*$/.test(String(terms.includedMinutes))
+              ? t("catalog.monthlyService.minutesPreview", { count: Number(terms.includedMinutes) })
+              : "—"}
+          </dd>
+        </div>
+        <div>
+          <dt>
+            {t(
+              en && terms.scopeEn
+                ? "catalog.monthlyService.scopeEn"
+                : "catalog.monthlyService.scopeRu",
+            )}
+          </dt>
+          <dd>{scope || "—"}</dd>
+        </div>
+        {hours && (
           <div>
-            <dt>{t("catalog.monthlyService.includedMinutes")}</dt>
-            <dd>
-              {t("catalog.monthlyService.minutesPreview", { count: serviceTerms.includedMinutes })}
-            </dd>
+            <dt>
+              {t(
+                en && terms.operatingHoursEn
+                  ? "catalog.monthlyService.operatingHoursEn"
+                  : "catalog.monthlyService.operatingHoursRu",
+              )}
+            </dt>
+            <dd>{hours}</dd>
           </div>
+        )}
+        {schedule && (
           <div>
-            <dt>{t("catalog.monthlyService.scopeRu")}</dt>
-            <dd>{serviceTerms.scopeRu}</dd>
+            <dt>
+              {t(
+                en && terms.schedulingTermsEn
+                  ? "catalog.monthlyService.schedulingTermsEn"
+                  : "catalog.monthlyService.schedulingTermsRu",
+              )}
+            </dt>
+            <dd>{schedule}</dd>
           </div>
-          <div>
-            <dt>{t("catalog.monthlyService.policy")}</dt>
-            <dd>{t("catalog.monthlyService.noCarryover")}</dd>
-          </div>
-          <div>
-            <dt>{t("catalog.monthlyService.excess")}</dt>
-            <dd>{t("catalog.monthlyService.externalApproval")}</dd>
-          </div>
-        </dl>
-      ) : null}
+        )}
+        <div>
+          <dt>{t("catalog.monthlyService.policy")}</dt>
+          <dd>{t("catalog.monthlyService.noCarryover")}</dd>
+        </div>
+        <div>
+          <dt>{t("catalog.monthlyService.excess")}</dt>
+          <dd>{t("catalog.monthlyService.externalApproval")}</dd>
+        </div>
+      </dl>
     </div>
   );
 }

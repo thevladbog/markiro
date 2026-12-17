@@ -218,11 +218,7 @@ function OfferEditor({ forbidden, onForbidden }: { forbidden: boolean; onForbidd
   ) {
     return (
       <section className="catalog-page">
-        <SectionHeader
-          eyebrow="COMMERCE / OFFERS / NEW"
-          title={t("offers.newTitle")}
-          description={t("offers.newDescription")}
-        />
+        <SectionHeader title={t("offers.newTitle")} description={t("offers.newDescription")} />
         <Spinner label={t("shell.routeLoading")} />
       </section>
     );
@@ -244,11 +240,7 @@ function OfferEditor({ forbidden, onForbidden }: { forbidden: boolean; onForbidd
   ) {
     return (
       <section className="catalog-page">
-        <SectionHeader
-          eyebrow="COMMERCE / OFFERS / NEW"
-          title={t("offers.newTitle")}
-          description={t("offers.newDescription")}
-        />
+        <SectionHeader title={t("offers.newTitle")} description={t("offers.newDescription")} />
         <Alert tone="error">{t("documents.errors.loadOfferEditor")}</Alert>
       </section>
     );
@@ -271,11 +263,7 @@ function OfferEditor({ forbidden, onForbidden }: { forbidden: boolean; onForbidd
   if (requestId && requestAttempt) {
     return (
       <section className="catalog-page">
-        <SectionHeader
-          eyebrow="COMMERCE / OFFERS / RETRY"
-          title={t("offers.newTitle")}
-          description={t("offers.requestRetry.frozen")}
-        />
+        <SectionHeader title={t("offers.newTitle")} description={t("offers.requestRetry.frozen")} />
         <Alert tone={requestAttemptUncertain ? "error" : "info"}>
           {t(
             requestAttemptUncertain
@@ -335,14 +323,16 @@ function OfferEditor({ forbidden, onForbidden }: { forbidden: boolean; onForbidd
 
   return (
     <div className="offer-editor">
-      {canCreateTenant ? (
-        <CreateOfflineTenantDialog
-          onCreated={(tenantId) =>
-            void navigate(`/offers/new?tenantId=${tenantId}`, { replace: true })
-          }
-        />
-      ) : null}
       <DocumentComposer
+        headerActions={
+          canCreateTenant ? (
+            <CreateOfflineTenantDialog
+              onCreated={(tenantId) =>
+                void navigate(`/offers/new?tenantId=${tenantId}`, { replace: true })
+              }
+            />
+          ) : null
+        }
         kind="offer"
         initialDraft={initialDraft}
         tenants={pickerTenants}

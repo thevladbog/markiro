@@ -1,25 +1,26 @@
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useNavigate } from "react-router";
+import { Link, useLocation, useSearchParams } from "react-router";
 
 import {
   Alert,
   Button,
-  Card,
   EmptyState,
-  FilterBar,
   Input,
   SectionHeader,
   Select,
   Spinner,
   StatusChip,
-  Table,
   type SelectOption,
   type TableColumn,
   type TagPhase,
 } from "@markiro/ui";
 
+import { platformTenantContracts } from "@markiro/platform-contracts";
+import { RegistryTable, RegistryPager } from "../commerce/Registry.js";
+import { useCommerceFormat } from "../commerce/format.js";
+import { IS_PLATFORM_ONLY } from "../../server-profile.js";
 import { usePlatformPrincipal } from "../../auth/PlatformAuthBoundary.js";
 import { listTenants, type TenantListItem, type TenantSubscriptionStatus } from "./api.js";
 
@@ -45,12 +46,30 @@ export const SUBSCRIPTION_STATUS_TO_PHASE = {
 export function TenantsPage() {
   const { t, i18n } = useTranslation();
   const principal = usePlatformPrincipal();
-  const navigate = useNavigate();
-  const [search, setSearch] = useState("");
-  const [status, setStatus] = useState<StatusFilter>("all");
-  const [page, setPage] = useState(1);
-  const limit = 50;
+  const location = useLocation();
+  const [params, setParams] = useSearchParams();
+  const search = params.get("search") ?? "";
+  const { money, date } = useCommerceFormat();
+  const parsed = platformTenantContracts.list.query.safeParse({
+    page: params.get("page") ?? 1,
+    status: params.get("status") ?? undefined,
+  });
+  const {
+    page,
+    limit,
+    status: filter,
+  } = parsed.success ? parsed.data : { page: 1, limit: 50, status: undefined };
+  const status: StatusFilter = filter ?? "all";
+  function change(key: "search" | "status" | "page", value: string) {
+    const next = new URLSearchParams(params);
+    if (key === "status") next.delete("page");
+    if (value) next.set(key, value);
+    else next.delete(key);
+    // Commit URL-controlled inputs before the next keystroke or page change.
+    setParams(next, { replace: key === "search", flushSync: true });
+  }
   const tenants = useQuery({
+    enabled: parsed.success,
     queryKey: ["platform", "tenants", page, status],
     queryFn: () => listTenants({ page, limit, ...(status === "all" ? {} : { status }) }),
   });
@@ -69,88 +88,76 @@ export function TenantsPage() {
     principal.role !== "accountant" && principal.capabilities.includes("tenants.write");
   const financialVisible = principal.role !== "support";
   const language = i18n.resolvedLanguage?.startsWith("en") ? "en" : "ru";
-  const money = useMemo(
-    () =>
-      new Intl.NumberFormat(language === "en" ? "en-GB" : "ru-RU", {
-        style: "currency",
-        currency: "RUB",
-        minimumFractionDigits: 2,
-      }),
-    [language],
-  );
-
-  const columns = useMemo<TableColumn<TenantListItem>[]>(
-    () => [
-      {
-        key: "name",
-        title: t("tenants.columns.tenant"),
-        render: (item) => (
-          <Link className="tenant-table-link" to={`/tenants/${item.id}`}>
+  const columns: TableColumn<TenantListItem>[] = [
+    {
+      key: "number",
+      title: t("tenants.columns.tenant"),
+      render: (item) => (
+        <>
+          <Link to={`/tenants/${item.id}`} state={{ returnTo: "/tenants" + location.search }}>
             <span>{item.name}</span>
-            <small>{item.slug}</small>
           </Link>
-        ),
-      },
-      {
-        key: "subscriptionStatus",
-        title: t("tenants.columns.status"),
-        render: (item) => (
+          <small>
+            {item.slug}
+            {item.cabinetAccess === "none" && (
+              <>
+                {" "}
+                · <span>{t("tenants.cabinet.none")}</span>
+              </>
+            )}
+          </small>
+        </>
+      ),
+    },
+    {
+      key: "plan",
+      title: t("tenants.columns.plan"),
+      render: (item) => {
+        const plan = item.subscription?.planVersion;
+        if (!plan?.id || !plan.version) return t("tenants.noPlan");
+        const name = language === "en" ? plan.nameEn : plan.nameRu;
+        return (
           <>
-            <StatusChip
-              phase={SUBSCRIPTION_STATUS_TO_PHASE[item.subscriptionStatus]}
-              label={t(`tenants.status.${item.subscriptionStatus}`)}
-            />
-            {item.cabinetAccess === "none" ? (
-              <StatusChip phase="none" label={t("tenants.cabinet.none")} />
-            ) : null}
+            <span>{name ?? t("tenants.unknownPlan")}</span>
+            <small>{t("tenants.version", { version: plan.version })}</small>
           </>
-        ),
+        );
       },
-      {
-        key: "plan",
-        title: t("tenants.columns.plan"),
-        render: (item) => {
-          const plan = item.subscription?.planVersion;
-          if (!plan?.id || !plan.version) return t("tenants.noPlan");
-          const name = language === "en" ? plan.nameEn : plan.nameRu;
-          return (
-            <span className="tenant-plan-cell">
-              <span>{name ?? t("tenants.unknownPlan")}</span>
-              <small>{t("tenants.version", { version: plan.version })}</small>
-            </span>
-          );
-        },
-      },
-      {
-        key: "endsAt",
-        title: t("tenants.columns.endsAt"),
-        mono: true,
-        render: (item) =>
-          item.subscription?.endsAt
-            ? new Intl.DateTimeFormat(language === "en" ? "en-GB" : "ru-RU", {
-                dateStyle: "medium",
-                timeZone: "Europe/Moscow",
-              }).format(new Date(item.subscription.endsAt))
-            : "—",
-      },
-      ...(financialVisible
-        ? [
-            {
-              key: "price",
-              title: t("tenants.columns.price"),
-              align: "right" as const,
-              mono: true,
-              render: (item: TenantListItem) => {
-                const price = item.subscription?.planVersion.unitPrice;
-                return price ? money.format(Number(price)) : "—";
-              },
+    },
+    {
+      key: "date",
+      width: 115,
+      title: t("tenants.columns.endsAt"),
+      mono: true,
+      render: (item) => (item.subscription?.endsAt ? date(item.subscription.endsAt) : "—"),
+    },
+    ...(financialVisible
+      ? [
+          {
+            key: "total",
+            width: 138,
+            title: t("tenants.columns.price"),
+            align: "right" as const,
+            mono: true,
+            render: (item: TenantListItem) => {
+              const price = item.subscription?.planVersion.unitPrice;
+              return price ? money(price) : "—";
             },
-          ]
-        : []),
-    ],
-    [financialVisible, language, money, t],
-  );
-
+          },
+        ]
+      : []),
+    {
+      key: "status",
+      width: 173,
+      title: t("tenants.columns.status"),
+      render: (item) => (
+        <StatusChip
+          phase={SUBSCRIPTION_STATUS_TO_PHASE[item.subscriptionStatus]}
+          label={t(`tenants.status.${item.subscriptionStatus}`)}
+        />
+      ),
+    },
+  ];
   const statusOptions: SelectOption<StatusFilter>[] = [
     { value: "all", label: t("tenants.filters.all") },
     ...(
@@ -168,116 +175,106 @@ export function TenantsPage() {
   ];
   const pageCount = Math.max(1, Math.ceil((tenants.data?.total ?? 0) / limit));
 
+  const canOnboard = status === "all" && tenants.data?.total === 0;
   return (
-    <section className="tenants-page">
+    <section className="registry-page tenants-registry">
       <SectionHeader
-        eyebrow="OPERATIONS / TENANTS"
         title={t("tenants.title")}
         description={t("tenants.description")}
         actionsLabel={t("tenants.actions")}
         actions={
           canCreate ? (
-            <Button onClick={() => void navigate("/tenants/new")}>{t("tenants.create")}</Button>
-          ) : null
+            <Link className="commerce-primary" to="/tenants/new">
+              {t("tenants.create")}
+            </Link>
+          ) : undefined
         }
       />
-      <FilterBar
-        label={t("tenants.filters.label")}
-        resultSummary={
-          tenants.data
-            ? t("tenants.filters.result", {
-                count: visibleItems.length,
-                pageCount: tenants.data.items.length,
-                total: tenants.data.total,
-              })
-            : ""
-        }
+      <div>
+        <div className="registry-filters" role="group" aria-label={t("tenants.filters.label")}>
+          <Input
+            label={t("tenants.filters.search")}
+            value={search}
+            placeholder={t("tenants.filters.placeholder")}
+            onChange={(event) => change("search", event.target.value)}
+          />
+          <Select
+            label={t("tenants.filters.status")}
+            options={statusOptions}
+            value={status}
+            onValueChange={(value) => change("status", value === "all" ? "" : value)}
+          />
+        </div>
+        <p className="document-note tenant-scope">
+          <span>{t("tenants.filters.pageScope")}</span>
+          <span>{t("tenants.registryEyebrow")}</span>
+        </p>
+      </div>
+      <section
+        className="registry-body"
+        aria-label={t("tenants.registry")}
+        aria-busy={tenants.isFetching}
       >
-        <Input
-          className="tenant-search"
-          label={t("tenants.filters.search")}
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-        />
-        <Select
-          className="tenant-status-filter"
-          label={t("tenants.filters.status")}
-          options={statusOptions}
-          value={status}
-          onValueChange={(value) => {
-            setStatus(value);
-            setPage(1);
-          }}
-        />
-      </FilterBar>
-      <p className="tenant-search-scope">{t("tenants.filters.pageScope")}</p>
-      <section className="tenant-ledger" aria-labelledby="tenant-ledger-title">
-        <header className="tenant-ledger__header">
-          <div>
-            <p>{t("tenants.registryEyebrow")}</p>
-            <h2 id="tenant-ledger-title">{t("tenants.registry")}</h2>
-          </div>
-          <span aria-label={t("tenants.total")}>{tenants.data?.total ?? "—"}</span>
-        </header>
-        {tenants.isPending ? (
+        {!parsed.success ? (
+          <Alert tone="error">
+            {t("operationsUI.invalid")}{" "}
+            <Button variant="ghost" onClick={() => setParams({})}>
+              {t("commerce.reset")}
+            </Button>
+          </Alert>
+        ) : tenants.isPending ? (
           <div className="tenant-list-state" role="status">
             <Spinner label={t("tenants.loading")} />
           </div>
         ) : tenants.error ? (
-          <div className="tenant-ledger__state">
-            <Alert tone="error">{t("tenants.loadError")}</Alert>
-          </div>
-        ) : tenants.data.items.length === 0 ? (
-          <Card padding={0}>
-            <EmptyState
-              title={t(
-                status === "all" && tenants.data.total === 0
-                  ? "tenants.empty.title"
-                  : "tenants.filteredEmpty.title",
-              )}
-              hint={t(
-                status === "all" && tenants.data.total === 0
-                  ? "tenants.empty.hint"
-                  : "tenants.filteredEmpty.hint",
-              )}
-              action={
-                status === "all" && tenants.data.total === 0 && canCreate ? (
-                  <Button onClick={() => void navigate("/tenants/new")}>
-                    {t("tenants.create")}
-                  </Button>
-                ) : null
-              }
-            />
-          </Card>
+          <Alert tone="error">
+            {t("tenants.loadError")}{" "}
+            <Button variant="ghost" onClick={() => void tenants.refetch()}>
+              {t("offerWorkspace.retry")}
+            </Button>
+          </Alert>
         ) : (
           <>
-            <Card className="tenant-table-card" padding={0}>
-              <Table
+            {tenants.data.items.length === 0 && tenants.data.total === 0 ? (
+              <EmptyState
+                title={t(canOnboard ? "tenants.empty.title" : "tenants.filteredEmpty.title")}
+                hint={t(
+                  !canOnboard
+                    ? "tenants.filteredEmpty.hint"
+                    : !canCreate
+                      ? "tenants.empty.readOnly"
+                      : IS_PLATFORM_ONLY
+                        ? "tenants.empty.offline"
+                        : "tenants.empty.hint",
+                )}
+              />
+            ) : visibleItems.length === 0 ? (
+              <div role="status" className="registry-empty">
+                <p>{t("tenants.noMatchesOnPage")}</p>
+                <Button variant="secondary" onClick={() => setParams({})}>
+                  {t("commerce.reset")}
+                </Button>
+              </div>
+            ) : (
+              <RegistryTable
+                name={t("tenants.registry")}
+                scrollLabel={t("tenants.tableRegion")}
                 columns={columns}
                 rows={visibleItems}
-                empty={t("tenants.noMatchesOnPage")}
-                scrollLabel={t("tenants.tableRegion")}
               />
-            </Card>
-            {pageCount > 1 ? (
-              <nav className="tenant-pagination" aria-label={t("tenants.pagination.label")}>
-                <Button
-                  variant="secondary"
-                  disabled={page <= 1}
-                  onClick={() => setPage((current) => Math.max(1, current - 1))}
-                >
-                  {t("tenants.pagination.previous")}
-                </Button>
-                <span aria-live="polite">{t("tenants.pagination.page", { page, pageCount })}</span>
-                <Button
-                  variant="secondary"
-                  disabled={page >= pageCount}
-                  onClick={() => setPage((current) => Math.min(pageCount, current + 1))}
-                >
-                  {t("tenants.pagination.next")}
-                </Button>
-              </nav>
-            ) : null}
+            )}
+
+            <RegistryPager
+              section="tenants"
+              page={page}
+              pages={pageCount}
+              onChange={(n) => change("page", n === 1 ? "" : String(n))}
+              summary={t("tenants.filters.result", {
+                count: visibleItems.length,
+                pageCount: tenants.data.items.length,
+                total: tenants.data.total,
+              })}
+            />
           </>
         )}
       </section>

@@ -13,7 +13,8 @@ describe("diagnostic license labels", () => {
     ["en", "Active", "Subscription", "Demo", "Unknown state", "Unknown type"],
   ])(
     "translates known values and safely handles absent or future codes in %s",
-    (language, active, subscription, demo, unknownState, unknownPlan) => {
+    async (language, active, subscription, demo, unknownState, unknownPlan) => {
+      await i18n.loadLanguages(language);
       const t = i18n.getFixedT(language);
       expect(diagnosticLicenseState(t, "active")).toBe(active);
       expect(diagnosticLicensePlan(t, "subscription")).toBe(subscription);

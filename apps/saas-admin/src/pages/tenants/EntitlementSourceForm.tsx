@@ -11,7 +11,7 @@ import {
   type EntitlementSourcePreview,
   type EntitlementEffect,
 } from "@markiro/platform-contracts";
-import { Alert, Button, Checkbox, Input, Select } from "@markiro/ui";
+import { Alert, Button, Checkbox, Input, Textarea, Select } from "@markiro/ui";
 import { useNavigationGuard } from "../../layout/NavigationGuard.js";
 import { ApiRequestError } from "../../api/client.js";
 import { confirmTenantEntitlementSource, previewTenantEntitlementSource } from "./api.js";
@@ -271,7 +271,8 @@ export function EntitlementSourceForm({
         ) : (
           <p>{intent.sourceId}</p>
         )}
-        <Input
+        <Textarea
+          rows={2}
           label={t("entitlements.reason")}
           value={reason}
           maxLength={1000}

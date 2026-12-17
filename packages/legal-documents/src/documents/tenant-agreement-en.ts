@@ -525,6 +525,7 @@ function bodySections(fields: TenantAgreementFields): readonly AgreementSection[
 }
 
 function appendixOneTwoSections(fields: TenantAgreementFields): readonly AgreementSection[] {
+  const terms = fields.terms;
   const number = agreementField(fields.number, "[number]");
   const conclusionDate = agreementDate(fields.conclusionDate, "[date of conclusion]");
   const { customer } = fields;
@@ -551,19 +552,22 @@ function appendixOneTwoSections(fields: TenantAgreementFields): readonly Agreeme
             ],
             [
               "Organisation and site",
-              "[one TIN; address of the production site; other sites only if expressly listed]",
+              terms?.scope?.site ??
+                "[one TIN; address of the production site; other sites only if expressly listed]",
             ],
             [
               "Plan and revision of its composition",
-              "[Start / Workshop / Production / bespoke]; [code and version]",
+              terms?.scope?.plan ?? "[Start / Workshop / Production / bespoke]; [code and version]",
             ],
             [
               "Period of use",
-              "From [date, time] inclusive to [date, time] exclusive; time zone Moscow (UTC+3). For a date expressed as “until ... inclusive”, the end is 00:00 of the following day.",
+              terms?.scope?.period ??
+                "From [date, time] inclusive to [date, time] exclusive; time zone Moscow (UTC+3). For a date expressed as “until ... inclusive”, the end is 00:00 of the following day.",
             ],
             [
               "Activation",
-              "[exact date / after the conditions are met]; payment condition: [condition]. The dates are confirmed by notice.",
+              terms?.scope?.activation ??
+                "[exact date / after the conditions are met]; payment condition: [condition]. The dates are confirmed by notice.",
             ],
             ["Territory", "Russian Federation; other: [not applicable / list]"],
             [
@@ -578,6 +582,14 @@ function appendixOneTwoSections(fields: TenantAgreementFields): readonly Agreeme
       id: "prilozhenie-1-kvoty",
       heading: "Appendix No. 1 · 1. Composition of the licence and quotas",
       blocks: [
+        ...(terms?.scope
+          ? [
+              {
+                kind: "paragraph" as const,
+                text: "Agreed scope and limits · " + terms.scope.limits,
+              },
+            ]
+          : []),
         {
           kind: "table",
           columns: ["Resource / capability", "Included / quantity", "Scenario limitation"],
@@ -644,6 +656,9 @@ function appendixOneTwoSections(fields: TenantAgreementFields): readonly Agreeme
       id: "prilozhenie-1-voznagrazhdenie",
       heading: "Appendix No. 1 · 2. Fee",
       blocks: [
+        ...(terms?.scope
+          ? [{ kind: "paragraph" as const, text: "Price and payment terms · " + terms.scope.price }]
+          : []),
         {
           kind: "table",
           columns: ["Item", "Period / unit", "Qty", "Price, RUB", "Amount, RUB"],
@@ -678,6 +693,9 @@ function appendixOneTwoSections(fields: TenantAgreementFields): readonly Agreeme
       id: "prilozhenie-1-podgotovka",
       heading: "Appendix No. 1 · 3. Preparation and verified conditions",
       blocks: [
+        ...(terms?.scope
+          ? [{ kind: "paragraph" as const, text: "Agreed services · " + terms.scope.services }]
+          : []),
         {
           kind: "table",
           columns: ["Parameter", "Agreed value"],

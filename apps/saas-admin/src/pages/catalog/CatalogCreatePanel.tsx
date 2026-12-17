@@ -1,7 +1,8 @@
+import { WrappingInput } from "../../components/WrappingInput.js";
 import { catalogMachineCodeSchema, planEntitlementsV3Schema } from "@markiro/platform-contracts";
 import { CatalogP1Fields, UNKNOWN_P1_FEATURES, type P1DraftFeatures } from "./CatalogP1Fields.js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Alert, Button, Checkbox, Input, Select, Textarea } from "@markiro/ui";
@@ -23,6 +24,8 @@ import { normalizeMoneyInput } from "../documents/documentDraft.js";
 import { CatalogQuotaField } from "./CatalogQuotaField.js";
 import { CatalogUnitField } from "./CatalogUnitField.js";
 import { CatalogVatField } from "./CatalogVatField.js";
+import { useNavigationGuard } from "../../layout/NavigationGuard.js";
+import { MonthlyServicePreview } from "./CatalogPayablePreview.js";
 import { useCatalogDrawerClose } from "./CatalogDrawer.js";
 import {
   EMPTY_MONTHLY_SERVICE_TERMS,
@@ -84,7 +87,8 @@ export function CatalogCreatePanel({
   const [lifecyclePolicyId, setLifecyclePolicyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
+  // Protect the draft before a backdrop click can follow a single paste.
+  useLayoutEffect(() => {
     onDirtyChange?.(
       Boolean(
         (kind === "addon" &&
@@ -231,21 +235,9 @@ export function CatalogCreatePanel({
       ),
   });
 
+  useNavigationGuard(false, create.isPending);
   return (
-    <section
-      className="version-panel catalog-create-panel"
-      role="region"
-      aria-label={t("catalog.createTitle")}
-    >
-      <header className="version-panel__header">
-        <div>
-          <span className="panel-coordinate">NEW · {kind.toUpperCase()}</span>
-          <h2>{t("catalog.createTitle")}</h2>
-        </div>
-        <Button variant="secondary" onClick={requestClose}>
-          {t("catalog.close")}
-        </Button>
-      </header>
+    <section className="version-panel" role="region" aria-label={t("catalog.createTitle")}>
       <form
         className="catalog-form"
         onSubmit={(event) => {
@@ -312,13 +304,13 @@ export function CatalogCreatePanel({
               hint={t("catalog.form.codeHint")}
               required
             />
-            <Input
+            <WrappingInput
               label={t("catalog.form.nameRu")}
               value={nameRu}
               onChange={(event) => setNameRu(event.target.value)}
               required
             />
-            <Input
+            <WrappingInput
               label={t("catalog.form.nameEn")}
               value={nameEn}
               onChange={(event) => setNameEn(event.target.value)}
@@ -336,12 +328,12 @@ export function CatalogCreatePanel({
               onChange={(event) => setDescriptionEn(event.target.value)}
               rows={3}
             />
-            <Input
+            <WrappingInput
               label={t("catalog.form.documentNameRu")}
               value={documentNameRu}
               onChange={(event) => setDocumentNameRu(event.target.value)}
             />
-            <Input
+            <WrappingInput
               label={t("catalog.form.documentNameEn")}
               value={documentNameEn}
               onChange={(event) => setDocumentNameEn(event.target.value)}
@@ -465,7 +457,7 @@ export function CatalogCreatePanel({
         <fieldset>
           <legend>{t("catalog.effectsLabel")}</legend>
           <p>
-            {nameRu || nameEn || "—"} · {kind === "service" ? unit : t(`catalog.units.${unit}`)} ·{" "}
+            {nameRu || nameEn || "—"} · {t("catalog.units." + unit, { defaultValue: unit })} ·{" "}
             {price} ₽
           </p>
           <p>{documentNameRu || t("catalog.form.documentNameRu")}</p>
@@ -491,16 +483,7 @@ export function CatalogCreatePanel({
             </ul>
           ) : null}
           {kind === "service" && billingMode === "recurring" ? (
-            <ul>
-              <li>
-                {t("catalog.monthlyService.minutesPreview", {
-                  count: serviceTerms.includedMinutes || 0,
-                })}
-              </li>
-              <li>{serviceTerms.scopeRu || "—"}</li>
-              <li>{t("catalog.monthlyService.noCarryover")}</li>
-              <li>{t("catalog.monthlyService.externalApproval")}</li>
-            </ul>
+            <MonthlyServicePreview terms={serviceTerms} />
           ) : null}
         </fieldset>
         {context.isError ? <Alert tone="error">{t("catalog.reviewError")}</Alert> : null}

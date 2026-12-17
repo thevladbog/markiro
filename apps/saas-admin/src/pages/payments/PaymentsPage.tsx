@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 
 import {
   Alert,
@@ -11,21 +11,26 @@ import {
   FileDropZone,
   SectionHeader,
   StatusChip,
-  Table,
+  Textarea,
+  Select,
+  Spinner,
+  DataTabs,
   type TagPhase,
 } from "@markiro/ui";
 
 import { usePlatformPrincipal } from "../../auth/PlatformAuthBoundary.js";
-import { listInvoices } from "../billing/api.js";
+import { listInvoices, getInvoice } from "../billing/api.js";
 import {
   importPayments,
   listPaymentMatches,
   listPayments,
   resolvePaymentMatch,
-  type BillingPayment,
   type PaymentMatch,
   type PaymentMatchResolveInput,
 } from "./api.js";
+
+import { compareReceipt, useCommerceFormat } from "../commerce/format.js";
+import { PaymentRegister } from "./PaymentRegister.js";
 
 const PAYMENTS_KEY = ["platform", "payments"] as const;
 const MATCHES_KEY = ["platform", "payment-matches"] as const;
@@ -48,142 +53,271 @@ export const PAYMENT_MATCH_STATUS_TO_PHASE: Record<PaymentMatch["status"], TagPh
   needs_review: "attention",
 };
 
+function pending(match: PaymentMatch) {
+  return (
+    match.status === "suggested" || match.status === "needs_review" || match.status === "unmatched"
+  );
+}
+
 export function PaymentsPage() {
   const { t } = useTranslation();
-  const principal = usePlatformPrincipal();
+  const { date, money } = useCommerceFormat();
+  const { capabilities } = usePlatformPrincipal();
   const queryClient = useQueryClient();
-  const canWrite = principal.capabilities.includes("billing.write");
-  const payments = useQuery({ queryKey: PAYMENTS_KEY, queryFn: listPayments });
+  const canRead = capabilities.includes("billing.read");
+  const canWrite = capabilities.includes("billing.write");
+  const [params, setParams] = useSearchParams();
+  const active = params.get("tab");
+  const tab =
+    (active === "recorded" && canRead) || (active === "import" && canWrite) ? active : "review";
+  const payments = useQuery({
+    queryKey: PAYMENTS_KEY,
+    queryFn: listPayments,
+    enabled: tab === "recorded",
+  });
   const matches = useQuery({ queryKey: MATCHES_KEY, queryFn: listPaymentMatches });
+  const rows = matches.data?.items ?? [];
+  const queue = rows.filter(pending);
+  const history = rows.filter((row) => !pending(row));
+  const [chosen, setChosen] = useState("");
+  const current = queue.find((item) => item.id === chosen) ?? queue[0];
   const [file, setFile] = useState<File | null>(null);
   const [fileRejected, setFileRejected] = useState(false);
   const importMutation = useMutation({
-    mutationFn: importPayments,
+    mutationFn: async (selected: File) =>
+      importPayments({ fileName: selected.name, content: await readBankStatementFile(selected) }),
     onSuccess: async () => {
+      setFile(null);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: PAYMENTS_KEY }),
         queryClient.invalidateQueries({ queryKey: MATCHES_KEY }),
+        queryClient.invalidateQueries({ queryKey: ["platform", "invoices"] }),
+        queryClient.invalidateQueries({ queryKey: ["platform", "operations", "overview"] }),
       ]);
     },
   });
-
-  const submitImport = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!file) return;
-    await importMutation.mutateAsync({
-      fileName: file.name,
-      content: await readBankStatementFile(file),
-    });
-  };
-
+  const panels = [
+    {
+      id: "review",
+      label: t("commerce.review"),
+      panelId: "payments-review",
+      ...(matches.data && !matches.error ? { count: queue.length } : {}),
+    },
+    ...(canRead
+      ? [{ id: "recorded", label: t("commerce.recorded"), panelId: "payments-recorded" }]
+      : []),
+    ...(canWrite
+      ? [{ id: "import", label: t("commerce.import"), panelId: "payments-import" }]
+      : []),
+  ];
   return (
-    <section className="payments-page">
-      <SectionHeader
-        eyebrow="COMMERCE / PAYMENTS"
-        title={t("payments.title")}
-        description={t("payments.description")}
+    <section className="registry-page payment-workspace">
+      <SectionHeader title={t("payments.title")} description={t("payments.description")} />
+      <DataTabs
+        label={t("payments.description")}
+        items={panels}
+        activeId={tab}
+        onChange={(id) => setParams(id === "review" ? {} : { tab: id })}
       />
-
-      {canWrite ? (
-        <section className="payments-panel" aria-labelledby="payment-import-title">
-          <header>
-            <div>
-              <h2 id="payment-import-title">{t("payments.import.title")}</h2>
-              <p>{t("payments.import.help")}</p>
-            </div>
-          </header>
-          {importMutation.error ? <Alert tone="error">{t("payments.import.error")}</Alert> : null}
-          {fileRejected ? <Alert tone="error">{t("payments.import.unsupportedFile")}</Alert> : null}
-          {importMutation.isSuccess ? (
-            <Alert tone="ok">{t("payments.import.success")}</Alert>
-          ) : null}
-          <form className="payment-import-form" onSubmit={(event) => void submitImport(event)}>
-            <FileDropZone
-              className="payment-import-drop"
-              ariaLabel={t("payments.import.file")}
-              label={file?.name ?? t("payments.import.drop")}
-              hint={t("payments.import.formats")}
-              accept=".csv,.txt,text/csv,text/plain"
-              busy={importMutation.isPending}
-              busyLabel={t("payments.import.reading")}
-              onFile={(selected) => {
-                setFileRejected(false);
-                setFile(selected);
-              }}
-              onRejected={() => {
-                setFile(null);
-                setFileRejected(true);
-              }}
-            />
-            <Button type="submit" loading={importMutation.isPending} disabled={!file}>
-              {t("payments.import.submit")}
-            </Button>
-          </form>
-        </section>
-      ) : null}
-
-      <section className="payments-panel" aria-labelledby="payment-review-title">
-        <header>
-          <div>
-            <h2 id="payment-review-title">{t("payments.review.title")}</h2>
-            <p>{t("payments.review.help")}</p>
-          </div>
-          <span className="payments-count">{matches.data?.items.length ?? 0}</span>
-        </header>
-        {matches.isPending ? <p>{t("payments.loading")}</p> : null}
-        {matches.error ? <Alert tone="error">{t("payments.review.loadError")}</Alert> : null}
-        {!matches.isPending && !matches.error && matches.data?.items.length === 0 ? (
-          <p className="payments-empty">{t("payments.review.empty")}</p>
-        ) : null}
-        <div className="payment-match-list">
-          {matches.data?.items.map((match) => (
-            <PaymentMatchCard key={match.id} match={match} canWrite={canWrite} />
-          ))}
+      <div
+        role="tabpanel"
+        aria-label={t("commerce.review")}
+        id="payments-review"
+        hidden={tab !== "review"}
+      >
+        {matches.isPending ? (
+          <Spinner label={t("payments.loading")} />
+        ) : matches.error ? (
+          <Alert tone="error">{t("payments.review.loadError")}</Alert>
+        ) : (
+          <>
+            {queue.length > 1 && current && (
+              <Select
+                native
+                label={t("commerce.chooseReceipt")}
+                value={current.id}
+                onValueChange={setChosen}
+                options={queue.map((row) => ({
+                  value: row.id,
+                  label: [
+                    row.bankReference ?? row.sourceRowId,
+                    row.payerName,
+                    date(row.operationDate),
+                    row.amount &&
+                      (row.currency === "RUB"
+                        ? money(row.amount)
+                        : row.amount + " " + (row.currency ?? "")),
+                  ]
+                    .filter(Boolean)
+                    .join(" · "),
+                }))}
+              />
+            )}
+            {current ? (
+              <PaymentMatchCard
+                key={current.id}
+                match={current}
+                canWrite={canWrite}
+                active={tab === "review"}
+              />
+            ) : (
+              <p className="registry-empty">{t("payments.review.empty")}</p>
+            )}
+            {history.length > 0 && (
+              <details className="commerce-more payment-history">
+                <summary>
+                  {t("commerce.history")} · {history.length}
+                </summary>
+                {history.map((item) => (
+                  <div key={item.id} className="payment-history-row">
+                    <div>
+                      <strong>{item.bankReference ?? item.sourceRowId}</strong>
+                      <p>{item.payerName}</p>
+                    </div>
+                    <div>
+                      {date(item.decidedAt)}
+                      <p>{item.reason}</p>
+                    </div>
+                    {canRead && item.invoiceId && item.invoiceNumber ? (
+                      <Link to={"/invoices/" + item.invoiceId}>{item.invoiceNumber}</Link>
+                    ) : (
+                      <span>—</span>
+                    )}
+                    <StatusChip
+                      phase={PAYMENT_MATCH_STATUS_TO_PHASE[item.status]}
+                      label={t("payments.statuses." + item.status)}
+                    />
+                  </div>
+                ))}
+              </details>
+            )}
+          </>
+        )}
+      </div>
+      {canRead && (
+        <div
+          role="tabpanel"
+          aria-label={t("commerce.recorded")}
+          id="payments-recorded"
+          hidden={tab !== "recorded"}
+        >
+          {tab === "recorded" &&
+            (payments.isPending ? (
+              <Spinner label={t("payments.loading")} />
+            ) : payments.error ? (
+              <Alert tone="error">{t("payments.recorded.loadError")}</Alert>
+            ) : (
+              <PaymentRegister payments={payments.data?.items ?? []} matches={history} />
+            ))}
         </div>
-      </section>
-
-      <section className="payments-panel" aria-labelledby="recorded-payments-title">
-        <header>
-          <div>
-            <h2 id="recorded-payments-title">{t("payments.recorded.title")}</h2>
-            <p>{t("payments.recorded.help")}</p>
-          </div>
-        </header>
-        {payments.isPending ? <p>{t("payments.loading")}</p> : null}
-        {payments.error ? <Alert tone="error">{t("payments.recorded.loadError")}</Alert> : null}
-        {!payments.isPending && !payments.error ? (
-          <Table
-            columns={[
-              {
-                key: "paidAt",
-                title: t("payments.columns.date"),
-                render: (payment: BillingPayment) => new Date(payment.paidAt).toLocaleDateString(),
-              },
-              {
-                key: "invoiceId",
-                title: t("payments.columns.invoice"),
-                render: (payment: BillingPayment) => (
-                  <Link className="table-link" to={`/invoices/${payment.invoiceId}`}>
-                    {payment.bankReference}
-                  </Link>
-                ),
-              },
-              { key: "amount", title: t("payments.columns.amount") },
-              { key: "source", title: t("payments.columns.source") },
-            ]}
-            rows={payments.data?.items ?? []}
-            empty={t("payments.recorded.empty")}
-          />
-        ) : null}
-      </section>
+      )}
+      {canWrite && (
+        <div
+          role="tabpanel"
+          aria-label={t("commerce.import")}
+          id="payments-import"
+          hidden={tab !== "import"}
+        >
+          <section className="payment-import">
+            <h2>{t("payments.import.title")}</h2>
+            <p>{t("payments.import.help")}</p>
+            {importMutation.error && <Alert tone="error">{t("payments.import.error")}</Alert>}
+            {fileRejected && <Alert tone="error">{t("payments.import.unsupportedFile")}</Alert>}
+            {importMutation.isSuccess && (
+              <Alert tone="ok">
+                {t("payments.import.success")}{" "}
+                {t("commerce.rows", {
+                  count: importMutation.data.rowCount,
+                  errors: importMutation.data.errorCount,
+                })}
+              </Alert>
+            )}
+            <form
+              className="payment-import-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (file && !importMutation.isPending) importMutation.mutate(file);
+              }}
+            >
+              <FileDropZone
+                className="payment-import-drop"
+                ariaLabel={t("payments.import.file")}
+                label={file?.name ?? t("payments.import.drop")}
+                hint={t("payments.import.formats")}
+                accept=".csv,.txt,text/csv,text/plain"
+                busy={importMutation.isPending}
+                busyLabel={t("payments.import.reading")}
+                onFile={(selected) => {
+                  importMutation.reset();
+                  setFileRejected(false);
+                  setFile(selected);
+                }}
+                onRejected={() => {
+                  importMutation.reset();
+                  setFile(null);
+                  setFileRejected(true);
+                }}
+              />
+              <Button type="submit" loading={importMutation.isPending} disabled={!file}>
+                {t("payments.import.submit")}
+              </Button>
+            </form>
+            {importMutation.isSuccess && <Link to="/payments">{t("commerce.goReview")}</Link>}
+          </section>
+        </div>
+      )}
     </section>
   );
 }
 
-function PaymentMatchCard({ match, canWrite }: { match: PaymentMatch; canWrite: boolean }) {
+function PaymentMatchCard({
+  match,
+  canWrite,
+  active,
+}: {
+  match: PaymentMatch;
+  canWrite: boolean;
+  active: boolean;
+}) {
   const { t } = useTranslation();
+  const { money, date, time } = useCommerceFormat();
   const queryClient = useQueryClient();
   const [reason, setReason] = useState("");
+  const [selected, setSelected] = useState("");
+  const canRead = usePlatformPrincipal().capabilities.includes("billing.read");
+  const manual = match.status === "unmatched";
+  const list = useQuery({
+    queryKey: ["platform", "invoices"],
+    queryFn: listInvoices,
+    enabled: active && canWrite && manual,
+  });
+  const options = (list.data?.items ?? []).filter(
+    (row) => row.status === "issued" || row.status === "partially_paid",
+  );
+  const chosen = options.find((row) => row.id === selected);
+  const invoiceId = manual ? chosen?.id : match.invoiceId;
+  const tenantId = manual ? chosen?.tenantId : match.tenantId;
+  const detail = useQuery({
+    queryKey: ["platform", "invoices", invoiceId],
+    queryFn: () => getInvoice(invoiceId ?? ""),
+    enabled: active && canRead && Boolean(invoiceId && tenantId),
+    retry: false,
+  });
+  const invoice =
+    canRead &&
+    detail.data &&
+    detail.data.id === invoiceId &&
+    detail.data.tenantId === tenantId &&
+    !detail.error
+      ? detail.data
+      : undefined;
+  const balance = invoice?.paymentSummary?.remainingAmount;
+  const diff =
+    balance && match.amount && match.amount !== "0.00" && match.currency === "RUB"
+      ? compareReceipt(balance, match.amount)
+      : null;
+  const payable = invoice && (invoice.status === "issued" || invoice.status === "partially_paid");
+  const ref = match.bankReference ?? match.sourceRowId;
   const resolve = useMutation({
     mutationFn: (input: PaymentMatchResolveInput) => resolvePaymentMatch(match.id, input),
     onSuccess: async () => {
@@ -191,136 +325,178 @@ function PaymentMatchCard({ match, canWrite }: { match: PaymentMatch; canWrite: 
         queryClient.invalidateQueries({ queryKey: PAYMENTS_KEY }),
         queryClient.invalidateQueries({ queryKey: MATCHES_KEY }),
         queryClient.invalidateQueries({ queryKey: ["platform", "invoices"] }),
+        queryClient.invalidateQueries({ queryKey: ["platform", "operations", "overview"] }),
       ]);
     },
   });
-  const [selectedInvoiceId, setSelectedInvoiceId] = useState("");
-  const unmatched = match.status === "unmatched";
-  const invoices = useQuery({
-    queryKey: ["platform", "invoices"],
-    queryFn: listInvoices,
-    enabled: canWrite && unmatched,
-  });
-  const eligibleInvoices = (invoices.data?.items ?? []).filter(
-    (invoice) => invoice.status === "issued" || invoice.status === "partially_paid",
+  const canMatch = Boolean(
+    payable &&
+    diff &&
+    diff.kind !== "excess" &&
+    match.operationDate &&
+    match.bankReference &&
+    !detail.isFetching &&
+    (!manual || !list.isError),
   );
-  const selectedInvoice = eligibleInvoices.find((invoice) => invoice.id === selectedInvoiceId);
-  const tenantId = unmatched ? selectedInvoice?.tenantId : match.tenantId;
-  const invoiceId = unmatched ? selectedInvoice?.id : match.invoiceId;
-  const canMatch = Boolean(tenantId && invoiceId);
-  const pendingDecision =
-    unmatched || match.status === "suggested" || match.status === "needs_review";
-  const reference = match.bankReference ?? match.sourceRowId;
-
-  const confirm = async () => {
-    if (!tenantId || !invoiceId) return;
-    await resolve.mutateAsync({
-      decision: "matched",
-      tenantId,
-      invoiceId,
-      tenantBankAccountId: unmatched ? null : match.tenantBankAccountId,
-      reason,
-    });
-  };
-
+  const unpaidPart = invoice?.status === "partially_paid" ? balance : undefined;
+  const invoiceNumber = invoice?.number ?? (manual ? chosen?.number : match.invoiceNumber);
   return (
-    <article className="payment-match-card">
-      <header>
-        <div>
-          <span className="payment-match-reference">{reference}</span>
-          <h3>{match.payerName ?? t("payments.review.payerUnavailable")}</h3>
-        </div>
+    <article className="receipt">
+      <header className="receipt-heading">
+        <h2>{t("commerce.receipt", { reference: ref })}</h2>
         <StatusChip
           phase={PAYMENT_MATCH_STATUS_TO_PHASE[match.status]}
-          label={t(`payments.statuses.${match.status}`)}
+          label={t("payments.statuses." + match.status)}
         />
+        {match.operationDate && (
+          <time dateTime={match.operationDate}>
+            {date(match.operationDate)} {time(match.operationDate)} {t("agreements.deal.msk")}
+          </time>
+        )}
       </header>
-      <dl className="payment-match-data">
-        <div>
-          <dt>{t("payments.columns.account")}</dt>
-          <dd>{accountEvidenceLabel(match, t)}</dd>
-        </div>
-        <div>
-          <dt>{t("payments.columns.amount")}</dt>
-          <dd>{match.amount ? `${match.amount} ${match.currency ?? ""}`.trim() : "—"}</dd>
-        </div>
-        <div>
-          <dt>{t("payments.columns.invoice")}</dt>
-          <dd>
-            {match.invoiceId && match.invoiceNumber ? (
-              <Link to={`/invoices/${match.invoiceId}`}>{match.invoiceNumber}</Link>
-            ) : (
-              "—"
-            )}
-          </dd>
-        </div>
-        <div>
-          <dt>{t("payments.columns.legal")}</dt>
-          <dd>
-            {match.tenantId ? (
-              <Link to={`/tenants/${match.tenantId}?tab=legal`}>
-                {t("payments.review.legalData")}
-              </Link>
-            ) : (
-              "—"
-            )}
-          </dd>
-        </div>
-      </dl>
-      {match.paymentPurpose ? <p className="payment-purpose">{match.paymentPurpose}</p> : null}
-      {resolve.error ? <Alert tone="error">{t("payments.review.resolveError")}</Alert> : null}
-      {canWrite && pendingDecision ? (
-        <div className="payment-match-actions">
-          {unmatched ? (
+      <div className="receipt-pair">
+        <section>
+          <span className="commerce-kicker">{t("commerce.statement")}</span>
+          <h3>{match.payerName ?? t("payments.review.payerUnavailable")}</h3>
+          <p>{accountEvidenceLabel(match, t)}</p>
+          <strong className="receipt-sum">
+            {match.amount
+              ? match.currency === "RUB"
+                ? money(match.amount)
+                : [match.amount, match.currency].join(" ")
+              : "—"}
+          </strong>
+        </section>
+        <section>
+          <span className="commerce-kicker">{t("payments.columns.invoice")}</span>
+          {manual && canWrite ? (
             <Combobox
-              label={t("payments.review.invoice", { reference })}
-              options={eligibleInvoices.map((invoice) => ({
-                value: invoice.id,
-                label: invoice.number,
-                description: `${invoice.tenantName} · ${invoice.total} ${invoice.currency}`,
+              label={t("payments.review.invoice", { reference: ref })}
+              options={options.map((item) => ({
+                value: item.id,
+                label: item.number,
+                description: item.tenantName + " · " + money(item.total),
               }))}
-              {...(selectedInvoiceId ? { value: selectedInvoiceId } : {})}
-              onValueChange={setSelectedInvoiceId}
+              {...(selected ? { value: selected } : {})}
+              onValueChange={(value) => {
+                setSelected(value);
+                setReason("");
+                resolve.reset();
+              }}
               placeholder={t("payments.review.selectInvoice")}
               searchPlaceholder={t("payments.review.searchInvoice")}
               emptyText={t("payments.review.noInvoices")}
               loadingText={t("payments.review.loadingInvoices")}
-              loading={invoices.isPending}
+              loading={list.isPending}
               disabled={resolve.isPending}
-              {...(invoices.error ? { error: t("payments.review.invoicesError") } : {})}
+              {...(list.error ? { error: t("payments.review.invoicesError") } : {})}
             />
+          ) : (
+            <h3>
+              {invoice?.tenantName ??
+                match.invoiceNumber ??
+                t(match.invoiceId ? "commerce.linkedInvoice" : "payments.statuses.unmatched")}
+            </h3>
+          )}
+          {canRead && invoiceId && invoiceNumber && (
+            <p>
+              <Link to={"/invoices/" + invoiceId}>{invoiceNumber}</Link>
+              {invoice?.issueDate && " · " + date(invoice.issueDate)}
+              {unpaidPart && invoice && " · " + t("billing.total") + " " + money(invoice.total)}
+            </p>
+          )}
+          {invoice ? (
+            <div className="receipt-amount">
+              {unpaidPart && <span>{t("commerce.remaining")}</span>}
+              <strong className="receipt-sum">{money(unpaidPart ?? invoice.total)}</strong>
+            </div>
+          ) : canRead && invoiceId && tenantId && detail.isPending ? (
+            <Spinner label={t("billing.loadingDetail")} />
           ) : null}
-          <label>
-            <span>{t("payments.review.reason", { reference })}</span>
-            <input
-              value={reason}
-              maxLength={1000}
-              onChange={(event) => setReason(event.currentTarget.value)}
-            />
-          </label>
-          <div>
-            {canMatch ? (
+        </section>
+      </div>
+      {invoiceId &&
+      canWrite &&
+      !detail.isPending &&
+      (!invoice || !payable || !diff || !match.operationDate || !match.bankReference) ? (
+        <Alert tone="warn">
+          {t("commerce.checkBalance")}{" "}
+          <Button variant="ghost" onClick={() => void detail.refetch()}>
+            {t("commerce.refreshPayment")}
+          </Button>
+        </Alert>
+      ) : (
+        diff && (
+          <div className={"receipt-check receipt-check--" + diff.kind}>
+            <strong>
+              <span>{t("commerce." + diff.kind)}</span>
+              {diff.kind !== "exact" && " " + money(diff.amount)}
+            </strong>
+            <p>{t("commerce." + diff.kind + "Help")}</p>
+          </div>
+        )
+      )}
+      {match.paymentPurpose && <p className="receipt-purpose">{match.paymentPurpose}</p>}
+      <div className="record-tools">
+        {canRead && invoiceId && (
+          <Link className="commerce-link" to={"/invoices/" + invoiceId}>
+            {t("commerce.openInvoice")}
+          </Link>
+        )}
+        {tenantId && (
+          <Link className="commerce-link" to={"/tenants/" + tenantId + "?tab=legal"}>
+            {t("payments.review.legalData")}
+          </Link>
+        )}
+      </div>
+      {resolve.isError && <Alert tone="error">{t("payments.review.resolveError")}</Alert>}
+      {canWrite && (
+        <div className="receipt-decision">
+          <Textarea
+            rows={2}
+            label={t("payments.review.reason", { reference: ref })}
+            value={reason}
+            maxLength={1000}
+            disabled={resolve.isPending}
+            onChange={(e) => setReason(e.target.value)}
+          />
+          <div className="record-tools">
+            {invoiceId && tenantId && (
               <Button
-                disabled={!reason.trim()}
-                loading={resolve.isPending}
-                onClick={() => void confirm()}
+                disabled={!canMatch || !reason.trim() || resolve.isPending}
+                loading={resolve.isPending && resolve.variables?.decision === "matched"}
+                onClick={() =>
+                  resolve.mutate({
+                    decision: "matched",
+                    tenantId,
+                    invoiceId,
+                    tenantBankAccountId: manual ? null : match.tenantBankAccountId,
+                    reason,
+                  })
+                }
               >
-                {match.payerAccountEvidence?.kind !== "known"
-                  ? t("payments.review.confirmUnknown")
-                  : t("payments.review.confirm")}
+                {t(
+                  match.payerAccountEvidence?.kind === "known"
+                    ? "payments.review.confirm"
+                    : "payments.review.confirmUnknown",
+                )}
               </Button>
-            ) : null}
+            )}
             <Button
               variant="secondary"
-              disabled={!reason.trim()}
-              loading={resolve.isPending}
-              onClick={() => void resolve.mutateAsync({ decision: "rejected", reason })}
+              disabled={!reason.trim() || resolve.isPending}
+              loading={resolve.isPending && resolve.variables?.decision === "rejected"}
+              onClick={() => resolve.mutate({ decision: "rejected", reason })}
             >
               {t("payments.review.reject")}
             </Button>
           </div>
         </div>
-      ) : null}
+      )}
+      <details className="commerce-more">
+        <summary>{t("commerce.reviewHelp")}</summary>
+        <p>{t("payments.review.help")}</p>
+      </details>
     </article>
   );
 }

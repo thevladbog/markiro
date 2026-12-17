@@ -98,6 +98,19 @@ async function openDetail() {
 }
 
 describe("agreement detail page", () => {
+  it("does not offer to regenerate a frozen document", async () => {
+    stubApi(detail());
+    await openDetail();
+    expect(screen.queryByRole("button", { name: /сформировать проект/i })).toBeNull();
+  });
+  it("blocks generation and dispatch until edits are saved", async () => {
+    stubApi(detail({ status: "draft", editable: true, documents: [] }));
+    await openDetail();
+    await userEvent.setup().type(await screen.findByLabelText("Наименование"), " А");
+    expect(
+      (screen.getByRole("button", { name: /сформировать проект/i }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
   it("shows the tenant by name as a link instead of its id", async () => {
     stubApi(detail());
     await openDetail();
@@ -129,6 +142,9 @@ describe("agreement detail page", () => {
     const dialog = await screen.findByRole("alertdialog");
     const confirm = within(dialog).getByRole("button", { name: "Прекратить" });
     expect((confirm as HTMLButtonElement).disabled).toBe(true);
+    expect(within(dialog).getByLabelText("Основание прекращения")).toBeInstanceOf(
+      HTMLTextAreaElement,
+    );
     await user.type(within(dialog).getByLabelText("Основание прекращения"), "По соглашению");
     expect((confirm as HTMLButtonElement).disabled).toBe(false);
     await user.click(confirm);
@@ -199,9 +215,121 @@ describe("agreement detail page", () => {
     expect(name.value.endsWith("3")).toBe(true);
   });
 
+  it("protects the signed file from deletion", async () => {
+    const fixture = detail({
+      evidence: { documentId: "a1d4e0b2-1f3c-4d5e-8a6b-9c0d1e2f3a4b", sha256: "a".repeat(64) },
+    });
+    stubApi(fixture);
+    await openDetail();
+    expect(screen.queryByRole("button", { name: "Удалить" })).toBeNull();
+  });
+  it("requires selection and confirmation before signing", async () => {
+    const calls: string[] = [];
+    const fixture = detail({
+      status: "sent",
+      editable: true,
+      city: "Москва",
+      signedAt: null,
+      dispatch: {
+        channel: "email",
+        documentId: "64556858-1f3c-4d5e-8a6b-9c0d1e2f3a4b",
+        sha256: "b".repeat(64),
+        at: "2026-09-11T12:00:00.000Z",
+      },
+      signatory: { fullName: "Иванов", position: "Директор", authorityBasis: "Устав" },
+      terms: {
+        ...detail().agreement.terms,
+        scope: {
+          plan: "Цех",
+          site: "Казань",
+          price: "100",
+          limits: "2",
+          period: "12 месяцев",
+          activation: "По оплате",
+          services: "Нет",
+        },
+      },
+    });
+    stubApi(fixture, calls);
+    await openDetail();
+    const user = userEvent.setup();
+    expect(screen.getByRole("heading", { name: "Индивидуальные условия" })).toBeDefined();
+    expect(screen.getByRole("heading", { name: "Проверить экземпляр" })).toBeDefined();
+    expect(screen.getByText("Иванов")).toBeDefined();
+    expect(screen.getByText("Устав")).toBeDefined();
+    expect(
+      screen.getByText("12 месяцев").closest("details")?.querySelector("summary")?.textContent,
+    ).toBe("Срок, оплата и ограничения");
+    const button = await screen.findByRole("button", { name: "Подтвердить подписание" });
+    expect(button.hasAttribute("disabled")).toBe(true);
+    await user.selectOptions(
+      screen.getByLabelText("Подписанный экземпляр"),
+      "a1d4e0b2-1f3c-4d5e-8a6b-9c0d1e2f3a4b",
+    );
+    await user.click(button);
+    expect(calls).toHaveLength(0);
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toContain("a".repeat(64));
+    await user.click(within(dialog).getByRole("button", { name: "Подтвердить подписание" }));
+    await waitFor(() => expect(calls.some((c) => c.endsWith("/transition"))).toBe(true));
+  });
+  it("blocks acceptance when the linked invoice cannot be verified", async () => {
+    const invoiceId = "92111111-1111-4111-8111-111111111111";
+    const documentId = "a1d4e0b2-1f3c-4d5e-8a6b-9c0d1e2f3a4b";
+    const sha256 = "a".repeat(64);
+    const calls: string[] = [];
+    stubApi(
+      detail({
+        status: "sent",
+        editable: true,
+        scenario: "offer",
+        signedAt: null,
+        dispatch: { channel: "email", documentId, sha256, at: "2026-09-11T12:00:00.000Z" },
+        documents: detail().agreement.documents.map((file) => ({ ...file, kind: "draft" })),
+        orderSnapshot: {
+          order: {
+            tenantId: TENANT_ID,
+            invoiceId,
+            site: "Казань",
+            contact: "Иванов",
+            email: "contact@example.invalid",
+            plan: "line",
+            handheld: true,
+            extras: "Нет",
+            services: "Нет",
+            adjustments: "Нет",
+          },
+          number: "С-084",
+          issued: "2026-09-11",
+          due: "2026-09-18",
+          total: "120000.00",
+          lines: [{ name: "Лицензия", quantity: 1, amount: "120000.00" }],
+          offer: {
+            code: "MKR-LIC-01",
+            revision: "01",
+            url: "https://example.invalid/offer.pdf",
+            sha256,
+          },
+        },
+      }),
+      calls,
+    );
+    await openDetail();
+    expect(
+      await screen.findByText("Не удалось проверить оплату по связанному счёту."),
+    ).toBeDefined();
+    expect(screen.getByRole("link", { name: "Открыть счёт" }).getAttribute("href")).toBe(
+      "/invoices/" + invoiceId,
+    );
+    expect(
+      screen.getByRole("button", { name: "Зафиксировать акцепт" }).hasAttribute("disabled"),
+    ).toBe(true);
+    expect(calls).toEqual([]);
+  });
+
   it("confirms before deleting an attachment", async () => {
     const calls: string[] = [];
-    stubApi(detail(), calls);
+    stubApi(detail({ status: "draft", editable: true }), calls);
     await openDetail();
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Удалить" }));
@@ -213,6 +341,43 @@ describe("agreement detail page", () => {
 });
 
 describe("agreements list", () => {
+  it("paginates registry rows and applies the basis filter before paging, including legacy deals", async () => {
+    const agreements = Array.from({ length: 8 }, (_, i) => ({
+      id: "a1d4e0b2-1f3c-4d5e-8a6b-9c0d1e2f3a4" + i,
+      number: "Д-" + i,
+      status: "sent",
+      documentForm: "ru",
+      counterpartyName: "ООО Завод",
+      counterpartyInn: null,
+      tenantId: null,
+      conclusionDate: null,
+      signedAt: null,
+      createdAt: "2026-09-20T23:00:00Z",
+      ...(i === 7 ? { scenario: "offer" } : {}),
+    }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) =>
+        String(input).endsWith("/me")
+          ? jsonResponse(200, PLATFORM_ADMIN_ME)
+          : jsonResponse(200, { agreements }),
+      ),
+    );
+    const user = userEvent.setup();
+    renderSaasApp({ initialEntry: "/agreements" });
+    await screen.findByRole("link", { name: "Д-0" });
+    expect(screen.queryByText("Д-7")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Дальше" }));
+    expect(screen.getByText("Д-7")).toBeDefined();
+    const basis = screen.getByRole("combobox", { name: "Основание" });
+    await user.selectOptions(basis, "individual");
+    expect(screen.queryByText("Д-7")).toBeNull();
+    expect(screen.getByText("Д-0")).toBeDefined();
+    await user.selectOptions(basis, "offer");
+    expect(screen.queryByText("Д-0")).toBeNull();
+    expect(screen.getByText("Ждёт оплаты")).toBeDefined();
+  });
+
   it("links each tenant by name and mutes the unlinked ones", async () => {
     const { agreement } = detail();
     const summary = (id: string, tenantId: string | null) => ({

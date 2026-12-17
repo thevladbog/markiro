@@ -1,0 +1,246 @@
+.releases-page .registry-filters {
+  grid-template-columns: minmax(0, 1fr) minmax(155px, 30%);
+}
+.releases-tools {
+  display: flex;
+  gap: var(--sp-3);
+}
+.releases-toggle {
+  display: none;
+}
+@media (max-width: 1180px) and (min-width: 1101px), (max-width: 980px) {
+  .releases-toggle {
+    display: block;
+  }
+  .releases-page .record-side[data-expanded="false"],
+  .releases-refresh-label {
+    display: none;
+  }
+  .releases-tools > .mk-btn {
+    width: 44px;
+    padding: 0 !important;
+  }
+}
+.releases-origin,
+.releases-channel,
+.releases-channel__alerts,
+.releases-progress {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-4);
+}
+.releases-origin {
+  gap: var(--sp-1);
+  font: var(--text-body-sm);
+  color: var(--fg-2);
+}
+.releases-channel__alerts:empty,
+.releases-sha span:empty {
+  display: none;
+}
+.releases-muted,
+.releases-alert-line {
+  margin: 0;
+}
+.releases-muted {
+  color: var(--fg-2);
+  font: var(--text-body-sm);
+}
+.releases-alert-line + .releases-alert-line {
+  margin-top: var(--sp-1);
+}
+.releases-hash,
+.releases-channel__latest {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.releases-channel__latest {
+  font-size: 14px;
+  color: var(--fg-2);
+}
+.releases-channel__heading,
+.releases-entry__header,
+.releases-entry__footer,
+.releases-files,
+.releases-actions,
+.releases-pending li,
+.releases-sha {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-4);
+}
+.releases-channel__heading,
+.releases-entry__header,
+.releases-entry__footer,
+.releases-pending li {
+  justify-content: space-between;
+}
+.releases-pending,
+.releases-notes {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--sp-2);
+}
+.releases-pending {
+  margin-top: var(--sp-3);
+}
+.releases-pending code {
+  font: 500 16px/1.5 var(--font-mono);
+}
+.releases-history {
+  border-bottom: 1px solid var(--line);
+}
+.releases-history > .releases-muted {
+  padding: var(--sp-6) 0;
+  border-top: 1px solid var(--line);
+}
+.releases-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-3);
+  border-top: 1px solid var(--line);
+  padding: var(--sp-5) 0;
+}
+.releases-entry__version {
+  margin: 0;
+  font: 500 22px/1.25 var(--font-mono);
+  letter-spacing: -0.02em;
+}
+.releases-entry__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-6);
+  margin: 0;
+  font: var(--text-body-sm);
+}
+.releases-entry__meta > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-1) var(--sp-2);
+}
+.releases-entry__meta dt {
+  color: var(--fg-3);
+}
+.releases-entry__meta dd {
+  margin: 0;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.releases-notes {
+  color: var(--fg-2);
+  font: var(--text-body);
+  white-space: pre-line;
+}
+.releases-notes li:not(:only-child) {
+  list-style: disc;
+  margin-inline-start: var(--sp-5);
+}
+.releases-entry__footer {
+  font: var(--text-body-sm);
+}
+.releases-files a {
+  padding-block: var(--sp-2);
+}
+.releases-entry__technical summary {
+  cursor: pointer;
+  padding: var(--sp-2) 0;
+  width: fit-content;
+  color: var(--fg-2);
+}
+.releases-entry__technical summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+.releases-entry__technical[open] {
+  width: 100%;
+}
+.releases-entry__technical .releases-entry__meta {
+  padding: var(--sp-4);
+  background: var(--surface-panel);
+  gap: var(--sp-4) var(--sp-5);
+}
+.releases-entry__checksum,
+.releases-sha {
+  width: 100%;
+  min-width: 0;
+}
+.releases-sha code {
+  flex: 1 1 32ch;
+  min-width: 0;
+  user-select: all;
+}
+.releases-sha [role="status"] {
+  width: 100%;
+  color: var(--fg-2);
+}
+.releases-upload .mk-definition-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.releases-upload .mk-definition-grid__item:nth-child(n + 3) {
+  grid-column: 1/-1;
+}
+.releases-upload .mk-definition-grid__description {
+  overflow-wrap: anywhere;
+}
+.releases-upload .releases-actions > .mk-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: normal;
+}
+.releases-progress p {
+  margin: 0;
+  color: var(--fg-2);
+  font: var(--text-body-sm);
+}
+.releases-progress__row {
+  display: grid;
+  grid-template-columns: minmax(96px, max-content) minmax(0, 1fr) 5ch;
+  align-items: center;
+  gap: 12px;
+  font: var(--text-body-sm);
+}
+.releases-progress__row progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--accent);
+}
+.releases-progress__value {
+  text-align: right;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 600px) {
+  .releases-page .registry-filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .releases-channel__heading {
+    display: grid;
+    gap: var(--sp-1);
+  }
+  .releases-upload {
+    padding: var(--sp-4);
+  }
+  .releases-entry__meta {
+    gap: var(--sp-1) var(--sp-3);
+  }
+  .releases-entry__footer {
+    gap: 0 var(--sp-3);
+  }
+  .releases-page .releases-pending .mk-btn {
+    white-space: normal;
+    height: auto;
+    max-width: 100%;
+    overflow-wrap: normal;
+  }
+  .releases-pending li {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}

@@ -1,14 +1,22 @@
+import "./releases.css";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import type {
-  StandaloneReleaseChannel,
-  StandaloneReleaseChannelView,
-  StandaloneReleaseList,
-} from "@markiro/platform-contracts";
-import { Alert, Card, ConfirmDialog, EmptyState, SectionHeader } from "@markiro/ui";
+import type { StandaloneReleaseChannel, StandaloneReleaseList } from "@markiro/platform-contracts";
+import {
+  Alert,
+  Button,
+  Card,
+  ConfirmDialog,
+  EmptyState,
+  Input,
+  Select,
+  SectionHeader,
+  UiSymbol,
+} from "@markiro/ui";
 
+import { ApiRequestError } from "../../api/client.js";
 import { usePlatformPrincipal } from "../../auth/PlatformAuthBoundary.js";
 import { PanelState } from "../../components/PanelState.js";
 import {
@@ -34,6 +42,13 @@ export function StandaloneReleasesPage() {
     queryFn: listStandaloneReleases,
     enabled: canManage,
   });
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const [channelFilter, setChannelFilter] = useState("");
+  const stale =
+    list.error instanceof ApiRequestError &&
+    (list.error.kind === "network" || (list.error.status !== null && list.error.status >= 500)) &&
+    list.data?.configured;
   const [notice, setNotice] = useState<Notice | null>(null);
   const [move, setMove] = useState<PointerMove | null>(null);
   const [moveError, setMoveError] = useState<ReleaseErrorMessage | null>(null);
@@ -99,7 +114,7 @@ export function StandaloneReleasesPage() {
 
   const body = () => {
     if (!canManage) return <Alert tone="error">{t("standaloneReleases.forbidden")}</Alert>;
-    if (list.isPending || (list.error && list.data === undefined)) {
+    if (list.data === undefined || (list.error && !stale)) {
       return (
         <PanelState
           loading={list.isPending}
@@ -125,28 +140,60 @@ export function StandaloneReleasesPage() {
     }
     return (
       <>
-        <p className="releases-muted">
-          {t("standaloneReleases.publicOrigin", { origin: data.publicOrigin })}
-        </p>
+        {stale && <Alert tone="warn">{t("standaloneReleases.stale")}</Alert>}
         {notice?.tone === "ok" ? (
           <Alert tone="ok" role="status">
             {notice.text}
           </Alert>
         ) : null}
         {notice?.tone === "error" ? <ReleaseError message={notice.message} /> : null}
-        <ReleaseUpload onSettled={refresh} />
-        {data.channels.map((view: StandaloneReleaseChannelView) => (
-          <ChannelReleases
-            key={view.channel}
-            view={view}
-            busy={pending.isPending || pointer.isPending}
-            onMove={openMove}
-            onRegisterPending={(intentId) => {
-              setNotice(null);
-              pending.mutate({ intentId });
-            }}
-          />
-        ))}
+        <div className="record-layout">
+          <div className="record-side" id="release-package" data-expanded={uploadOpen}>
+            <ReleaseUpload onSettled={refresh} />
+            <div className="releases-origin">
+              <span className="commerce-kicker">{t("standaloneReleases.publicOrigin")}</span>
+              <span>{data.publicOrigin}</span>
+            </div>
+          </div>
+          <div className="record-main">
+            <div className="registry-filters">
+              <Input
+                type="search"
+                label={t("standaloneReleases.search")}
+                placeholder={t("standaloneReleases.placeholder")}
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+              <Select
+                label={t("standaloneReleases.list.channel")}
+                value={channelFilter}
+                onValueChange={setChannelFilter}
+                options={[
+                  { value: "", label: t("standaloneReleases.list.all") },
+                  ...data.channels.map(({ channel }) => ({
+                    value: channel,
+                    label: channelName(channel),
+                  })),
+                ]}
+              />
+            </div>
+            {data.channels
+              .filter((view) => !channelFilter || channelFilter === view.channel)
+              .map((view) => (
+                <ChannelReleases
+                  key={view.channel}
+                  view={view}
+                  search={search.trim().toLowerCase()}
+                  busy={pending.isPending || pointer.isPending || Boolean(stale)}
+                  onMove={openMove}
+                  onRegisterPending={(intentId) => {
+                    setNotice(null);
+                    pending.mutate({ intentId });
+                  }}
+                />
+              ))}
+          </div>
+        </div>
       </>
     );
   };
@@ -157,15 +204,49 @@ export function StandaloneReleasesPage() {
     : {};
 
   return (
-    <section className="releases-page">
+    <section className="registry-page releases-page">
       <SectionHeader
-        eyebrow="PLATFORM / STANDALONE RELEASES"
         title={t("standaloneReleases.title")}
         description={t("standaloneReleases.description")}
+        actions={
+          canManage &&
+          list.data &&
+          (!list.error || stale) && (
+            <div className="releases-tools">
+              {list.data.configured && (
+                <div className="releases-toggle">
+                  <Button
+                    variant={uploadOpen ? "secondary" : "primary"}
+                    aria-expanded={uploadOpen}
+                    aria-controls="release-package"
+                    onClick={() => setUploadOpen((current) => !current)}
+                  >
+                    {t(
+                      uploadOpen
+                        ? "standaloneReleases.upload.collapse"
+                        : "standaloneReleases.upload.title",
+                    )}
+                  </Button>
+                </div>
+              )}
+              <Button
+                variant="secondary"
+                title={t("standaloneReleases.refresh")}
+                aria-label={t("standaloneReleases.refresh")}
+                disabled={list.isFetching}
+                aria-busy={list.isFetching}
+                onClick={() => void list.refetch()}
+              >
+                <UiSymbol name="sync" />{" "}
+                <span className="releases-refresh-label">{t("standaloneReleases.refresh")}</span>
+              </Button>
+            </div>
+          )
+        }
       />
       {body()}
       <ConfirmDialog
-        open={move !== null}
+        open={canManage && move !== null && !list.error}
         title={t(
           promote
             ? "standaloneReleases.pointer.promoteTitle"

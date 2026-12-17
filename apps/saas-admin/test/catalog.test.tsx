@@ -1,6 +1,7 @@
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { flushSync } from "react-dom";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { catalogVersionToCreateInput, type CatalogVersionDto } from "../src/pages/catalog/api.js";
 import {
@@ -14,6 +15,11 @@ import {
   jsonResponse,
   renderSaasApp,
 } from "./render.js";
+
+// Load the lazy module before measuring user interactions on the first visit.
+beforeAll(async () => {
+  await import("../src/pages/catalog/CatalogPage.js");
+});
 
 afterEach(() => {
   cleanup();
@@ -44,10 +50,13 @@ async function chooseP1Defaults(user: ReturnType<typeof userEvent.setup>) {
     }
   }
 }
-async function submitMinimalCatalogCreate(user: ReturnType<typeof userEvent.setup>) {
+async function submitMinimalCatalogCreate(
+  user: ReturnType<typeof userEvent.setup>,
+  code = "plan-contract-check",
+) {
   await user.click(await screen.findByRole("button", { name: "Создать позицию" }));
   fireEvent.change(screen.getByLabelText("Код позиции"), {
-    target: { value: "plan-contract-check" },
+    target: { value: code },
   });
   fireEvent.change(screen.getByLabelText("Название на русском"), {
     target: { value: "Проверка контракта" },
@@ -436,6 +445,68 @@ describe("commercial catalog", () => {
     expect(screen.getByRole("tab", { name: "Услуги" })).toBeDefined();
   });
 
+  it("filters versions by code and status and restores the list after closing", async () => {
+    installCatalogApi();
+    renderSaasApp();
+    const user = userEvent.setup();
+    const search = await screen.findByRole("searchbox", { name: "Поиск по каталогу" });
+    await user.type(search, "PLAN-basic");
+    await chooseOption(user, "Статус версии", "Опубликовано");
+    const table = within(screen.getByRole("table", { name: "Версии каталога" }));
+    expect(table.queryByText("Черновик")).toBeNull();
+    expect(table.getByText("Месяц")).toBeDefined();
+    expect(table.getByText(/15\s000,00\s₽/)).toBeDefined();
+    await user.click(table.getByRole("button", { name: "Открыть Базовый, версия 1" }));
+    const dialog = await screen.findByRole("dialog", { name: "Версия 1 · Базовый" });
+    expect(within(dialog).getByText("plan-basic")).toBeDefined();
+    expect(within(dialog).getAllByRole("heading", { name: "Версия 1 · Базовый" })).toHaveLength(1);
+    await user.keyboard("{Escape}");
+    expect(search).toHaveProperty("value", "PLAN-basic");
+    await user.type(search, "zzz");
+    await user.click(await screen.findByRole("button", { name: "Сбросить фильтры" }));
+    expect(screen.getAllByRole("button", { name: /Открыть Базовый/ })).toHaveLength(2);
+  });
+
+  it("shows the service unit in the operator language and preserves custom units", async () => {
+    installCatalogApi({
+      items: [
+        SERVICE,
+        { ...SERVICE, id: "98888888-8888-4888-8888-888888888888", unit: "выезд", version: 2 },
+      ],
+    });
+    renderSaasApp();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("tab", { name: "Услуги" }));
+    const [first, second] = screen
+      .getAllByRole("button", { name: /^Открыть/ })
+      .filter((b) => b.closest("table"));
+    if (!first || !second) throw new Error("Missing service versions");
+    await user.click(first);
+    expect(within(await screen.findByRole("dialog")).getByText("Проект")).toBeDefined();
+    await user.keyboard("{Escape}");
+    await user.click(second);
+    expect(within(await screen.findByRole("dialog")).getByText("выезд")).toBeDefined();
+  });
+
+  it("previews the current billing mode when a one-time draft becomes a monthly package", async () => {
+    installCatalogApi({
+      items: [{ ...SERVICE, status: "draft", publishedAt: null, publishedByPlatformUserId: null }],
+    });
+    renderSaasApp();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("tab", { name: "Услуги" }));
+    await user.click(screen.getByRole("button", { name: "Открыть Внедрение, версия 1" }));
+    const rail = within(await screen.findByRole("complementary", { name: "Эффект версии" }));
+    expect(rail.getByText(/Разовая услуга без квот/)).toBeDefined();
+    await chooseOption(user, "Тип услуги", "Ежемесячный пакет");
+    fireEvent.change(screen.getByLabelText("Минут включено"), { target: { value: "180" } });
+    expect(rail.queryByText(/Разовая услуга без квот/)).toBeNull();
+    expect(rail.getByText("180 мин включено")).toBeDefined();
+    await chooseOption(user, "Тип услуги", "Разовая услуга");
+    expect(rail.queryByText("180 мин включено")).toBeNull();
+    expect(rail.getByText(/Разовая услуга без квот/)).toBeDefined();
+  });
+
   it("switches catalog groups from the keyboard", async () => {
     installCatalogApi();
     renderSaasApp();
@@ -531,12 +602,8 @@ describe("commercial catalog", () => {
       const api = installCatalogApi({ me: PLATFORM_ADMIN_ME, items: [] });
       renderSaasApp();
       const user = userEvent.setup();
-      await user.click(await screen.findByRole("button", { name: "Создать позицию" }));
-      await user.type(screen.getByLabelText("Код позиции"), typed);
-      await user.type(screen.getByLabelText("Название на русском"), "Профи");
-      await user.type(screen.getByLabelText("Название на английском"), "Pro");
-      await chooseP1Defaults(user);
-      await user.click(screen.getAllByRole("button", { name: "Создать позицию" })[1]!);
+      await submitMinimalCatalogCreate(user, typed);
+      expect(screen.getByDisplayValue(typed)).toBeDefined();
       expect(
         await screen.findByText(
           "Код позиции: строчные латинские буквы, цифры и дефис, начинается с буквы, до 64 символов",
@@ -822,20 +889,42 @@ describe("commercial catalog", () => {
     expect(screen.queryByRole("dialog", { name: "Новая позиция каталога" })).toBeNull();
   });
 
-  it("protects dirty catalog forms before backdrop dismissal", async () => {
-    installCatalogApi({ me: PLATFORM_ADMIN_ME, items: [] });
-    renderSaasApp();
-    const user = userEvent.setup();
+  it.each(["type", "paste"] as const)(
+    "protects dirty catalog forms before backdrop dismissal (%s)",
+    async (method) => {
+      installCatalogApi({ me: PLATFORM_ADMIN_ME, items: [] });
+      renderSaasApp();
+      const user = userEvent.setup();
 
-    await user.click(await screen.findByRole("button", { name: "Создать позицию" }));
-    await user.type(screen.getByLabelText("Код позиции"), "dirty-item");
-    await user.click(document.querySelector(".mk-side-panel__scrim")!);
+      await user.click(await screen.findByRole("button", { name: "Создать позицию" }));
+      const code = screen.getByLabelText("Код позиции");
+      if (method === "type") await user.type(code, "dirty-item");
+      else await user.click(code);
+      const backdrop = document.querySelector<HTMLElement>(".mk-side-panel__scrim");
+      if (!backdrop) throw new Error("Missing catalog backdrop");
+      await act(async () => {
+        // A paste commits the entire field before the next mouse event, with no idle frame.
+        if (method === "paste") {
+          flushSync(() =>
+            fireEvent.input(code, {
+              target: { value: "dirty-item" },
+              inputType: "insertFromPaste",
+            }),
+          );
+        }
+        fireEvent.mouseDown(backdrop, { button: 0 });
+      });
 
-    expect(await screen.findByRole("alertdialog")).toBeDefined();
-    expect(screen.getByRole("dialog", { name: "Новая позиция каталога" })).toBeDefined();
-    await user.click(screen.getByRole("button", { name: "Продолжить редактирование" }));
-    expect(screen.getByRole("dialog", { name: "Новая позиция каталога" })).toBeDefined();
-  });
+      const confirm = await screen.findByRole("alertdialog");
+      expect(screen.getByRole("dialog", { name: "Новая позиция каталога" })).toBeDefined();
+      const resume = within(confirm).getByRole("button", { name: "Продолжить редактирование" });
+      expect(document.activeElement).toBe(resume);
+      await user.click(resume);
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(screen.getByDisplayValue("dirty-item")).toBe(document.activeElement);
+      expect(screen.getByRole("dialog", { name: "Новая позиция каталога" })).toBeDefined();
+    },
+  );
 
   it("opens a catalog version when clicking any cell in its row", async () => {
     installCatalogApi({ items: [PUBLISHED_PLAN] });
@@ -888,6 +977,7 @@ describe("commercial catalog", () => {
 
     await userEvent.click(await screen.findByRole("button", { name: "Открыть Базовый, версия 1" }));
     const panel = screen.getByRole("region", { name: "Версия 1 · Базовый" });
+    expect(panel.tabIndex).toBe(0);
     expect(within(panel).getByText("2 линии")).toBeDefined();
     expect(within(panel).queryByText(/цена|стоимость|₽|недоступ/i)).toBeNull();
   });

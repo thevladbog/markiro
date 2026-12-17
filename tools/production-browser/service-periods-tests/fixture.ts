@@ -4,6 +4,7 @@ import {
   catalogVersionV4Schema,
   platformCapabilitiesForRole,
   platformServicePeriodContracts,
+  tenantListItemSchema,
 } from "../../../packages/platform-contracts/src/index.js";
 
 const NOW = "2026-09-15T09:00:00.000Z";
@@ -48,9 +49,18 @@ export const monthlyService = catalogVersionV4Schema.parse({
   },
 });
 
+export const tenant = tenantListItemSchema.parse({
+  id: "service-fixture",
+  name: "Сервисная компания (тест)",
+  slug: "service-fixture",
+  cabinetAccess: "enabled",
+  createdAt: NOW,
+  subscriptionStatus: "trial",
+});
+
 const active = {
   id: ACTIVE_PERIOD_ID,
-  tenantId: "service-fixture",
+  tenantId: tenant.id,
   orderedServiceId: "72111111-1111-4111-8111-111111111181",
   catalogItemId: monthlyService.catalogItemId,
   catalogVersionId: monthlyService.id,
@@ -190,6 +200,8 @@ export const test = base.extend<{ fixture: ReturnType<typeof makeFixture> }>({
         json = { items: [monthlyService] };
       } else if (url.pathname === "/api/platform/settings/demo-plan" && method === "GET") {
         json = { catalogVersionId: null };
+      } else if (url.pathname === "/api/platform/tenants" && method === "GET") {
+        json = { items: [tenant], page: 1, limit: 100, total: 1 };
       } else if (url.pathname === "/api/platform/service-periods" && method === "GET") {
         json = platformServicePeriodContracts.list.response.parse({
           items: [active, exhausted],

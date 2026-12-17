@@ -1,7 +1,8 @@
+import { DetailTable, type DetailColumn } from "../../components/DetailTable.js";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Button, Card, Select, Table, type TableColumn } from "@markiro/ui";
+import { Alert, Button, Card, Select } from "@markiro/ui";
 import type { StandaloneDiagnosticsStatistics } from "@markiro/platform-contracts";
 
 import { DiagnosticsBars } from "./DiagnosticsBars.js";
@@ -40,7 +41,7 @@ export function DiagnosticsStatistics({ tenantId }: { tenantId: string }) {
     key: string,
     pick: (row: ReturnType<typeof monthRow>) => number | null,
     first = false,
-  ): TableColumn<Row> => ({
+  ): DetailColumn<Row> => ({
     key,
     title: t(`${prefix}.columns.${key}`),
     align: "right",
@@ -48,7 +49,7 @@ export function DiagnosticsStatistics({ tenantId }: { tenantId: string }) {
     wrapTitle: true,
     render: cell(pick, first),
   });
-  const columns: TableColumn<Row>[] = [
+  const columns: DetailColumn<Row>[] = [
     { key: "month", title: t(`${prefix}.columns.month`), mono: true, render: (row) => row.month },
     column("aggregation", (r) => r.aggregation, true),
     column("validation", (r) => r.validation),
@@ -100,7 +101,7 @@ export function DiagnosticsStatistics({ tenantId }: { tenantId: string }) {
             />
           ) : null}
           {data.multipleHosts ? <p>{t(`${prefix}.severalHosts`)}</p> : null}
-          <Table
+          <DetailTable
             columns={columns}
             rows={rows}
             getRowKey={(row) => row.month}

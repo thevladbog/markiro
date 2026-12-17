@@ -85,12 +85,17 @@ export function OfferActions({
       }
       return null;
     },
-    onSuccess: async (result) => {
+    onSuccess: async (result, selected) => {
       paymentAttempt.current = null;
       revisionKey.current = null;
       setPaymentLocked(false);
       setAction(null);
-      await client.invalidateQueries({ queryKey: ["platform", "offers"] });
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["platform", "offers"] }),
+        ...(selected === "pay"
+          ? [client.invalidateQueries({ queryKey: ["platform", "payments"] })]
+          : []),
+      ]);
       await onChanged();
       if (result) void navigate(`/offers/${result.id}`, { state: { returnTo } });
     },
@@ -123,22 +128,6 @@ export function OfferActions({
             </Link>
           )
         ) : null}
-        {(["publish", "pay", "revise", "cancel"] as const).filter(actionShown).map((key) => (
-          <Button
-            key={key}
-            variant={
-              key === "publish" ? "primary" : key === "cancel" ? "destructive-outline" : "secondary"
-            }
-            disabled={mutation.isPending || actionBlocked(key)}
-            onClick={() => {
-              if (mutation.isPending || actionBlocked(key)) return;
-              mutation.reset();
-              setAction(key);
-            }}
-          >
-            {t(`offerWorkspace.${key}`)}
-          </Button>
-        ))}
         {workspace.actions.createInvoice ? (
           mutation.isPending || paymentLocked ? (
             <Button variant="secondary" disabled>
@@ -146,6 +135,7 @@ export function OfferActions({
             </Button>
           ) : (
             <Link
+              className="commerce-primary"
               to="/invoices/new"
               onClick={(event) => {
                 if (mutation.isPending || paymentAttempt.current !== null) event.preventDefault();
@@ -160,6 +150,26 @@ export function OfferActions({
             </Link>
           )
         ) : null}
+        {(["publish", "pay", "revise", "cancel"] as const).filter(actionShown).map((key) => (
+          <Button
+            key={key}
+            variant={
+              key === "cancel"
+                ? "destructive-outline"
+                : key === "publish" || (key === "revise" && workspace.actions.revise)
+                  ? "primary"
+                  : "secondary"
+            }
+            disabled={mutation.isPending || actionBlocked(key)}
+            onClick={() => {
+              if (mutation.isPending || actionBlocked(key)) return;
+              mutation.reset();
+              setAction(key);
+            }}
+          >
+            {t(`offerWorkspace.${key}`)}
+          </Button>
+        ))}
       </div>
       {offer.status === "draft" ? (
         <p className="offer-muted">

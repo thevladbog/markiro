@@ -286,7 +286,6 @@ function BillingActForm({ writable }: { writable: boolean }) {
     return (
       <section className="catalog-page">
         <SectionHeader
-          eyebrow="COMMERCE / ACTS / READ ONLY"
           title={t("billingActs.forbiddenTitle")}
           description={t("billingActs.forbiddenBody")}
           actions={<Link to={backPath}>{t("billingActs.backToRegistry")}</Link>}
@@ -305,7 +304,6 @@ function BillingActForm({ writable }: { writable: boolean }) {
   return (
     <section className="catalog-page billing-act-page">
       <SectionHeader
-        eyebrow="COMMERCE / ACTS / ISSUE"
         title={t("billingActs.title")}
         description={t("billingActs.description")}
         actionsLabel={t("billingActs.actions")}
@@ -320,10 +318,7 @@ function BillingActForm({ writable }: { writable: boolean }) {
       >
         <section className="billing-act-source" aria-labelledby="billing-act-source-title">
           <div className="billing-act-source__heading">
-            <div>
-              <span className="commerce-ledger__eyebrow">01 / SOURCE</span>
-              <h2 id="billing-act-source-title">{t("billingActs.source.title")}</h2>
-            </div>
+            <h2 id="billing-act-source-title">{t("billingActs.source.title")}</h2>
             <span>{t("billingActs.source.hint")}</span>
           </div>
           <Combobox
@@ -353,10 +348,7 @@ function BillingActForm({ writable }: { writable: boolean }) {
         {detail.data ? (
           <section className="billing-act-preview" aria-labelledby="billing-act-preview-title">
             <header>
-              <div>
-                <span className="commerce-ledger__eyebrow">02 / DOCUMENT</span>
-                <h2 id="billing-act-preview-title">{t("billingActs.preview.title")}</h2>
-              </div>
+              <h2 id="billing-act-preview-title">{t("billingActs.preview.title")}</h2>
               <StatusChip
                 phase={invoiceStatusPhase(detail.data.status)}
                 label={t(`billing.statuses.${detail.data.status}`)}
@@ -402,10 +394,7 @@ function BillingActForm({ writable }: { writable: boolean }) {
         {detail.data && servicePeriodOptions.length ? (
           <section className="billing-act-source" aria-labelledby="billing-act-usage-title">
             <div className="billing-act-source__heading">
-              <div>
-                <span className="commerce-ledger__eyebrow">03 / SERVICE WORK</span>
-                <h2 id="billing-act-usage-title">{t("billingActs.serviceUsage.title")}</h2>
-              </div>
+              <h2 id="billing-act-usage-title">{t("billingActs.serviceUsage.title")}</h2>
               <span>{t("billingActs.serviceUsage.hint")}</span>
             </div>
             <Combobox
@@ -434,7 +423,7 @@ function BillingActForm({ writable }: { writable: boolean }) {
               <p>{t("billingActs.serviceUsage.emptyEntries")}</p>
             ) : null}
             {eligibleUsage.length ? (
-              <div className="billing-act-preview__lines">
+              <div className="billing-act-usage">
                 {eligibleUsage.map((entry) => (
                   <Checkbox
                     key={entry.id}
@@ -477,10 +466,7 @@ function BillingActForm({ writable }: { writable: boolean }) {
 
         <section className="billing-act-period" aria-labelledby="billing-act-period-title">
           <div className="billing-act-source__heading">
-            <div>
-              <span className="commerce-ledger__eyebrow">04 / PERIOD</span>
-              <h2 id="billing-act-period-title">{t("billingActs.period.title")}</h2>
-            </div>
+            <h2 id="billing-act-period-title">{t("billingActs.period.title")}</h2>
             <span>{t("billingActs.period.hint")}</span>
           </div>
           <div className="billing-act-period__fields">
@@ -509,6 +495,7 @@ function BillingActForm({ writable }: { writable: boolean }) {
 
         {detail.data ? (
           <Checkbox
+            className="billing-act-signature"
             label={t("billingActs.print.signed")}
             checked={withSignatureSeal}
             onCheckedChange={(checked) => {

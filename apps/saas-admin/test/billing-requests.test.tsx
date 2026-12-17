@@ -98,6 +98,70 @@ describe("platform billing request operations", () => {
     );
   });
 
+  it("searches the loaded requests and restores the filtered register from the detail", async () => {
+    const user = userEvent.setup();
+    const items = Array.from({ length: 8 }, (_, index) => ({
+      ...request,
+      id: index === 7 ? REQUEST_ID : REQUEST_ID.slice(0, -2) + (30 + index),
+      number: "BR-2026-00" + (35 + index),
+      latestEvent: null,
+      allowedTransitions: [],
+    }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/me")) return jsonResponse(200, PLATFORM_ADMIN_ME);
+        if (url.includes("/billing/requests?"))
+          return jsonResponse(200, { items, truncated: false });
+        if (url.endsWith("/billing/requests/" + REQUEST_ID))
+          return jsonResponse(200, {
+            ...request,
+            allowedTransitions: ["offer_prepared"],
+            events: [event],
+            links: [],
+            offerAction: null,
+          });
+        return jsonResponse(404, {});
+      }),
+    );
+    const app = renderSaasApp({
+      initialEntry: "/billing-requests?type=renewal&status=under_review",
+    });
+    await screen.findByRole("table", { name: "Заявки по биллингу" });
+    expect(screen.queryByText(request.number)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Дальше" }));
+    expect(screen.getByText(request.number)).toBeDefined();
+    await user.type(screen.getByRole("textbox", { name: "Поиск" }), "0042");
+    expect(screen.queryByText("BR-2026-0035")).toBeNull();
+    await user.click(screen.getByRole("link", { name: request.number }));
+    const panel = within(await screen.findByRole("complementary", { name: "Операции с заявкой" }));
+    expect(panel.getByRole("button", { name: "Подготовлено предложение" })).toBeDefined();
+    expect(screen.getByText("Продлить подписку")).toBeDefined();
+    await user.click(screen.getByRole("link", { name: "К реестру заявок" }));
+    await screen.findByText(request.number);
+    expect(screen.getByRole("textbox", { name: "Поиск" }).getAttribute("value")).toBe("0042");
+    expect(app.router.state.location.search).toContain("type=renewal");
+    expect(app.router.state.location.search).toContain("status=under_review");
+  });
+
+  it("does not discard the tenant constraint when a linked request filter is invalid", async () => {
+    const paths: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/me")) return jsonResponse(200, PLATFORM_ADMIN_ME);
+        if (url.includes("/billing/requests")) paths.push(url);
+        return jsonResponse(200, { items: [], truncated: false });
+      }),
+    );
+    renderSaasApp({ initialEntry: "/billing-requests?tenantId=" + TENANT_ID + "&status=invalid" });
+    expect(await screen.findByText("Проверьте параметры фильтров.")).toBeDefined();
+    expect(paths).toEqual([]);
+    expect(screen.getByRole("button", { name: "Сбросить фильтры" })).toBeDefined();
+  });
+
   it("renders the operator request registry in English", async () => {
     await i18n.changeLanguage("en");
     vi.stubGlobal(
@@ -336,8 +400,9 @@ describe("platform billing request operations", () => {
     releaseComment?.();
     await waitFor(() => {
       const input = screen.getByRole("textbox", { name: "Комментарий Маркиро" });
-      expect(input).toBeInstanceOf(HTMLInputElement);
-      if (input instanceof HTMLInputElement) expect(input.value).toBe("");
+      expect(input).toBeInstanceOf(HTMLTextAreaElement);
+      expect(input).toHaveProperty("value", "");
+      expect(input).toHaveProperty("maxLength", 2000);
     });
   });
 

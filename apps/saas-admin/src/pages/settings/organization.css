@@ -1,0 +1,199 @@
+.organization-page,
+.seller-profile,
+.seller-identity,
+.seller-details,
+.organization-editor {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.organization-page .record-layout {
+  grid-template-columns: minmax(0, 1.5fr) minmax(330px, 1fr);
+}
+.organization-page .record-side {
+  gap: var(--sp-3);
+}
+.seller-identity {
+  display: grid;
+  gap: var(--sp-1);
+  margin-top: var(--sp-5);
+}
+.seller-identity strong {
+  font: var(--text-h3);
+}
+.seller-identity span,
+.organization-hint,
+.organization-dadata {
+  color: var(--fg-3);
+  font: var(--text-body-sm);
+  margin: 0;
+}
+.seller-details summary,
+.organization-page .archived-accounts summary {
+  font: var(--text-body-sm);
+  font-weight: 600;
+  cursor: pointer;
+  min-height: 44px;
+  padding-block: var(--sp-3);
+}
+.seller-readiness .mk-chip {
+  justify-self: start;
+}
+.seller-readiness ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.seller-readiness li {
+  display: flex;
+  gap: var(--sp-3);
+  color: var(--fg-2);
+  font: var(--text-body-sm);
+  padding: var(--sp-3) 0;
+  border-top: 1px solid var(--line);
+}
+.seller-readiness li:last-child {
+  padding-bottom: 0;
+}
+.seller-readiness li > span:first-child {
+  width: 1em;
+  color: var(--fg-3);
+}
+.seller-readiness li[data-ready="true"] > span:first-child {
+  color: var(--ok-fg);
+}
+.organization-page .bank-accounts-panel {
+  padding: 0;
+  background: transparent;
+  border: none;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-4);
+}
+.organization-page .legal-section-heading h2 {
+  font: var(--text-h2);
+  margin: 0;
+}
+.organization-page .bank-account-list {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  border-bottom: 1px solid var(--line);
+}
+.organization-page .bank-account-card {
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) minmax(235px, 0.86fr) 336px;
+  padding: var(--sp-4) 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: transparent;
+  overflow-wrap: anywhere;
+}
+.organization-page .bank-account-card__identity {
+  justify-content: start;
+  gap: var(--sp-3);
+}
+.organization-page .bank-account-card__identity > div > span {
+  font: var(--text-body-sm);
+}
+.organization-page .bank-account-card__identity .mk-chip,
+.organization-page .bank-account-card__identity .mk-chip span {
+  color: var(--ok-fg);
+  font: var(--text-body-sm);
+}
+.organization-page .bank-account-card dl {
+  border: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  margin: 0;
+}
+.organization-page .bank-account-card dl > div {
+  padding: 0;
+  border: 0;
+  display: block;
+  min-width: 0;
+}
+.organization-page .bank-account-card dt {
+  font: var(--text-meta);
+  text-transform: uppercase;
+}
+.organization-page .bank-account-card dd {
+  margin: var(--sp-1) 0 0;
+  font: var(--text-body-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.organization-page .bank-account-card__actions {
+  justify-content: flex-end;
+}
+.organization-page .legal-empty-state {
+  margin: var(--sp-3) 0 0;
+  padding: var(--sp-5) 0;
+  border: 0;
+  border-block: 1px solid var(--line);
+  font: var(--text-body);
+  color: var(--fg-2);
+  background: transparent;
+}
+.organization-editor .mk-side-panel__header {
+  flex-wrap: nowrap;
+}
+.organization-editor .bank-account-form {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-4);
+  border: 0;
+  background: none;
+  padding: 0;
+}
+.organization-editor .legal-profile-form {
+  gap: var(--sp-6);
+  grid-template-columns: minmax(0, 1fr);
+}
+.organization-editor .legal-profile-form fieldset {
+  gap: var(--sp-4);
+  grid-template-columns: minmax(0, 1fr);
+}
+.organization-editor .legal-profile-form legend {
+  font: var(--text-h3);
+  padding: 0 var(--sp-3) 0 0;
+  max-width: 100%;
+}
+.organization-editor .legal-profile-confirmation > span,
+.organization-editor .suggest-field__status {
+  font: var(--text-body-sm);
+}
+@media (max-width: 1250px) {
+  .organization-page .bank-account-card {
+    grid-template-columns: minmax(0, 1fr) minmax(240px, 0.85fr);
+  }
+  .organization-page .bank-account-card__actions {
+    grid-column: 1/-1;
+    justify-content: start;
+  }
+}
+@media (max-width: 900px), (min-width: 1101px) and (max-width: 1150px) {
+  .organization-page .record-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--sp-6);
+  }
+  .organization-page .record-side {
+    grid-column: 1;
+    grid-row: auto;
+  }
+}
+@media (max-width: 680px) {
+  .organization-page .bank-account-card {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .organization-page .record-facts > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--sp-1);
+  }
+  .organization-page .bank-account-card__actions .mk-btn {
+    flex: auto;
+  }
+  .organization-editor .legal-form-actions .mk-btn {
+    width: 100%;
+    height: auto;
+    white-space: normal;
+  }
+}

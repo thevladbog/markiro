@@ -6,18 +6,6 @@ export function offerMoney(value: string, locale: string) {
     Number(value),
   );
 }
-export function offerDate(value: string | null, locale: string) {
-  return value
-    ? new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(new Date(value))
-    : null;
-}
-export function registryReturnTo(value: unknown): string {
-  if (typeof value !== "string" || !/^\/offers(?:\?[^#]*)?$/.test(value) || /[\\\r\n]/.test(value))
-    return "/offers";
-  const query = new URLSearchParams(value.split("?")[1]);
-  query.delete("selected");
-  return query.size ? `/offers?${query}` : "/offers";
-}
 export function offerErrorKey(error: unknown): string {
   if (error instanceof ApiRequestError) {
     if (error.status === 403) return "offerWorkspace.errors.forbidden";

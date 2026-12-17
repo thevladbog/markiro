@@ -1,18 +1,30 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Link, useParams } from "react-router";
-import { Alert, Button, Card, Input, Spinner, Textarea } from "@markiro/ui";
-import type { SupportEpisodeView } from "@markiro/platform-contracts";
+import { Link, useParams, useLocation } from "react-router";
+import { Alert, Button, Input, SectionHeader, Textarea } from "@markiro/ui";
+import { platformSupportChatContracts, type SupportEpisodeView } from "@markiro/platform-contracts";
 import { IS_PLATFORM_ONLY } from "../../server-profile.js";
 import { ServerProfileNotice } from "../../components/ServerProfileNotice.js";
-import { ApiRequestError } from "../../api/client.js";
+import { PanelState } from "../../components/PanelState.js";
+import { RecordIdentifier } from "../../components/RecordIdentifier.js";
+import { useCommerceFormat } from "../commerce/format.js";
+import { useNavigationGuard } from "../../layout/NavigationGuard.js";
+import {
+  accessDenied,
+  orderedMessages,
+  SupportHistory,
+  SyncChip,
+  SyncNotice,
+  syncStatus,
+} from "./SupportHistory.js";
 import { usePlatformPrincipal } from "../../auth/PlatformAuthBoundary.js";
 import { getSupportEpisode, proposeSupportRequest, retrySupportSync } from "./api.js";
-import "./support.css";
 
 function Episode({ userId, episodeId }: { userId: string; episodeId: string }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
+  const returnState: unknown = useLocation().state;
+  const { date, time } = useCommerceFormat();
   const principal = usePlatformPrincipal();
   const client = useQueryClient();
   const canRead = principal.capabilities.includes("billing.read");
@@ -20,11 +32,16 @@ function Episode({ userId, episodeId }: { userId: string; episodeId: string }) {
   const canPropose = !IS_PLATFORM_ONLY && principal.capabilities.includes("billing.write");
   const [title, setTitle] = useState("");
   const [summary, setSummary] = useState("");
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<"sync" | "proposal" | null>(null);
   const [olderError, setOlderError] = useState(false);
   const [olderBusy, setOlderBusy] = useState(false);
   const [denied, setDenied] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"sync" | "proposal" | null>(null);
+  const expanded = useRef(false);
+  useNavigationGuard(
+    canPropose && !denied && busy !== "proposal" && Boolean(title || summary),
+    false,
+  );
   const proposalIntent = useRef<{ title: string; summary: string; key: string } | null>(null);
   const alive = useRef(true);
   useEffect(() => {
@@ -39,46 +56,60 @@ function Episode({ userId, episodeId }: { userId: string; episodeId: string }) {
   const query = useQuery({
     queryKey: key,
     queryFn: () => getSupportEpisode(episodeId),
-    enabled: canRead && Boolean(episodeId) && !denied,
+    enabled: canRead && !denied,
+    gcTime: 0,
     retry: false,
   });
+  function deny() {
+    setDenied(true);
+    void client.cancelQueries({ queryKey: key });
+    client.removeQueries({ queryKey: key });
+  }
   async function loadOlder() {
     const cursor = query.data?.nextCursor;
-    if (!cursor || olderBusy || denied) return;
+    if (!cursor || busy || olderBusy || denied || !canRead) return;
     setOlderBusy(true);
     setOlderError(false);
     try {
       const page = await getSupportEpisode(episodeId, cursor);
       if (!alive.current) return;
+      expanded.current = true;
       client.setQueryData<SupportEpisodeView>(key, (old) => {
-        if (!old) return page;
-        const messages = Array.from(
-          new Map([...page.messages, ...old.messages].map((item) => [item.id, item])).values(),
-        ).sort((a, b) => a.occurredAt.localeCompare(b.occurredAt) || a.id.localeCompare(b.id));
-        return { ...old, messages, nextCursor: page.nextCursor };
+        if (!old) return old;
+        const messages = orderedMessages([...page.messages, ...old.messages]);
+        return {
+          ...old,
+          messages,
+          nextCursor: page.nextCursor === cursor ? null : page.nextCursor,
+        };
       });
     } catch (cause) {
       if (!alive.current) return;
-      if (cause instanceof ApiRequestError && cause.status === 403) {
-        setDenied(true);
-        void client.cancelQueries({ queryKey: key });
-        client.removeQueries({ queryKey: key });
-      } else {
-        setOlderError(true);
-      }
+      if (accessDenied(cause)) deny();
+      else setOlderError(true);
     } finally {
       if (alive.current) setOlderBusy(false);
     }
   }
   async function propose() {
-    if (!canPropose || !title.trim() || !summary.trim() || busy) return;
+    if (
+      !canPropose ||
+      !title.trim() ||
+      !summary.trim() ||
+      busy ||
+      olderBusy ||
+      denied ||
+      query.data?.request ||
+      query.data?.proposal?.state === "accepted"
+    )
+      return;
     const intent =
       proposalIntent.current?.title === title && proposalIntent.current.summary === summary
         ? proposalIntent.current
         : { title, summary, key: crypto.randomUUID() };
     proposalIntent.current = intent;
-    setBusy(true);
-    setError(false);
+    setBusy("proposal");
+    setError(null);
     try {
       const proposal = await proposeSupportRequest(episodeId, {
         title: intent.title,
@@ -87,149 +118,240 @@ function Episode({ userId, episodeId }: { userId: string; episodeId: string }) {
       });
       if (!alive.current) return;
       client.setQueryData<SupportEpisodeView>(key, (old) => (old ? { ...old, proposal } : old));
+      setTitle("");
+      setSummary("");
       proposalIntent.current = null;
-    } catch {
-      if (alive.current) setError(true);
+    } catch (cause) {
+      if (!alive.current) return;
+      if (accessDenied(cause)) deny();
+      else setError("proposal");
     } finally {
-      if (alive.current) setBusy(false);
+      if (alive.current) setBusy(null);
     }
   }
   async function retry() {
-    if (!canRetrySync || busy) return;
-    setBusy(true);
-    setError(false);
+    if (
+      !canRetrySync ||
+      busy ||
+      denied ||
+      olderBusy ||
+      !query.data ||
+      syncStatus(query.data.sync) !== "error"
+    )
+      return;
+    setBusy("sync");
+    setError(null);
     try {
       const result = await retrySupportSync(episodeId);
-      if (alive.current) client.setQueryData(key, result);
-    } catch {
-      if (alive.current) setError(true);
+      if (!alive.current) return;
+      client.setQueryData<SupportEpisodeView>(key, (old) =>
+        old && expanded.current
+          ? {
+              ...result,
+              messages: orderedMessages([...old.messages, ...result.messages]),
+              nextCursor: old.nextCursor,
+            }
+          : result,
+      );
+    } catch (cause) {
+      if (!alive.current) return;
+      if (accessDenied(cause)) deny();
+      else setError("sync");
     } finally {
-      if (alive.current) setBusy(false);
+      if (alive.current) setBusy(null);
     }
   }
-  if (!canRead || denied || (query.error instanceof ApiRequestError && query.error.status === 403))
-    return <Alert tone="error">{t("support.forbidden")}</Alert>;
+  const data = query.data;
+  if (!canRead || denied || accessDenied(query.error))
+    return <EpisodeUnavailable message={t("support.forbidden")} />;
   return (
-    <section className="catalog-page platform-support-page">
-      <Link to="/support">{t("support.back")}</Link>
-      <h1>{t("support.episode")}</h1>
-      <ServerProfileNotice kind="support" />
-      {query.isPending ? <Spinner label={t("support.loading")} /> : null}
-      {query.isError ? (
-        <Alert tone="error">
-          {t("support.loadError")}{" "}
-          <Button size="compact" variant="secondary" onClick={() => void query.refetch()}>
-            {t("support.retry")}
-          </Button>
-        </Alert>
-      ) : null}
-      {query.data && !query.isError ? (
-        <>
-          <Card title={t("support.history")} titleAs="h2">
-            <ol>
-              {query.data.messages.map((message) => (
-                <li key={message.id} style={{ overflowWrap: "anywhere" }}>
-                  <strong>{t(`support.side.${message.direction}`)}</strong>{" "}
-                  <time dateTime={message.occurredAt}>
-                    {new Date(message.occurredAt).toLocaleString(i18n.language)}
-                  </time>
-                  <p>{message.text}</p>
-                </li>
-              ))}
-            </ol>
-            {query.data.nextCursor ? (
-              <Button variant="secondary" disabled={olderBusy} onClick={() => void loadOlder()}>
-                {t("support.older")}
-              </Button>
-            ) : null}
-            {olderError ? (
-              <Alert tone="error">
-                {t("support.olderError")}{" "}
-                <Button size="compact" variant="secondary" onClick={() => void loadOlder()}>
-                  {t("support.retryOlder")}
-                </Button>
-              </Alert>
-            ) : null}
-          </Card>
-          {query.data.request ? (
-            <p>
-              {t("support.request")}:{" "}
-              <Link to={`/billing-requests/${query.data.request.id}`}>
-                {query.data.request.number}
-              </Link>{" "}
-              · {t(`billingRequests.status.${query.data.request.status}`)}
-            </p>
-          ) : null}
-          {query.data.sync.state !== "healthy" ? (
-            <Alert tone={query.data.sync.state === "error" ? "error" : "warn"}>
-              {t(
-                query.data.sync.errorCode === "consent_notice_unknown"
-                  ? "support.noticeReview"
-                  : query.data.sync.state === "error"
-                    ? "support.syncError"
-                    : "support.syncPending",
-              )}
-            </Alert>
-          ) : null}
-          {query.data.sync.state === "error" &&
-          canRetrySync &&
-          query.data.sync.errorCode !== "consent_notice_unknown" ? (
-            <Button disabled={busy} onClick={() => void retry()}>
-              {t("support.retrySync")}
-            </Button>
-          ) : null}
-          {query.data.proposal ? (
-            <Card title={query.data.proposal.title} titleAs="h2">
-              <p style={{ overflowWrap: "anywhere" }}>{query.data.proposal.summary}</p>
-              <p>{t(`support.proposal.${query.data.proposal.state}`)}</p>
-            </Card>
-          ) : null}
-          {query.data.proposal?.state !== "accepted" && canPropose && !query.data.request ? (
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                void propose();
-              }}
-            >
-              <h2>{t("support.propose")}</h2>
-              <Input
-                label={t("support.proposalTitle")}
-                maxLength={200}
-                value={title}
-                onChange={(event) => {
-                  setTitle(event.target.value);
-                  proposalIntent.current = null;
-                }}
-              />
-              <Textarea
-                label={t("support.proposalSummary")}
-                maxLength={4_000}
-                value={summary}
-                onChange={(event) => {
-                  setSummary(event.target.value);
-                  proposalIntent.current = null;
-                }}
-              />
-              <Button disabled={busy || !title.trim() || !summary.trim()} type="submit">
-                {t("support.propose")}
-              </Button>
-            </form>
-          ) : null}
-        </>
-      ) : null}
-      {error ? <Alert tone="error">{t("support.actionError")}</Alert> : null}
+    <section className="commerce-record support-detail">
+      <header className="support-detail-heading">
+        <div className="support-shortcuts">
+          <Link className="commerce-link" to="/support" state={returnState}>
+            <span aria-hidden="true">← </span>
+            {t("support.back")}
+          </Link>
+          {data && !query.isError && (
+            <a className="commerce-link support-jump" href="#support-info">
+              {t("support.info")} <span aria-hidden="true">↓</span>
+            </a>
+          )}
+        </div>
+        <SectionHeader
+          title={t(query.isError ? "support.loadError" : "support.episode")}
+          actions={data && !query.isError && <SyncChip sync={data.sync} />}
+        />
+      </header>
+      <PanelState
+        loading={query.isPending}
+        loadingText={t("support.loading")}
+        error={query.error}
+        empty={false}
+        onRetry={() => void query.refetch()}
+      >
+        {data && (
+          <>
+            <ServerProfileNotice kind="support" />
+            <div className="record-layout">
+              <section className="record-main support-thread" aria-labelledby="thread-title">
+                <header className="support-heading">
+                  <h2 id="thread-title">{t("support.history")}</h2>
+                  <span className="support-muted">{t("support.timezone")}</span>
+                </header>
+                <SupportHistory
+                  messages={data.messages}
+                  more={Boolean(data.nextCursor)}
+                  loading={olderBusy}
+                  error={olderError}
+                  onOlder={() => void loadOlder()}
+                  empty={t("support.historyEmpty")}
+                />
+              </section>
+              <aside
+                className="record-side"
+                id="support-info"
+                tabIndex={-1}
+                aria-label={t("support.info")}
+              >
+                <section className="record-task support-info">
+                  <h2>{t("support.info")}</h2>
+                  <dl>
+                    <div>
+                      <dt>{t("support.chatId")}</dt>
+                      <dd>
+                        <RecordIdentifier value={data.id} label={t("support.copy")} />
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>{t("support.lastSyncMsk")}</dt>
+                      <dd>
+                        {data.sync.lastSyncedAt ? (
+                          <time dateTime={data.sync.lastSyncedAt}>
+                            {date(data.sync.lastSyncedAt)} · {time(data.sync.lastSyncedAt)}
+                          </time>
+                        ) : (
+                          "—"
+                        )}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>{t("support.request")}</dt>
+                      <dd>
+                        {data.request ? (
+                          <>
+                            <Link
+                              className="commerce-link"
+                              to={"/billing-requests/" + data.request.id}
+                            >
+                              {data.request.number}
+                            </Link>
+                            {" · "}
+                            {t("billingRequests.status." + data.request.status)}
+                          </>
+                        ) : (
+                          t("support.unlinked")
+                        )}
+                      </dd>
+                    </div>
+                  </dl>
+                  <SyncNotice sync={data.sync} />
+                  {syncStatus(data.sync) === "error" && canRetrySync && (
+                    <Button
+                      disabled={Boolean(busy) || olderBusy}
+                      loading={busy === "sync"}
+                      onClick={() => void retry()}
+                    >
+                      {t("support.retrySync")}
+                    </Button>
+                  )}
+                  {error === "sync" && <Alert tone="error">{t("support.syncRetryError")}</Alert>}
+                </section>
+                {data.proposal && (
+                  <section className="support-proposal">
+                    <span className="commerce-kicker">
+                      {t("support.revision", { revision: data.proposal.revision })}
+                    </span>
+                    <h2>{data.proposal.title}</h2>
+                    <p>{data.proposal.summary}</p>
+                    <strong>{t("support.proposal." + data.proposal.state)}</strong>
+                  </section>
+                )}
+                {data.proposal?.state !== "accepted" && canPropose && !data.request && (
+                  <form
+                    className="record-task support-form"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void propose();
+                    }}
+                  >
+                    <h2>{t("support.propose")}</h2>
+                    <Input
+                      label={t("support.proposalTitle")}
+                      maxLength={200}
+                      disabled={Boolean(busy)}
+                      value={title}
+                      onChange={(event) => {
+                        setTitle(event.target.value);
+                        proposalIntent.current = null;
+                      }}
+                    />
+                    <Textarea
+                      label={t("support.proposalSummary")}
+                      maxLength={4000}
+                      disabled={Boolean(busy)}
+                      value={summary}
+                      onChange={(event) => {
+                        setSummary(event.target.value);
+                        proposalIntent.current = null;
+                      }}
+                    />
+                    {error === "proposal" && <Alert tone="error">{t("support.actionError")}</Alert>}
+                    <Button
+                      disabled={Boolean(busy) || olderBusy || !title.trim() || !summary.trim()}
+                      loading={busy === "proposal"}
+                      type="submit"
+                    >
+                      {t("support.propose")}
+                    </Button>
+                  </form>
+                )}
+              </aside>
+            </div>
+          </>
+        )}
+      </PanelState>
     </section>
   );
 }
 
 export function SupportEpisodePage() {
   const principal = usePlatformPrincipal();
-  const { episodeId = "" } = useParams();
+  const { t } = useTranslation();
+  const params = platformSupportChatContracts.episode.params.safeParse({
+    id: useParams().episodeId,
+  });
+  if (!principal.capabilities.includes("billing.read"))
+    return <EpisodeUnavailable message={t("support.forbidden")} />;
+  if (!params.success) return <EpisodeUnavailable message={t("support.invalidId")} />;
   return (
     <Episode
-      key={`${principal.userId}:${episodeId}`}
+      key={principal.userId + ":" + params.data.id}
       userId={principal.userId}
-      episodeId={episodeId}
+      episodeId={params.data.id}
     />
+  );
+}
+
+function EpisodeUnavailable({ message }: { message: string }) {
+  const { t } = useTranslation();
+  return (
+    <section className="registry-page">
+      <Link to="/support" className="commerce-link">
+        {t("support.back")}
+      </Link>
+      <SectionHeader title={t("support.episode")} />
+      <Alert tone="error">{message}</Alert>
+    </section>
   );
 }

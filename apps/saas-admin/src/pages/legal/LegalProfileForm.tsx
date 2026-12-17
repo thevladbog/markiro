@@ -1,3 +1,4 @@
+import { WrappingInput } from "../../components/WrappingInput.js";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -59,7 +60,7 @@ export function LegalProfileForm({
   onSave: (input: ProfileInput) => Promise<unknown>;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const baseline = useMemo(() => draftFromProfile(profile, scope), [profile, scope]);
   const [draft, setDraft] = useState<Draft>(baseline);
   const [organizationSearch, setOrganizationSearch] = useState(profile?.displayName ?? "");
@@ -67,6 +68,8 @@ export function LegalProfileForm({
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const dirty = JSON.stringify(draft) !== JSON.stringify(baseline);
+  const canSubmit =
+    canWrite && !busy && (dirty || (scope === "operator" && profile?.isConfirmed === false));
   const personKind = draft.kind === "self_employed" || draft.kind === "individual";
 
   useEffect(() => {
@@ -80,6 +83,7 @@ export function LegalProfileForm({
 
   const patch = (next: Partial<Draft>) => {
     setDraft((current) => ({ ...current, ...next }));
+    if (scope === "operator") setConfirmed(false);
     setSaved(false);
   };
   const selectOrganization = (suggestion: DadataOrganizationSuggestion) => {
@@ -106,7 +110,7 @@ export function LegalProfileForm({
       className="legal-profile-form"
       onSubmit={(event) => {
         event.preventDefault();
-        if (busy) return;
+        if (!canSubmit) return;
         setError(null);
         setSaved(false);
         if (!confirmed) {
@@ -138,7 +142,8 @@ export function LegalProfileForm({
         <legend>{t("legal.sections.identity")}</legend>
         <div className="legal-form-grid legal-form-grid--two">
           <Select
-            native
+            native={scope === "tenant"}
+            disabled={!canWrite || busy}
             label={t("legal.fields.kind")}
             value={draft.kind}
             onValueChange={(kind) => patch({ kind })}
@@ -155,18 +160,22 @@ export function LegalProfileForm({
             onSelect={selectOrganization}
             disabled={!canWrite || busy}
           />
-          <Input
+        </div>
+        <div className="legal-form-grid legal-form-grid--names">
+          <WrappingInput
             label={t(personKind ? "legal.fields.personName" : "legal.fields.fullName")}
             value={draft.fullName}
             onChange={(event) => patch({ fullName: event.target.value })}
             required
           />
-          <Input
+          <WrappingInput
             label={t("legal.fields.displayName")}
             value={draft.displayName}
             onChange={(event) => patch({ displayName: event.target.value })}
             required
           />
+        </div>
+        <div className="legal-form-grid legal-form-grid--registration">
           <Input
             label={t("legal.fields.inn")}
             value={draft.inn}
@@ -260,7 +269,7 @@ export function LegalProfileForm({
       <fieldset disabled={!canWrite || busy}>
         <legend>{t("legal.sections.contacts")}</legend>
         <div className="legal-form-grid legal-form-grid--three">
-          <Input
+          <WrappingInput
             label={t("legal.fields.contactName")}
             value={draft.contactName}
             onChange={(event) => patch({ contactName: event.target.value })}
@@ -287,7 +296,7 @@ export function LegalProfileForm({
             <Alert tone="warn">{t("catalog.policyRequired")}</Alert>
           ) : null}
           <Select
-            native
+            disabled={!canWrite || busy}
             label={t("commercial.seller.title")}
             value={draft.taxMode}
             onValueChange={(taxMode) => patch({ taxMode })}
@@ -329,18 +338,24 @@ export function LegalProfileForm({
         {profile ? (
           <span>
             {t("legal.revision", { revision: profile.revision })} ·{" "}
-            {t("legal.confirmedAt", {
-              date: new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(
-                new Date(profile.confirmedAt ?? profile.createdAt),
-              ),
-            })}
+            {profile.isConfirmed && profile.confirmedAt
+              ? t("legal.confirmedAt", {
+                  date: new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium" }).format(
+                    new Date(profile.confirmedAt),
+                  ),
+                })
+              : t(
+                  profile.isConfirmed
+                    ? "legal.organization.confirmed"
+                    : "legal.organization.unconfirmed",
+                )}
           </span>
         ) : null}
       </div>
       {error ? <Alert tone="error">{error}</Alert> : null}
       {saved ? <Alert tone="ok">{t("legal.saved")}</Alert> : null}
       <div className="legal-form-actions">
-        <Button type="submit" loading={busy} disabled={!canWrite || !dirty}>
+        <Button type="submit" loading={busy} disabled={!canSubmit}>
           {t("legal.save")}
         </Button>
         {!canWrite ? <span>{t("legal.readOnly")}</span> : null}

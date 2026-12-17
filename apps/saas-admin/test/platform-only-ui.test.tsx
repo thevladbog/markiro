@@ -27,6 +27,19 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("explains the cabinet-free workflow on an empty tenant register", async () => {
+  installTenantApi({ items: [], total: 0, me: PLATFORM_ADMIN_ME });
+  renderSaasApp({ initialEntry: "/tenants" });
+  await screen.findByText("Тенантов пока нет");
+  expect(screen.queryByText(/письмо активации/)).toBeNull();
+  expect(
+    screen.getByText("Создайте тенанта без кабинета, чтобы оформить документы и назначить тариф."),
+  ).toBeDefined();
+  expect(screen.getByRole("link", { name: "Создать тенанта" }).getAttribute("href")).toBe(
+    "/tenants/new",
+  );
+});
+
 it("creates only a cabinet-free tenant without an owner email", async () => {
   const api = installTenantApi({ detail: offlineDetail });
   renderSaasApp({ initialEntry: "/tenants/new" });

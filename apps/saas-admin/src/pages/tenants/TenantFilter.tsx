@@ -2,42 +2,56 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button, Combobox } from "@markiro/ui";
 import { useTranslation } from "react-i18next";
-import { getTenant, listTenants } from "../tenants/api.js";
+import { getTenant, listTenants } from "./api.js";
 
-export function OfferTenantFilter({
+export function useTenantFilterPage(page: number) {
+  return useQuery({
+    queryKey: ["platform", "tenants", "filter", page],
+    queryFn: () => listTenants({ page, limit: 100 }),
+  });
+}
+
+export function TenantFilter({
+  label,
   value,
   onChange,
 }: {
+  label: string;
   value: string;
-  onChange: (value: string) => void;
+  onChange: (value: string, label: string) => void;
 }) {
   const { t } = useTranslation();
   const [page, setPage] = useState(1);
-  const tenants = useQuery({
-    queryKey: ["platform", "offer-tenants", page],
-    queryFn: () => listTenants({ page, limit: 100 }),
-  });
+  const tenants = useTenantFilterPage(page);
+  const needsName =
+    !!value && tenants.isSuccess && !tenants.data.items.some((item) => item.id === value);
+  const canResolve = needsName && !/[\\/?#%]/.test(value) && value !== "." && value !== "..";
   const selected = useQuery({
     queryKey: ["platform", "tenants", value],
     queryFn: () => getTenant(value),
-    enabled: !!value && tenants.isSuccess && !tenants.data.items.some((item) => item.id === value),
+    enabled: canResolve,
   });
   const options = (tenants.data?.items ?? []).map((item) => ({
     value: item.id,
     label: item.name,
     description: item.slug,
   }));
-  if (selected.data && !options.some((item) => item.value === value))
+  if (value && !options.some((item) => item.value === value))
     options.unshift({
       value,
-      label: selected.data.tenant.name,
-      description: selected.data.tenant.slug,
+      label:
+        selected.data?.tenant.id === value
+          ? selected.data.tenant.name
+          : t("operationsUI.tenantScope"),
+      description: selected.data?.tenant.id === value ? selected.data.tenant.slug : "",
     });
   return (
     <Combobox
-      label={t("offerWorkspace.tenantFilter")}
+      label={label}
       value={value}
-      onValueChange={onChange}
+      onValueChange={(id) =>
+        onChange(id, options.find((option) => option.value === id)?.label ?? id)
+      }
       options={[{ value: "", label: t("offerWorkspace.allTenants") }, ...options]}
       placeholder={t("offerWorkspace.allTenants")}
       searchPlaceholder={t("offerWorkspace.searchTenant")}
@@ -52,7 +66,7 @@ export function OfferTenantFilter({
               variant="secondary"
               onClick={() => {
                 void tenants.refetch();
-                if (value) void selected.refetch();
+                if (canResolve) void selected.refetch();
               }}
             >
               {t("offerWorkspace.retry")}

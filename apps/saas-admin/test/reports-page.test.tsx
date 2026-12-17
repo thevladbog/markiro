@@ -1,6 +1,6 @@
-import { act, cleanup, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { platformErrorSchema, platformReportSchema } from "@markiro/platform-contracts";
 import type { PlatformPrincipal } from "../src/auth/PlatformAuthBoundary.js";
 import * as AuthBoundary from "../src/auth/PlatformAuthBoundary.js";
@@ -63,6 +63,7 @@ function installReportsApi({
   failFirstCreate = false,
   failDownload = false,
   listDelayMs = 0,
+  tenantItems = [TENANT_LIST_ITEM],
   productOptions = undefined as
     | ((query: URLSearchParams) => {
         items: Array<{ id: string; name: string; tenantId: string }>;
@@ -80,7 +81,13 @@ function installReportsApi({
       const method = init.method ?? "GET";
       if (url.endsWith("/api/platform/me")) return jsonResponse(200, me);
       if (url.includes("/api/platform/tenants?")) {
-        return jsonResponse(200, { items: [TENANT_LIST_ITEM], page: 1, limit: 50, total: 1 });
+        const page = Number(new URL(url, "https://test.invalid").searchParams.get("page"));
+        return jsonResponse(200, {
+          items: tenantItems.slice((page - 1) * 50, page * 50),
+          page,
+          limit: 50,
+          total: tenantItems.length,
+        });
       }
       if (url.includes("/api/platform/reports/options?")) {
         calls.push({ url, method });
@@ -88,11 +95,18 @@ function installReportsApi({
         if (query.get("kind") === "products" && productOptions) {
           return jsonResponse(200, productOptions(query));
         }
+        const first = query.get("offset") === "0";
         return jsonResponse(200, {
           items: [
-            { id: "91111111-1111-4111-8111-111111111111", name: "Line 1", tenantId: TENANT_ID },
+            {
+              id: first
+                ? "91111111-1111-4111-8111-111111111111"
+                : "91111111-1111-4111-8111-111111111112",
+              name: first ? "Line 1" : "Line 2",
+              tenantId: TENANT_ID,
+            },
           ],
-          nextOffset: url.includes("offset=0") ? 50 : null,
+          nextOffset: first ? 50 : null,
         });
       }
       if (url.endsWith("/api/platform/reports") && method === "POST") {
@@ -109,13 +123,17 @@ function installReportsApi({
         calls.push({ url, method });
         if (listDelayMs > 0)
           await new Promise((resolve) => globalThis.setTimeout(resolve, listDelayMs));
-        const items = Array.isArray(reports[0])
-          ? (reports as unknown[][])[Math.min(listCount, reports.length - 1)]!
-          : reports;
+        const query = new URL(url, "https://test.invalid").searchParams;
+        const offset = Number(query.get("offset"));
+        const limit = Number(query.get("limit"));
+        const batch = reports[Math.min(listCount, reports.length - 1)];
+        const items: unknown[] = Array.isArray(batch) ? batch : reports;
         listCount += 1;
         return jsonResponse(200, {
-          items: (items as unknown[]).map((report) => platformReportSchema.parse(report)),
-          nextOffset: null,
+          items: items
+            .slice(offset, offset + limit)
+            .map((report) => platformReportSchema.parse(report)),
+          nextOffset: offset + limit < items.length ? offset + limit : null,
         });
       }
       if (url.endsWith(`/api/platform/reports/${REPORT_ID}/download`)) {
@@ -132,6 +150,11 @@ function installReportsApi({
   );
   return calls;
 }
+
+// Load the lazy module before measuring user interactions on the first visit.
+beforeAll(async () => {
+  await import("../src/pages/reports/ReportsPage.js");
+});
 
 afterEach(async () => {
   // Unmount observers and expiry effects before replacing clocks or notifying i18n.
@@ -151,7 +174,8 @@ describe("platform reports", () => {
     const calls = installReportsApi();
     const user = userEvent.setup();
     const view = renderSaasApp({ initialEntry: "/reports" });
-    await user.click(await within(view.container).findByRole("checkbox", { name: /завод/i }));
+    const tenants = within(await within(view.container).findByRole("group", { name: "Тенанты" }));
+    await user.click(await tenants.findByRole("checkbox", { name: TENANT_LIST_ITEM.name }));
     const status = within(view.container).getByRole("combobox", { name: /статус/i });
     status.focus();
     await user.keyboard("{ArrowDown}");
@@ -598,4 +622,104 @@ describe("platform reports", () => {
       expect(view.queryClient.isMutating()).toBe(0);
     });
   });
+});
+
+describe("report registry and scope", () => {
+  it("keeps all selected tenants named while loading more and explains the limit of ten", async () => {
+    const tenantItems = Array.from({ length: 51 }, (_, index) => ({
+      ...TENANT_LIST_ITEM,
+      id: "81111111-1111-4111-8111-" + String(index).padStart(12, "0"),
+      name: "Завод №" + (index + 1),
+    }));
+    const calls = installReportsApi({ tenantItems });
+    const user = userEvent.setup();
+    const view = renderSaasApp({ initialEntry: "/reports" });
+    const ui = within(view.container);
+    const tenants = within(await ui.findByRole("group", { name: "Тенанты" }));
+    await user.click(await tenants.findByRole("checkbox", { name: "Завод №1" }));
+    await user.click(tenants.getByRole("button", { name: "Загрузить ещё тенантов" }));
+    await user.click(await tenants.findByRole("checkbox", { name: "Завод №51" }));
+    const box = tenants.getByRole("textbox", { name: "Поиск по загруженным тенантам" });
+    fireEvent.change(box, { target: { value: "№4" } });
+    expect(tenants.getByText("Завод №4")).toBeDefined();
+    expect(tenants.queryByText("Завод №1")).toBeNull();
+    expect(tenants.queryByText("Завод №51")).toBeNull();
+    const scope = within(ui.getByRole("group", { name: "Выбранные тенанты" }));
+    expect(scope.getByText("Завод №1")).toBeDefined();
+    expect(scope.getByText("Завод №51")).toBeDefined();
+    fireEvent.change(box, { target: { value: "" } });
+    // Click the visible labels instead of recomputing accessible names for all 51 rows per click.
+    for (let i = 2; i <= 9; i++) {
+      fireEvent.click(tenants.getByText("Завод №" + i, { selector: "label" }));
+    }
+    expect(ui.getByText("Выбрано 10 из 10")).toBeDefined();
+    expect(tenants.getByRole("checkbox", { name: "Завод №10" }).hasAttribute("disabled")).toBe(
+      true,
+    );
+    await user.click(ui.getByRole("button", { name: "Сформировать отчёт" }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.body)?.body).toMatchObject({
+        tenantIds: [
+          tenantItems[0]?.id,
+          tenantItems[50]?.id,
+          ...tenantItems.slice(1, 9).map((tenant) => tenant.id),
+        ],
+      }),
+    );
+  });
+  it("shows the recorded parameters and file details even when the creation form changes", async () => {
+    installReportsApi({ reports: [readyReport()] });
+    const user = userEvent.setup();
+    const view = renderSaasApp({ initialEntry: "/reports" });
+    const ui = within(view.container);
+    const table = within(await ui.findByRole("table", { name: "История формирования" }));
+    await selectOption(user, view.container, /шаблон/i, "CommerceML");
+    await user.click(table.getByRole("button", { name: "Смены" }));
+    const dialog = within(
+      await within(document.body).findByRole("dialog", { name: "Параметры отчёта" }),
+    );
+    for (const text of ["shifts.zip", "Europe/Moscow", "Псевдонимный"])
+      expect(dialog.getByText(text)).toBeDefined();
+    expect(dialog.getByText("ID отчёта").closest("div")?.textContent).toContain(REPORT_ID);
+    await user.click(dialog.getByRole("button", { name: "Скопировать ID отчёта" }));
+    expect(await navigator.clipboard.readText()).toBe(REPORT_ID);
+    expect(dialog.getByText(/01\.09\.2026/)).toBeDefined();
+    expect(dialog.queryByText("CommerceML")).toBeNull();
+    await user.keyboard("{Escape}");
+    expect(ui.getByRole("combobox", { name: /шаблон/i }).textContent).toContain("CommerceML");
+  });
+  it("returns to the first history page after a successful creation", async () => {
+    const reports = Array.from({ length: 8 }, (_, index) =>
+      readyReport({ id: "81111111-1111-4111-8111-" + String(index + 1).padStart(12, "0") }),
+    );
+    const calls = installReportsApi({ reports });
+    const user = userEvent.setup();
+    const ui = within(renderSaasApp({ initialEntry: "/reports" }).container);
+    const history = within(await ui.findByRole("region", { name: "История формирования" }));
+    await history.findByText("1–7");
+    await user.click(history.getByRole("button", { name: "Далее" }));
+    await history.findByText("8–8");
+    expect(calls.filter((c) => c.url.includes("/reports?")).at(-1)?.url).toContain("offset=7");
+    await user.click(await ui.findByRole("checkbox", { name: TENANT_LIST_ITEM.name }));
+    await user.click(ui.getByRole("button", { name: "Сформировать отчёт" }));
+    await ui.findByText("Запрос принят. Следите за статусом в истории.");
+    await history.findByText("1–7");
+    expect(history.getByRole("button", { name: "Назад" }).hasAttribute("disabled")).toBe(true);
+    expect(calls.filter((c) => c.url.includes("/reports?")).at(-1)?.url).toContain("offset=0");
+  });
+});
+
+it("explains an invalid report period and clears the error after a calendar change", async () => {
+  const user = userEvent.setup();
+  const calls = installReportsApi();
+  const ui = within(renderSaasApp({ initialEntry: "/reports" }).container);
+  await user.click(await ui.findByRole("checkbox", { name: /завод/i }));
+  await user.click(ui.getByRole("button", { name: "Дата с" }));
+  await user.keyboard("{ArrowRight}{Enter}");
+  await user.click(ui.getByRole("button", { name: "Сформировать отчёт" }));
+  await ui.findByText(/Проверьте даты/);
+  expect(calls.some((c) => c.body)).toBe(false);
+  await user.click(ui.getByRole("button", { name: "Дата с" }));
+  await user.keyboard("{ArrowLeft}{Enter}");
+  expect(ui.queryByText(/Проверьте даты/)).toBeNull();
 });

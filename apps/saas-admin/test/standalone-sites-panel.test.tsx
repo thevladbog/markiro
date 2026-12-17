@@ -85,6 +85,11 @@ describe("standalone sites panel (plan ЛЦ-0)", () => {
     ).toBeDefined();
     const row = (await screen.findByText("Цех розлива")).closest("tr");
     if (!row) throw new Error("site row");
+    const cells = within(row).getAllByRole("cell");
+    const headers = screen.getAllByRole("columnheader");
+    expect(cells.map((cell) => cell.querySelector('[aria-hidden="true"]')?.textContent)).toEqual(
+      headers.map((header) => header.textContent),
+    );
     expect(within(row).getByText("3f1c2d4e")).toBeDefined();
     expect(within(row).getByText("Пора продлить")).toBeDefined();
     expect(within(row).getByText(/№ 1 · до/u)).toBeDefined();
@@ -246,7 +251,9 @@ describe("the landing lead of a site (spec 2026-10-20 §15.6)", () => {
     stubApi({ [`GET ${BASE}`]: [() => jsonResponse(200, listWith(null))] });
     renderPanel();
     const row = within(await leadCell());
-    expect(row.queryByText(/Заяв/u)).toBeNull();
+    const lead = row.getAllByRole("cell")[3];
+    expect(lead?.querySelector(".detail-table__value")?.textContent).toBe("");
+    expect(row.queryByRole("link", { name: /Заяв/u })).toBeNull();
   });
 });
 

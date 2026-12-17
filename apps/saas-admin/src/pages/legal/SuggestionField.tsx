@@ -3,6 +3,7 @@ import type { DadataSuggestionStatus } from "@markiro/platform-contracts";
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ChangeEvent,
@@ -52,6 +53,20 @@ export function SuggestionField<T>({
     ? `${listboxId}-option-${encodeURIComponent(getKey(activeItem))}`
     : undefined;
 
+  // Keep the native combobox for search and show a long address in full beneath it.
+  const [clipped, setClipped] = useState(false);
+  useLayoutEffect(() => {
+    const input = fieldRef.current?.querySelector("input");
+    if (!input) return;
+    const measure = () =>
+      setClipped(input.clientWidth > 0 && input.scrollWidth > input.clientWidth + 1);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(input);
+    return () => observer.disconnect();
+  }, [value]);
+
   const dismiss = (dismissed: string) => {
     setDismissedValue(dismissed);
     setFocused(false);
@@ -87,6 +102,19 @@ export function SuggestionField<T>({
     onSelect(item);
   };
 
+  const moveTo = (index: number) => {
+    setActiveIndex(index);
+    const menu = document.getElementById(listboxId);
+    const option = menu?.children[index];
+    if (!menu || !(option instanceof HTMLElement)) return;
+    // Scroll the list only. Scrolling its ancestors moves the input under the pointer.
+    const top = option.offsetTop;
+    const bottom = top + option.offsetHeight;
+    if (top < menu.scrollTop) menu.scrollTop = top;
+    else if (bottom > menu.scrollTop + menu.clientHeight)
+      menu.scrollTop = bottom - menu.clientHeight;
+  };
+
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Escape") {
       event.preventDefault();
@@ -96,12 +124,12 @@ export function SuggestionField<T>({
     if (!visible) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      setActiveIndex((index) => Math.min(index + 1, items.length - 1));
+      moveTo(Math.min(activeIndex + 1, items.length - 1));
       return;
     }
     if (event.key === "ArrowUp") {
       event.preventDefault();
-      setActiveIndex((index) => (index <= 0 ? items.length - 1 : index - 1));
+      moveTo(activeIndex <= 0 ? items.length - 1 : activeIndex - 1);
       return;
     }
     if (event.key === "Enter" && activeItem) {
@@ -118,7 +146,7 @@ export function SuggestionField<T>({
         onChange={handleChange}
         onFocus={() => setFocused(true)}
         onKeyDown={handleKeyDown}
-        hint={hint}
+        hint={clipped ? value : hint}
         disabled={disabled}
         role="combobox"
         aria-autocomplete="list"

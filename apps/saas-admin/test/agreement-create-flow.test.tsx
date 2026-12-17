@@ -107,6 +107,118 @@ describe("an agreement whose draft no longer matches the record", () => {
 });
 
 describe("creating an agreement", () => {
+  it("keeps the search separate and explains invalid identifiers at the field", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) =>
+        String(input).endsWith("/api/platform/me")
+          ? jsonResponse(200, PLATFORM_ADMIN_ME)
+          : jsonResponse(200, {}),
+      ),
+    );
+    renderSaasApp({ initialEntry: "/agreements/new" });
+    const user = userEvent.setup();
+    const company = await screen.findByLabelText("Наименование");
+    expect(company).toBeInstanceOf(HTMLTextAreaElement);
+    await user.click(company);
+    await user.paste("Пример\nпроизводственной компании");
+    expect(company).toHaveProperty("value", "Пример производственной компании");
+    await user.type(screen.getByRole("combobox", { name: "Организация или ИНН" }), "Ромашка");
+    for (const key of ["site", "plan", "period", "activation", "limits", "price", "services"]) {
+      const field = document.getElementById("agreement-" + key);
+      expect(field).toBeInstanceOf(HTMLTextAreaElement);
+      expect(field?.getAttribute("maxlength")).toBe("500");
+    }
+    const inn = screen.getByLabelText("ИНН");
+    expect((inn as HTMLInputElement).value).toBe("");
+    await user.click(screen.getByRole("button", { name: "Создать договор" }));
+    expect(document.activeElement).toBe(inn);
+    expect(inn.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByText("Введите 10 цифр")).toBeDefined();
+  });
+  it("sends a public order with the chosen invoice and no client-supplied legal snapshot", async () => {
+    const bodies: unknown[] = [];
+    const invoice = {
+      id: CREATED.agreement.id,
+      tenantId: "test",
+      tenantName: "Фабрика",
+      number: "С-842",
+      status: "issued",
+      dueDate: "2099-12-24T00:00:00Z",
+      issueDate: "2026-12-17T00:00:00Z",
+      issuedAt: "2026-12-17T00:00:00Z",
+      createdAt: "2026-12-17T00:00:00Z",
+      updatedAt: "2026-12-17T00:00:00Z",
+      sellerSnapshot: {},
+      buyerSnapshot: {},
+      total: "60000.00",
+      vatTotal: "0.00",
+      subtotal: "60000.00",
+      currency: "RUB",
+      applicationMode: "manual",
+      createdByPlatformUserId: "actor",
+      issuedByPlatformUserId: "actor",
+      paidAt: null,
+      cancelledAt: null,
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
+        const path = String(input);
+        if (path.endsWith("/api/platform/me")) return jsonResponse(200, PLATFORM_ADMIN_ME);
+        if (path.endsWith("/api/platform/invoices")) return jsonResponse(200, { items: [invoice] });
+        if (init.method === "POST") bodies.push(JSON.parse(String(init.body)));
+        return jsonResponse(409, {});
+      }),
+    );
+    renderSaasApp({ initialEntry: "/agreements/new" });
+    const user = userEvent.setup();
+    await user.selectOptions(await screen.findByLabelText("Основание сделки"), "offer");
+    const chooseInvoice = screen.getByRole("combobox", { name: "Счёт" });
+    expect(chooseInvoice.tagName).toBe("BUTTON");
+    await user.click(chooseInvoice);
+    await user.click(await screen.findByRole("option", { name: /С-842/ }));
+    expect(chooseInvoice.textContent).toContain(invoice.number);
+    expect(chooseInvoice.textContent).toContain(invoice.tenantName);
+    const handheld = screen.getByRole("checkbox", { name: /Маркиро ТСД/ });
+    expect(handheld.getAttribute("aria-checked")).toBe("false");
+    await user.click(handheld);
+    for (const [key, value] of Object.entries({
+      site: "Казань",
+      contact: "Иванов",
+      email: "a@b.ru",
+      extras: "Нет",
+      adjustments: "Нет",
+      services: "Нет",
+    })) {
+      const el = document.getElementById("order-" + key);
+      if (!el) throw new Error(key);
+      if (["site", "extras", "adjustments", "services"].includes(key))
+        expect(el).toBeInstanceOf(HTMLTextAreaElement);
+      await user.type(el, value);
+    }
+    await user.click(screen.getByRole("button", { name: "Создать заказ" }));
+    await waitFor(() =>
+      expect(bodies).toEqual([
+        {
+          order: {
+            invoiceId: invoice.id,
+            tenantId: "test",
+            plan: "start",
+            handheld: true,
+            site: "Казань",
+            contact: "Иванов",
+            email: "a@b.ru",
+            extras: "Нет",
+            discount: "0",
+            adjustments: "Нет",
+            services: "Нет",
+          },
+        },
+      ]),
+    );
+  });
+
   it("sends the chosen document form to the platform API", async () => {
     const bodies: unknown[] = [];
     vi.stubGlobal(

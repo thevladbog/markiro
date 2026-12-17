@@ -1,10 +1,11 @@
+import { WrappingInput } from "../../components/WrappingInput.js";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useId, useRef, useState } from "react";
+import { useState } from "react";
 import { useForm, type FieldError } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 
-import { Alert, Button, Input } from "@markiro/ui";
+import { Alert, Button, Input, SidePanel } from "@markiro/ui";
 
 import { createTenant, createTenantInputSchema, type CreateTenantInput } from "../tenants/api.js";
 import { tenantErrorMessageKey } from "../tenants/errorMessages.js";
@@ -15,11 +16,6 @@ function validationMessage(error: FieldError, t: (key: string) => string): strin
   );
 }
 
-/**
- * Creates a tenant without a cabinet from the offer editor. It is an inline
- * form rather than a modal: no modal primitive is used by this app for small
- * forms, and the trigger stays mounted so focus can return to it on close.
- */
 export function CreateOfflineTenantDialog({
   onCreated,
 }: {
@@ -27,8 +23,6 @@ export function CreateOfflineTenantDialog({
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const titleId = useId();
-  const triggerRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [errorKey, setErrorKey] = useState<string | null>(null);
   const form = useForm<CreateTenantInput>({
@@ -37,15 +31,10 @@ export function CreateOfflineTenantDialog({
   });
   const create = useMutation({ mutationFn: createTenant });
 
-  const focusTrigger = () => {
-    // Runs after the form unmounts so focus is not lost to <body>.
-    queueMicrotask(() => triggerRef.current?.querySelector("button")?.focus());
-  };
   const close = () => {
     form.reset();
     setErrorKey(null);
     setOpen(false);
-    focusTrigger();
   };
 
   const submit = form.handleSubmit(async (values) => {
@@ -56,32 +45,37 @@ export function CreateOfflineTenantDialog({
       form.reset();
       setOpen(false);
       onCreated(created.tenantId);
-      focusTrigger();
     } catch (error) {
       setErrorKey(tenantErrorMessageKey("create", error));
     }
   });
 
   return (
-    <section className="offline-tenant-create" aria-labelledby={titleId}>
-      <div ref={triggerRef}>
-        <Button
-          variant="secondary"
-          aria-expanded={open}
-          onClick={() => (open ? close() : setOpen(true))}
-        >
-          {t("offers.createOfflineTenant.button")}
-        </Button>
-      </div>
-      {open ? (
+    <>
+      <Button
+        type="button"
+        variant="secondary"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => setOpen(true)}
+      >
+        {t("offers.createOfflineTenant.button")}
+      </Button>
+      <SidePanel
+        className="document-editor-panel"
+        open={open}
+        title={t("offers.createOfflineTenant.title")}
+        description={t("offers.createOfflineTenant.hint")}
+        size="compact"
+        closeLabel={t("offerWorkspace.close")}
+        busy={form.formState.isSubmitting}
+        onClose={close}
+      >
         <form className="tenant-create-form" noValidate onSubmit={(event) => void submit(event)}>
-          <h2 id={titleId}>{t("offers.createOfflineTenant.title")}</h2>
-          <p className="tenant-muted">{t("offers.createOfflineTenant.hint")}</p>
           {errorKey ? <Alert tone="error">{t(errorKey)}</Alert> : null}
-          <Input
+          <WrappingInput
             label={t("tenants.createForm.name")}
             required
-            autoFocus
             {...(form.formState.errors.tenantName
               ? { error: validationMessage(form.formState.errors.tenantName, t) }
               : {})}
@@ -99,15 +93,15 @@ export function CreateOfflineTenantDialog({
             {...form.register("tenantSlug")}
           />
           <div className="tenant-form-actions">
-            <Button type="submit" loading={create.isPending}>
+            <Button type="submit" loading={form.formState.isSubmitting}>
               {t("offers.createOfflineTenant.submit")}
             </Button>
-            <Button variant="secondary" disabled={create.isPending} onClick={close}>
+            <Button variant="secondary" disabled={form.formState.isSubmitting} onClick={close}>
               {t("tenants.cancel")}
             </Button>
           </div>
         </form>
-      ) : null}
-    </section>
+      </SidePanel>
+    </>
   );
 }

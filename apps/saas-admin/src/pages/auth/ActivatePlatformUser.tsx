@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
 import { z } from "zod";
 
-import { Alert, Button, Input } from "@markiro/ui";
+import { Button, Input } from "@markiro/ui";
 import { platformAuthContracts } from "@markiro/platform-contracts";
 
 import { platformApiFetch } from "../../api/client.js";
@@ -13,8 +13,8 @@ import { AuthFrame } from "./AuthFrame.js";
 
 const activationSchema = z
   .object({
-    password: z.string().min(8),
-    confirmation: z.string().min(8),
+    password: platformAuthContracts.activationComplete.body.shape.password,
+    confirmation: z.string().min(1),
   })
   .refine((value) => value.password === value.confirmation, { path: ["confirmation"] });
 
@@ -30,9 +30,9 @@ export function ActivatePlatformUser() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const tokenRef = useRef(activationTokenFromFragment());
-  const exchangedRef = useRef(false);
-  const [complete, setComplete] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [status, setStatus] = useState<"ready" | "unavailable" | "complete">(
+    tokenRef.current ? "ready" : "unavailable",
+  );
   const form = useForm<ActivationValues>({
     resolver: zodResolver(activationSchema),
     defaultValues: { password: "", confirmation: "" },
@@ -45,75 +45,67 @@ export function ActivatePlatformUser() {
 
   const submit = form.handleSubmit(async ({ password }) => {
     const token = tokenRef.current;
-    if (!token || exchangedRef.current) {
-      setSubmitError(t("auth.activation.unavailable"));
-      return;
-    }
-    exchangedRef.current = true;
+    if (!token) return;
     tokenRef.current = null;
-    setSubmitError(null);
     try {
       await platformApiFetch("/activation/complete", {
         responseSchema: platformAuthContracts.activationComplete.response,
         method: "POST",
         body: JSON.stringify({ token, password }),
       });
-      form.reset();
-      setComplete(true);
+      setStatus("complete");
     } catch {
-      setSubmitError(t("auth.activation.unavailable"));
+      setStatus("unavailable");
+    } finally {
+      form.reset();
     }
   });
 
-  return (
-    <AuthFrame eyebrow={t("auth.activation.eyebrow")}>
-      {complete ? (
-        <div className="auth-success" aria-live="polite">
-          <span className="auth-success__glyph" aria-hidden="true">
-            ✓
-          </span>
-          <h1>{t("auth.activation.successTitle")}</h1>
-          <p>{t("auth.activation.successBody")}</p>
-          <Link className="auth-primary-link" to="/login">
-            {t("auth.activation.toLogin")}
-          </Link>
+  if (status !== "ready") {
+    const complete = status === "complete";
+    return (
+      <AuthFrame>
+        <div className="auth-copy" role={complete ? "status" : "alert"}>
+          <h1>{t(complete ? "auth.activation.successTitle" : "auth.activation.noToken")}</h1>
+          <p>{t(complete ? "auth.activation.successBody" : "auth.activation.unavailable")}</p>
         </div>
-      ) : (
-        <>
-          <div className="auth-copy">
-            <h1>{t("auth.activation.title")}</h1>
-            <p>{t("auth.activation.subtitle")}</p>
-          </div>
-          {!tokenRef.current ? <Alert tone="warn">{t("auth.activation.noToken")}</Alert> : null}
-          {submitError ? <Alert tone="error">{submitError}</Alert> : null}
-          <form className="auth-form" onSubmit={(event) => void submit(event)} noValidate>
-            <Input
-              label={t("auth.activation.password")}
-              type="password"
-              autoComplete="new-password"
-              {...(form.formState.errors.password ? { error: t("auth.validation.password") } : {})}
-              {...form.register("password")}
-            />
-            <Input
-              label={t("auth.activation.confirmation")}
-              type="password"
-              autoComplete="new-password"
-              {...(form.formState.errors.confirmation
-                ? { error: t("auth.validation.confirmation") }
-                : {})}
-              {...form.register("confirmation")}
-            />
-            <Button
-              type="submit"
-              fullWidth
-              disabled={!tokenRef.current}
-              loading={form.formState.isSubmitting}
-            >
-              {t("auth.activation.submit")}
-            </Button>
-          </form>
-        </>
-      )}
+        <Link className="auth-primary-link" to="/login">
+          {t("auth.activation.toLogin")}
+        </Link>
+      </AuthFrame>
+    );
+  }
+
+  return (
+    <AuthFrame title={t("auth.activation.title")} description={t("auth.activation.subtitle")}>
+      <form className="auth-form" onSubmit={(event) => void submit(event)} noValidate>
+        <Input
+          label={t("auth.activation.password")}
+          type="password"
+          autoComplete="new-password"
+          {...(form.formState.errors.password
+            ? { error: t("auth.activation.passwordLength") }
+            : {})}
+          {...form.register("password")}
+        />
+        <Input
+          label={t("auth.activation.confirmation")}
+          type="password"
+          autoComplete="new-password"
+          {...(form.formState.errors.confirmation
+            ? { error: t("auth.validation.confirmation") }
+            : {})}
+          {...form.register("confirmation")}
+        />
+        <Button
+          type="submit"
+          fullWidth
+
+          loading={form.formState.isSubmitting}
+        >
+          {t("auth.activation.submit")}
+        </Button>
+      </form>
     </AuthFrame>
   );
 }

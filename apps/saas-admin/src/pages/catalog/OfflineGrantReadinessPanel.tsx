@@ -1,20 +1,11 @@
+import { DetailTable, type DetailColumn } from "../../components/DetailTable.js";
+import { WrappingInput } from "../../components/WrappingInput.js";
 import type {
   PlatformGrantReadinessPreviewRequest,
   PlatformGrantReadinessPreviewResponse,
   PlatformGrantReadinessRow,
 } from "@markiro/platform-contracts";
-import {
-  Alert,
-  Button,
-  Checkbox,
-  Input,
-  Select,
-  Spinner,
-  StatusChip,
-  Table,
-  type TableColumn,
-  type TagPhase,
-} from "@markiro/ui";
+import { Alert, Button, Checkbox, Select, Spinner, StatusChip, type TagPhase } from "@markiro/ui";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -111,7 +102,7 @@ export function OfflineGrantReadinessPanel({
     setPreview(null);
     previewMutation.reset();
   };
-  const columns: TableColumn<PlatformGrantReadinessRow>[] = [
+  const columns: DetailColumn<PlatformGrantReadinessRow>[] = [
     {
       key: "select",
       title: t("catalog.offlineReadiness.columns.select"),
@@ -263,7 +254,7 @@ export function OfflineGrantReadinessPanel({
     <div className="catalog-form">
       <Alert tone="info">{t("catalog.offlineReadiness.previewOnly")}</Alert>
       <div className="form-grid form-grid--two">
-        <Input
+        <WrappingInput
           label={t("catalog.offlineReadiness.tenant")}
           value={tenantId}
           onChange={(event) => setTenantId(event.target.value)}
@@ -301,7 +292,7 @@ export function OfflineGrantReadinessPanel({
         <Alert tone="error">{t("catalog.offlineReadiness.loadError")}</Alert>
       ) : null}
       {readiness.data ? (
-        <Table columns={columns} rows={rows} empty={t("catalog.offlineReadiness.empty")} />
+        <DetailTable columns={columns} rows={rows} empty={t("catalog.offlineReadiness.empty")} />
       ) : null}
       <div className="catalog-form__actions">
         {cursorHistory.length > 0 ? (
@@ -358,7 +349,7 @@ export function OfflineGrantReadinessPanel({
               digest: preview.previewDigest,
             })}
           </Alert>
-          <Table
+          <DetailTable
             columns={columns.filter((column) => column.key !== "select")}
             rows={preview.items}
             empty={t("catalog.offlineReadiness.empty")}

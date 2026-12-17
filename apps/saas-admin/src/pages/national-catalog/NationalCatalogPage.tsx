@@ -105,7 +105,6 @@ export function NationalCatalogPage() {
   return (
     <section className="national-catalog-page">
       <SectionHeader
-        eyebrow="PLATFORM / NATIONAL CATALOG"
         title={t("nationalCatalog.title")}
         description={t("nationalCatalog.description")}
         actions={

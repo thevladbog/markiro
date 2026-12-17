@@ -1,3 +1,4 @@
+import { WrappingInput } from "../../components/WrappingInput.js";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -68,7 +69,6 @@ export function CreateTenantPanel() {
   return (
     <section className="tenant-create-page">
       <SectionHeader
-        eyebrow="TENANTS / PROVISION"
         title={t("tenants.createForm.title")}
         description={t(
           IS_PLATFORM_ONLY
@@ -89,7 +89,7 @@ export function CreateTenantPanel() {
         </div>
         {submitErrorKey ? <Alert tone="error">{t(submitErrorKey)}</Alert> : null}
         <form className="tenant-create-form" noValidate onSubmit={(event) => void submit(event)}>
-          <Input
+          <WrappingInput
             label={t("tenants.createForm.name")}
             required
             {...(form.formState.errors.tenantName

@@ -244,7 +244,7 @@ describe("offer editor route", () => {
     const user = userEvent.setup();
     renderSaasApp({ initialEntry: `/billing-requests/${REQUEST_ID}/offers/new` });
 
-    expect(await screen.findByText(`Тенант заявки · ${TENANT_ID}`)).toBeDefined();
+    expect((await screen.findByText("Тенант заявки · Первый завод")).title).toBe(TENANT_ID);
     expect(screen.queryByRole("combobox", { name: "Тенант" })).toBeNull();
     await addPosition(user, "Базовый", "Базовый · plan-basic · v1");
     await user.click(screen.getByRole("button", { name: "Создать черновик предложения" }));
@@ -269,7 +269,7 @@ describe("offer editor route", () => {
     });
     const invalidate = vi.spyOn(rendered.queryClient, "invalidateQueries");
 
-    await screen.findByText(`Тенант заявки · ${TENANT_ID}`);
+    await screen.findByText("Тенант заявки · Первый завод");
     await addPosition(user, "Базовый", "Базовый · plan-basic · v1");
     await user.click(screen.getByRole("button", { name: "Создать черновик предложения" }));
 
@@ -319,7 +319,7 @@ describe("offer editor route", () => {
     const user = userEvent.setup();
     renderSaasApp({ initialEntry: `/billing-requests/${REQUEST_ID}/offers/new` });
 
-    await screen.findByText(`Тенант заявки · ${TENANT_ID}`);
+    await screen.findByText("Тенант заявки · Первый завод");
     await addPosition(user, "Базовый", "Базовый · plan-basic · v1");
     const price = screen.getByDisplayValue("15000.00");
     await user.clear(price);

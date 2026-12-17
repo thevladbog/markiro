@@ -56,7 +56,10 @@ export function SidePanel({
         <div
           className="mk-side-panel__scrim"
           onMouseDown={(event) => {
-            if (event.target === event.currentTarget && !busy) onClose("backdrop");
+            if (event.target !== event.currentTarget) return;
+            // Keep the browser from blurring the restored trigger or the new confirmation dialog.
+            event.preventDefault();
+            if (!busy) onClose("backdrop");
           }}
         >
           <section

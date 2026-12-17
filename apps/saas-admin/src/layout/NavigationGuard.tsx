@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -149,11 +150,13 @@ export function useNavigationGuard(dirty: boolean, busy: boolean) {
   if (!guard) throw new Error("useNavigationGuard requires NavigationGuardProvider");
   const id = useId();
 
-  useEffect(() => {
-    guard.register(id, { dirty, busy });
-  }, [busy, dirty, guard, id]);
+  const { register, unregister } = guard;
+  // The next input event must see the latest protection, even before passive effects run.
+  useLayoutEffect(() => {
+    register(id, { dirty, busy });
+  }, [busy, dirty, register, id]);
 
-  useEffect(() => () => guard.unregister(id), [guard, id]);
+  useLayoutEffect(() => () => unregister(id), [unregister, id]);
 
   return {
     allowNextNavigation: guard.allowNextNavigation,

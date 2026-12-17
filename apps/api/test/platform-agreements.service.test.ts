@@ -1,9 +1,12 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 
 import { ConflictException, NotFoundException } from "@nestjs/common";
 import { createDb, schema } from "@markiro/db";
-import type { CreateAgreementInput } from "@markiro/platform-contracts";
+import {
+  platformCapabilitiesForRole,
+  type CreateAgreementInput,
+} from "@markiro/platform-contracts";
 import { eq } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -12,7 +15,7 @@ import { AgreementDocumentsService } from "../src/modules/platform-agreements/ag
 import { PlatformAgreementsService } from "../src/modules/platform-agreements/platform-agreements.service";
 import type { PlatformPrincipal } from "../src/platform-auth/platform-access-policy";
 import { PlatformAuditService } from "../src/platform-auth/platform-audit.service";
-import { createOrganization } from "./support/subscription-fixtures";
+import { createOrganization, createPublishedPlan } from "./support/subscription-fixtures";
 
 const databaseUrl = process.env.DATABASE_URL;
 
@@ -46,10 +49,11 @@ describe.skipIf(!databaseUrl)("platform agreements on isolated Postgres", () => 
   const actor: PlatformPrincipal = {
     userId: actorId,
     role: "accountant",
-    capabilities: ["agreements.read", "agreements.write"],
+    capabilities: platformCapabilitiesForRole.accountant,
     twoFactorReady: true,
   };
   const stored = new Map<string, Buffer>();
+  const metadata = new Map<string, string>();
   let db: typeof connection.db;
   let service: PlatformAgreementsService;
   let documents: AgreementDocumentsService;
@@ -58,7 +62,18 @@ describe.skipIf(!databaseUrl)("platform agreements on isolated Postgres", () => 
   const storageStub = {
     putVerified: async (key: string, body: Buffer) => {
       stored.set(key, body);
+      metadata.set(key, createHash("sha256").update(body).digest("hex"));
       return { byteSize: body.byteLength, sha256: "" };
+    },
+    get: async (key: string, options: { maxBytes: number }) => {
+      const body = stored.get(key);
+      if (!body || body.byteLength > options.maxBytes)
+        throw new Error("Missing or oversized object");
+      return { body, contentType: null };
+    },
+    verifyObject: async (key: string, size: number, hash: string) => {
+      const data = stored.get(key);
+      return data?.length === size && metadata.get(key) === hash ? "verified" : "mismatch";
     },
     presignRead: async (key: string) => `https://storage.invalid/${encodeURIComponent(key)}?sig=x`,
     deleteConfirmed: async (key: string) => {
@@ -100,8 +115,9 @@ describe.skipIf(!databaseUrl)("platform agreements on isolated Postgres", () => 
       kind: "sole_proprietor",
       fullName: "Богатырев Владислав Сергеевич",
       displayName: "ИП Богатырев Владислав Сергеевич",
-      inn: "231000000000",
-      ogrnip: "312231000000001",
+      inn: "234106228141",
+      taxPolicy: { kind: "without_vat", regime: "npd" },
+      ogrnip: "326237500395950",
       addressRaw: "353745, Краснодарский край",
       legalAddressRaw: "353745, Краснодарский край",
       bankDetails: { bankName: "АО «Тинькофф Банк»", bic: "044525974" },
@@ -109,6 +125,15 @@ describe.skipIf(!databaseUrl)("platform agreements on isolated Postgres", () => 
       createdByPlatformUserId: actorId,
     });
 
+    await db.insert(schema.operatorBankAccounts).values({
+      label: "Для теста",
+      settlementAccount: "40702810000000000001",
+      correspondentAccount: "30101810000000000002",
+      bankName: "Тестовый банк",
+      bic: "044525000",
+      createdByPlatformUserId: actorId,
+      isDefault: true,
+    });
     const audit = new PlatformAuditService();
     documents = new AgreementDocumentsService(connection.db, storageStub as never, audit);
     service = new PlatformAgreementsService(connection.db, audit, documents);
@@ -120,6 +145,15 @@ describe.skipIf(!databaseUrl)("platform agreements on isolated Postgres", () => 
     await maintenance.pool.end();
   });
 
+  it("pins the exact public PDF from the landing registry", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const { PUBLIC_LICENSE } = await import("../src/modules/platform-agreements/agreement-order");
+    const file = await readFile(
+      join(__dirname, "../../landing/public", new URL(PUBLIC_LICENSE.url).pathname),
+    );
+    expect(createHash("sha256").update(file).digest("hex")).toBe(PUBLIC_LICENSE.sha256);
+  });
+
   it("allocates the first number of the year and starts editable", async () => {
     const { agreement } = await service.create(actor, { counterparty: COUNTERPARTY });
     expect(agreement.number).toMatch(/^МКР-\d{4}-0001$/);
@@ -127,6 +161,7 @@ describe.skipIf(!databaseUrl)("platform agreements on isolated Postgres", () => 
     expect(agreement.editable).toBe(true);
     expect(agreement.counterpartyInn).toBe("7701234567");
     // The seller side is taken from the operator profile, never from input.
+    expect(agreement.contractor.settlementAccount).toBe("40702810000000000001");
     expect(agreement.contractor.name).toBe("ИП Богатырев Владислав Сергеевич");
   });
 
@@ -135,10 +170,342 @@ describe.skipIf(!databaseUrl)("platform agreements on isolated Postgres", () => 
     expect(agreement.number).toMatch(/^МКР-\d{4}-0002$/);
   });
 
+  const scope = {
+    plan: "Старт",
+    site: "Казань",
+    period: "12 месяцев",
+    price: "60 000 руб.",
+    limits: "1 линия",
+    activation: "После оплаты",
+    services: "Нет",
+  };
+  const complete = {
+    city: "Казань",
+    conclusionDate: "2026-12-17",
+    signatory: { fullName: "Иванов Иван Иванович", position: "Директор", authorityBasis: "Устав" },
+    terms: { scope, penaltyRatePercent: null, penaltyCapPercent: null, disputeVenue: null },
+  };
+  async function pdf(id: string, text: string) {
+    const doc = await documents.uploadAttachment(actor, await service.requireAgreement(id), {
+      originalname: text + ".pdf",
+      mimetype: "application/pdf",
+      buffer: Buffer.from("%PDF-1.7 " + text),
+    });
+    return { documentId: doc.id, sha256: doc.sha256 };
+  }
+  async function sendAndReceive(id: string) {
+    await service.update(actor, id, complete);
+    const dispatch = await pdf(id, "agreed");
+    await service.transition(actor, id, "sent", undefined, dispatch, "email");
+    return pdf(id, "signed");
+  }
+
+  it("refuses other agreements, old revisions, unchanged and corrupted copies", async () => {
+    const {
+      agreement: { id },
+    } = await service.create(actor, { counterparty: COUNTERPARTY, ...complete });
+    const old = await pdf(id, "first");
+    await service.update(actor, id, { city: "Москва" });
+    await expect(
+      service.transition(actor, id, "sent", undefined, old, "email"),
+    ).rejects.toBeInstanceOf(ConflictException);
+    const sent = await pdf(id, "second");
+    await service.transition(actor, id, "sent", undefined, sent, "email");
+    await expect(service.update(actor, id, { city: "Сочи" })).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+    await expect(documents.deleteAttachment(actor, id, sent.documentId)).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+    const copy = await pdf(id, "second");
+    await expect(service.transition(actor, id, "signed", undefined, copy)).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+    const unrelated = await service.create(actor, { counterparty: COUNTERPARTY });
+    await expect(
+      service.transition(
+        actor,
+        id,
+        "signed",
+        undefined,
+        await pdf(unrelated.agreement.id, "signed"),
+      ),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    const proof = await pdf(id, "signed");
+    await expect(
+      service.transition(actor, id, "signed", undefined, { ...proof, sha256: "f".repeat(64) }),
+    ).rejects.toBeInstanceOf(ConflictException);
+    const [file] = await db
+      .select()
+      .from(schema.platformAgreementDocuments)
+      .where(eq(schema.platformAgreementDocuments.id, proof.documentId));
+    if (!file) throw new Error("Missing file");
+    stored.delete(file.objectKey);
+    await expect(service.transition(actor, id, "signed", undefined, proof)).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+  });
+
+  it("rejects altered PDF bytes even if storage metadata and size still match", async () => {
+    const { agreement } = await service.create(actor, { counterparty: COUNTERPARTY });
+    const proof = await sendAndReceive(agreement.id);
+    const [file] = await db
+      .select()
+      .from(schema.platformAgreementDocuments)
+      .where(eq(schema.platformAgreementDocuments.id, proof.documentId));
+    if (!file) throw new Error("Missing document");
+    const bytes = stored.get(file.objectKey);
+    if (!bytes) throw new Error("Missing PDF");
+    const modified = Buffer.from(bytes);
+    modified[modified.length - 1] = modified.at(-1) === 48 ? 49 : 48;
+    stored.set(file.objectKey, modified);
+    await expect(
+      service.transition(actor, agreement.id, "signed", undefined, proof),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect((await service.requireAgreement(agreement.id)).status).toBe("sent");
+  });
+
+  it("uses the registered name even when the seller has a short display label", async () => {
+    const current = eq(schema.operatorBillingProfiles.isCurrent, true);
+    await db.update(schema.operatorBillingProfiles).set({ displayName: "Маркиро" }).where(current);
+    try {
+      const { agreement } = await service.create(actor, { counterparty: COUNTERPARTY });
+      expect(agreement.contractor.name).toBe("ИП Богатырев Владислав Сергеевич");
+      const row = await service.requireAgreement(agreement.id);
+      expect(row.terms.sellerTaxPolicy).toEqual({ kind: "without_vat", regime: "npd" });
+      await db
+        .update(schema.operatorBillingProfiles)
+        .set({ displayName: "ИП Богатырев Владислав Сергеевич", fullName: "Другой Исполнитель" })
+        .where(current);
+      await expect(service.create(actor, { counterparty: COUNTERPARTY })).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+    } finally {
+      await db
+        .update(schema.operatorBillingProfiles)
+        .set({
+          displayName: "ИП Богатырев Владислав Сергеевич",
+          fullName: "Богатырев Владислав Сергеевич",
+        })
+        .where(current);
+    }
+  });
+
+  it("blocks generation for an incompatible tax policy", async () => {
+    await db
+      .update(schema.operatorBillingProfiles)
+      .set({ taxPolicy: { kind: "without_vat", regime: "other" } })
+      .where(eq(schema.operatorBillingProfiles.isCurrent, true));
+    try {
+      await expect(service.create(actor, { counterparty: COUNTERPARTY })).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+    } finally {
+      await db
+        .update(schema.operatorBillingProfiles)
+        .set({ taxPolicy: { kind: "without_vat", regime: "npd" } })
+        .where(eq(schema.operatorBillingProfiles.isCurrent, true));
+    }
+  });
+
+  it("binds the offer to one issued invoice, its tenant and full timely credit", async () => {
+    const [invoice] = await db
+      .insert(schema.invoices)
+      .values({
+        tenantId,
+        number: "С-842",
+        issueDate: new Date(),
+        dueDate: new Date(Date.now() + 86400000),
+        status: "issued",
+        buyerSnapshot: { ...COUNTERPARTY, fullName: COUNTERPARTY.name },
+        sellerSnapshot: {
+          kind: "sole_proprietor",
+          fullName: "ИП Богатырев Владислав Сергеевич",
+          inn: "234106228141",
+          ogrnip: "326237500395950",
+          legalAddressRaw: "Краснодарский край",
+          taxPolicy: { kind: "without_vat", regime: "npd" },
+        },
+        sellerBankAccountSnapshot: {
+          bankName: "Банк",
+          settlementAccount: "40702810000000000001",
+          correspondentAccount: "30101810000000000002",
+          bic: "044525000",
+        },
+        total: "60000",
+        subtotal: "60000",
+        createdByPlatformUserId: actorId,
+      })
+      .returning();
+    if (!invoice) throw new Error("Missing invoice");
+    const planId = await createPublishedPlan(db, {
+      maxLines: 1,
+      maxStations: 1,
+      maxKiosks: 0,
+      maxCabinetUsers: 2,
+    });
+    await db.insert(schema.invoiceLines).values({
+      tenantId,
+      invoiceId: invoice.id,
+      position: 1,
+      kind: "plan",
+      catalogKind: "plan",
+      catalogVersionId: planId,
+      activationPolicy: "manual",
+      commercialTerms: {
+        version: 1,
+        subject: "software_license",
+        documentNameRu: "Маркиро Автоном",
+        documentNameEn: null,
+        sellerPolicyRevision: 1,
+        billingPeriod: "year",
+        billingTimezone: "Europe/Moscow",
+        activationRule: "on_application",
+      },
+      nameRu: "Маркиро Автоном",
+      nameEn: "Markiro",
+      unit: "год",
+      quantity: 1,
+      agreedUnitPrice: "60000",
+      lineSubtotal: "60000",
+      lineTotal: "60000",
+      lineVat: "0",
+      vatIncluded: false,
+    });
+    const order = {
+      invoiceId: invoice.id,
+      tenantId,
+      plan: "start" as const,
+      handheld: true,
+      site: "Казань",
+      contact: "Директор",
+      email: "test@example.org",
+      extras: "Нет",
+      adjustments: "Нет",
+      services: "Нет",
+    };
+    await expect(
+      service.create(actor, { order: { ...order, tenantId: "wrong" } }),
+    ).rejects.toBeInstanceOf(ConflictException);
+    await db
+      .update(schema.invoices)
+      .set({ applicationMode: "automatic" })
+      .where(eq(schema.invoices.id, invoice.id));
+    await expect(service.create(actor, { order })).rejects.toBeInstanceOf(ConflictException);
+    await db
+      .update(schema.invoices)
+      .set({ applicationMode: "manual" })
+      .where(eq(schema.invoices.id, invoice.id));
+    await expect(
+      service.create(actor, { order: { ...order, plan: "shop" } }),
+    ).rejects.toBeInstanceOf(ConflictException);
+    const { agreement: a } = await service.create(actor, { order });
+    expect(a.number).toBe(invoice.number);
+    await expect(service.unlinkTenant(actor, a.id)).rejects.toBeInstanceOf(ConflictException);
+    await service.update(actor, a.id, { order: { ...order, site: "Казань, цех 2" } });
+    const doc = await documents.renderDraft(actor, await service.requireAgreement(a.id));
+    const bytes = stored.get(`agreements/${a.id}/draft-${doc.sha256}.docx`);
+    if (!bytes) throw new Error("Missing order");
+    const { unzipSync } = await import("fflate");
+    const xml = new TextDecoder().decode(unzipSync(bytes)["word/document.xml"]);
+    for (const text of [
+      "MKR-LIC-01",
+      "2026.10/01",
+      "60000.00",
+      "Казань",
+      "ТСД",
+      "test@example.org",
+      "п. 6.2",
+      "С-842",
+    ])
+      expect(xml).toContain(text);
+    expect(xml).not.toContain("ПРОЕКТ");
+    const proof = { documentId: doc.id, sha256: doc.sha256 };
+    await service.transition(actor, a.id, "sent", undefined, proof, "email");
+    const accept = () => service.transition(actor, a.id, "signed", undefined, proof);
+    await expect(accept()).rejects.toBeInstanceOf(ConflictException);
+    const payment = {
+      tenantId,
+      invoiceId: invoice.id,
+      source: "manual" as const,
+      platformUserId: actorId,
+      bankReference: "test",
+      amount: "30000",
+    };
+    await db
+      .insert(schema.billingPayments)
+      .values({ ...payment, idempotencyKey: randomUUID(), paidAt: new Date() });
+    await expect(accept()).rejects.toBeInstanceOf(ConflictException);
+    const paidAt = new Date();
+    const [last] = await db
+      .insert(schema.billingPayments)
+      .values({
+        ...payment,
+        idempotencyKey: randomUUID(),
+        paidAt: new Date(Date.now() + 3 * 86400000),
+      })
+      .returning();
+    if (!last) throw new Error("Missing payment");
+    await db
+      .update(schema.invoices)
+      .set({ status: "paid", paidAt })
+      .where(eq(schema.invoices.id, invoice.id));
+    await expect(accept()).rejects.toBeInstanceOf(ConflictException);
+    await db
+      .update(schema.billingPayments)
+      .set({ paidAt })
+      .where(eq(schema.billingPayments.id, last.id));
+    // A later click on “back to draft” must not detach a paid order from its evidence.
+    await expect(service.transition(actor, a.id, "draft", undefined)).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+    const result = await accept();
+    expect(result.agreement.dispatch?.channel).toBe("email");
+    const events = await db
+      .select()
+      .from(schema.platformAuditEvents)
+      .where(eq(schema.platformAuditEvents.targetId, a.id));
+    expect(
+      events.find(
+        (e) =>
+          e.action === "platform.agreement.status_changed" &&
+          typeof e.after === "object" &&
+          e.after !== null &&
+          "status" in e.after &&
+          e.after.status === "signed",
+      ),
+    ).toMatchObject({
+      actorPlatformUserId: actorId,
+      actorRole: actor.role,
+      tenantId,
+      action: "platform.agreement.status_changed",
+      targetType: "platform_agreement",
+      targetId: a.id,
+      outcome: "success",
+      before: { status: "sent" },
+      after: {
+        status: "signed",
+        proof,
+        invoiceId: invoice.id,
+        paymentIds: expect.arrayContaining([last.id]),
+      },
+    });
+    expect(result.agreement.signedAt).toBe(paidAt.toISOString());
+    expect(result.agreement.evidence).toEqual(proof);
+    expect(result.agreement.documents[0]?.stale).toBe(false);
+  });
+
+  it("never substitutes a newly rendered project for evidence", async () => {
+    const { agreement } = await service.create(actor, { counterparty: COUNTERPARTY });
+    await expect(service.transition(actor, agreement.id, "sent", undefined)).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+  });
+
   it("rejects an update after signing and refuses to walk back", async () => {
     const { agreement } = await service.create(actor, { counterparty: COUNTERPARTY });
-    await service.transition(actor, agreement.id, "sent", undefined);
-    const signed = await service.transition(actor, agreement.id, "signed", undefined);
+    const proof = await sendAndReceive(agreement.id);
+    const signed = await service.transition(actor, agreement.id, "signed", undefined, proof);
     expect(signed.agreement.editable).toBe(false);
     expect(signed.agreement.signedAt).not.toBeNull();
 
@@ -180,8 +547,8 @@ describe.skipIf(!databaseUrl)("platform agreements on isolated Postgres", () => 
 
   it("links a tenant after signing without touching the frozen snapshot", async () => {
     const { agreement } = await service.create(actor, { counterparty: COUNTERPARTY });
-    await service.transition(actor, agreement.id, "sent", undefined);
-    await service.transition(actor, agreement.id, "signed", undefined);
+    const proof = await sendAndReceive(agreement.id);
+    await service.transition(actor, agreement.id, "signed", undefined, proof);
     const [before] = await db
       .select({ snapshot: schema.platformAgreements.signedSnapshot })
       .from(schema.platformAgreements)
@@ -214,13 +581,22 @@ describe.skipIf(!databaseUrl)("platform agreements on isolated Postgres", () => 
     expect(second.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(second.byteSize).toBeGreaterThan(0);
 
-    await service.transition(actor, agreement.id, "sent", undefined);
-    const signed = await service.transition(actor, agreement.id, "signed", undefined);
+    const proof = await sendAndReceive(agreement.id);
+    const signed = await service.transition(actor, agreement.id, "signed", undefined, proof);
     const kinds = signed.agreement.documents.map((document) => document.kind).sort();
-    expect(kinds).toEqual(["draft", "generated"]);
+    expect(kinds).toEqual(["attachment", "attachment", "draft"]);
 
-    const generated = signed.agreement.documents.find((doc) => doc.kind === "generated");
-    expect(generated?.sha256).not.toBe(first.sha256);
+    expect(signed.agreement.evidence).toEqual(proof);
+    expect(proof.sha256).not.toBe(first.sha256);
+    await expect(pdf(agreement.id, "changed after signing")).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+    await expect(
+      documents.deleteAttachment(actor, agreement.id, proof.documentId),
+    ).rejects.toBeInstanceOf(ConflictException);
+    await expect(
+      documents.renderDraft(actor, await service.requireAgreement(agreement.id)),
+    ).rejects.toBeInstanceOf(ConflictException);
   });
 
   it("puts the agreement number into the rendered DOCX", async () => {
@@ -229,8 +605,8 @@ describe.skipIf(!databaseUrl)("platform agreements on isolated Postgres", () => 
       city: "Краснодар",
     });
     const row = await service.requireAgreement(agreement.id);
-    await documents.renderDraft(actor, row);
-    const bytes = stored.get(`agreements/${agreement.id}/draft.docx`);
+    const document = await documents.renderDraft(actor, row);
+    const bytes = stored.get(`agreements/${agreement.id}/draft-${document.sha256}.docx`);
     expect(bytes).toBeDefined();
     const { unzipSync } = await import("fflate");
     const xml = new TextDecoder().decode(unzipSync(new Uint8Array(bytes!))["word/document.xml"]!);
@@ -251,7 +627,7 @@ describe.skipIf(!databaseUrl)("platform agreements on isolated Postgres", () => 
     const document = await documents.renderDraft(actor, row);
     expect(document.filename).toContain("_ru-en");
 
-    const bytes = stored.get(`agreements/${agreement.id}/draft.docx`);
+    const bytes = stored.get(`agreements/${agreement.id}/draft-${document.sha256}.docx`);
     const { unzipSync } = await import("fflate");
     const xml = new TextDecoder().decode(unzipSync(new Uint8Array(bytes!))["word/document.xml"]!);
     // Both columns carry the number; the Russian accounting form appears once.
@@ -313,7 +689,7 @@ describe.skipIf(!databaseUrl)("platform agreements on isolated Postgres", () => 
     expect(same.agreement.documents.find((doc) => doc.kind === "draft")?.stale).toBe(false);
   });
 
-  it("never calls an attachment stale", async () => {
+  it("marks a previously uploaded copy stale after an edit", async () => {
     const { agreement } = await service.create(actor, { counterparty: COUNTERPARTY });
     const uploaded = await documents.uploadAttachment(
       actor,
@@ -327,13 +703,13 @@ describe.skipIf(!databaseUrl)("platform agreements on isolated Postgres", () => 
     expect(uploaded.stale).toBe(false);
     await service.update(actor, agreement.id, { city: "Сочи" });
     const detail = await service.detail(agreement.id);
-    expect(detail.agreement.documents.find((doc) => doc.kind === "attachment")?.stale).toBe(false);
+    expect(detail.agreement.documents.find((doc) => doc.kind === "attachment")?.stale).toBe(true);
   });
 
   it("requires a reason to terminate and records it", async () => {
     const { agreement } = await service.create(actor, { counterparty: COUNTERPARTY });
-    await service.transition(actor, agreement.id, "sent", undefined);
-    await service.transition(actor, agreement.id, "signed", undefined);
+    const proof = await sendAndReceive(agreement.id);
+    await service.transition(actor, agreement.id, "signed", undefined, proof);
     const terminated = await service.transition(
       actor,
       agreement.id,

@@ -15,20 +15,9 @@ async function noPageOverflow(page: Page) {
     await page.evaluate(() => window.innerWidth),
   );
 }
-async function tableScroll(region: Locator, width: number) {
+async function fitsContainer(region: Locator) {
   await expect(region).toBeVisible();
-  await region.focus();
-  await expect(region).toBeFocused();
-  if (width === 390) {
-    expect(await region.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(
-      true,
-    );
-    await region.press("ArrowRight");
-    await expect.poll(() => region.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
-    await region.evaluate((element) => {
-      element.scrollLeft = 0;
-    });
-  }
+  expect(await region.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
 }
 async function shot(page: Page, info: TestInfo, name: string) {
   await page.evaluate(() => {
@@ -151,33 +140,48 @@ for (const width of [390, 1440]) {
           )
           .toBe("2");
         const registry = page.getByRole("region", {
-          name: ru
-            ? "Реестр предложений, горизонтальная прокрутка"
-            : "Offers registry, horizontal scrolling",
+          name: ru ? "Реестр предложений" : "Offer register",
           exact: true,
         });
-        await tableScroll(registry, width);
+        // Narrow screens stack each row so all fields remain visible without sideways scrolling.
+        await fitsContainer(registry);
+        await registry.focus();
+        await expect(registry).toBeFocused();
+        const draft = registry.getByRole("link", { name: ru ? "Черновик" : "Draft", exact: true });
+        await registry.press("Tab");
+        await expect(draft).toBeFocused();
         await noPageOverflow(page);
         await expect(page.getByText(ID, { exact: true })).toHaveCount(0);
         expect(fixture.calls.some((call) => call.url.pathname.endsWith("/workspace"))).toBe(false);
         await shot(page, info, "registry");
         const returnUrl = page.url();
-        await page.getByRole("link", { name: ru ? "Черновик" : "Draft", exact: true }).click();
+        await draft.press("Enter");
         await expect(page).toHaveURL(new RegExp(`/offers/${ID}$`));
-        await tableScroll(
-          page
-            .getByRole("region", {
-              name: ru ? "Сохранённые позиции" : "Saved items",
-              exact: true,
-            })
-            .and(page.locator(".mk-table__scroll")),
-          width,
-        );
+        const items = page.getByRole("region", {
+          name: ru ? "Сохранённые позиции" : "Saved items",
+          exact: true,
+        });
+        await fitsContainer(items);
+        const lines = items.getByRole("listitem");
+        await expect(lines).toHaveCount(fixture.workspace.offer.lines.length);
+        for (const [index, line] of fixture.workspace.offer.lines.entries()) {
+          await expect(lines.nth(index)).toContainText(ru ? line.nameRu : line.nameEn);
+          await fitsContainer(lines.nth(index));
+        }
         await noPageOverflow(page);
         await shot(page, info, "detail");
-        await page
-          .getByRole("link", { name: ru ? "К реестру предложений" : "Back to offers registry" })
-          .click();
+        const back = page.getByRole("link", {
+          name:
+            width === 390
+              ? ru
+                ? "К реестру предложений"
+                : "Back to offers registry"
+              : ru
+                ? "Платформа / Предложения"
+                : "Platform / Offers",
+          exact: true,
+        });
+        await back.click();
         await expect(page).toHaveURL(returnUrl);
         await expect(search).toHaveValue("Молочная");
         await expect(customer).toContainText(tenant.name);
@@ -185,11 +189,10 @@ for (const width of [390, 1440]) {
         await page.goto(`${returnUrl}&selected=${ID}`);
         await page.getByRole("button", { name: locale.toUpperCase(), exact: true }).click();
         await expect(page).toHaveURL(new RegExp(`/offers/${ID}$`));
-        await expect(
-          page.getByRole("link", {
-            name: ru ? "К реестру предложений" : "Back to offers registry",
-          }),
-        ).toHaveAttribute("href", new URL(returnUrl).pathname + new URL(returnUrl).search);
+        await expect(back).toHaveAttribute(
+          "href",
+          new URL(returnUrl).pathname + new URL(returnUrl).search,
+        );
         const issue = page.getByRole("button", {
           name: ru ? "Выпустить предложение" : "Issue offer",
           exact: true,

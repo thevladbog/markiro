@@ -3,16 +3,11 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation, useParams, useSearchParams } from "react-router";
 
-import {
-  Alert,
-  Button,
-  Card,
-  ConfirmDialog,
-  DataTabs,
-  SectionHeader,
-  StatusChip,
-} from "@markiro/ui";
+import { Alert, Button, ConfirmDialog, DataTabs, SectionHeader, StatusChip } from "@markiro/ui";
 
+import { Facts, RecordHeader } from "../commerce/Registry.js";
+import { useCommerceFormat } from "../commerce/format.js";
+import { registryReturnTo } from "../commerce/registryReturnTo.js";
 import { IS_PLATFORM_ONLY } from "../../server-profile.js";
 import { ServerProfileNotice } from "../../components/ServerProfileNotice.js";
 import { usePlatformPrincipal } from "../../auth/PlatformAuthBoundary.js";
@@ -33,12 +28,16 @@ import { SUBSCRIPTION_STATUS_TO_PHASE } from "./TenantsPage.js";
 import { useUnsavedChanges } from "./useUnsavedChanges.js";
 
 export function TenantPage() {
+  const { tenantId = "" } = useParams();
+  return <TenantRecord key={tenantId} tenantId={tenantId} />;
+}
+function TenantRecord({ tenantId }: { tenantId: string }) {
   const { t, i18n } = useTranslation();
+  const { date } = useCommerceFormat();
   const principal = usePlatformPrincipal();
   const queryClient = useQueryClient();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { tenantId = "" } = useParams();
   const validTenantId = tenantIdSchema.safeParse(tenantId);
   const tenant = useQuery({
     queryKey: ["platform", "tenants", tenantId],
@@ -132,37 +131,23 @@ export function TenantPage() {
         : requestedTab === "diagnostics"
           ? "diagnostics"
           : "overview";
-  const language = i18n.resolvedLanguage?.startsWith("en") ? "en" : "ru";
+  const returnTo = registryReturnTo("/tenants", location.state);
+  const scope = new URLSearchParams({ tenantId: detail.tenant.id }).toString();
+  const billingRead = principal.capabilities.includes("billing.read");
   const createdNotice =
     (location.state as { tenantCreated?: unknown } | null)?.tenantCreated === true;
 
   return (
-    <section className="tenant-detail-page">
-      <div className="tenant-detail-backline">
-        <Link to="/tenants">{t("tenants.detail.back")}</Link>
-      </div>
-      <SectionHeader
-        eyebrow={`TENANT / ${detail.tenant.slug.toUpperCase()}`}
+    <section className="commerce-record tenant-record">
+      <RecordHeader
         title={detail.tenant.name}
-        description={t("tenants.detail.description")}
-        actionsLabel={t("tenants.detail.actions")}
-        actions={
-          <>
-            <StatusChip
-              phase={SUBSCRIPTION_STATUS_TO_PHASE[detail.subscriptionStatus]}
-              label={t(`tenants.status.${detail.subscriptionStatus}`)}
-            />
-            {principal.capabilities.includes("billing.write") ? (
-              <>
-                <Link to={`/invoices/new?tenantId=${detail.tenant.id}`}>
-                  {t("tenants.detail.createInvoice")}
-                </Link>
-                <Link to={`/offers/new?tenantId=${detail.tenant.id}`}>
-                  {t("tenants.detail.createOffer")}
-                </Link>
-              </>
-            ) : null}
-          </>
+        subtitle={detail.tenant.slug}
+        back={{ to: returnTo, label: t("tenants.detail.back") }}
+        status={
+          <StatusChip
+            phase={SUBSCRIPTION_STATUS_TO_PHASE[detail.subscriptionStatus]}
+            label={t(`tenants.status.${detail.subscriptionStatus}`)}
+          />
         }
       />
       {createdNotice ? (
@@ -189,13 +174,11 @@ export function TenantPage() {
           {
             id: "overview",
             label: t("tenants.detail.tabs.overview"),
-            count: "01",
             panelId: "tenant-overview-panel",
           },
           {
             id: "equipment",
             label: t("tenants.detail.tabs.equipment"),
-            count: "02",
             panelId: "tenant-equipment-panel",
           },
           ...(financialVisible
@@ -203,7 +186,6 @@ export function TenantPage() {
                 {
                   id: "legal",
                   label: t("tenants.detail.tabs.legal"),
-                  count: "03",
                   panelId: "tenant-legal-panel",
                 },
               ]
@@ -211,36 +193,61 @@ export function TenantPage() {
           {
             id: "diagnostics",
             label: t("tenants.detail.tabs.diagnostics"),
-            count: financialVisible ? "04" : "03",
             panelId: "tenant-diagnostics-panel",
           },
         ]}
-        onChange={(id) => setSearchParams(id === "overview" ? {} : { tab: id })}
+        onChange={(id) =>
+          setSearchParams(id === "overview" ? {} : { tab: id }, { state: { returnTo } })
+        }
       />
 
       {activeTab === "overview" ? (
-        <div id="tenant-overview-panel" role="tabpanel" className="tenant-tab-panel">
-          <Card
-            className="tenant-overview-card"
-            title={t("tenants.detail.overviewTitle")}
-            titleAs="h2"
-          >
-            <div className="tenant-overview-grid">
-              <dl className="tenant-facts">
-                <div>
-                  <dt>{t("tenants.detail.slug")}</dt>
-                  <dd className="mono">{detail.tenant.slug}</dd>
-                </div>
-                <div>
-                  <dt>{t("tenants.detail.createdAt")}</dt>
-                  <dd>
-                    {new Intl.DateTimeFormat(language === "en" ? "en-GB" : "ru-RU", {
-                      dateStyle: "medium",
-                      timeZone: "Europe/Moscow",
-                    }).format(new Date(detail.tenant.createdAt))}
-                  </dd>
-                </div>
-              </dl>
+        <div
+          id="tenant-overview-panel"
+          role="tabpanel"
+          aria-label={t("tenants.detail.tabs.overview")}
+          className="tenant-tab-panel"
+        >
+          <div className={billingRead ? "record-layout" : undefined}>
+            {billingRead && (
+              <aside className="record-side" aria-label={t("tenants.detail.actions")}>
+                <section className="record-task">
+                  <span className="commerce-kicker">{t("tenants.detail.actions")}</span>
+                  <h2>{t("operationsUI.tenantDocuments")}</h2>
+                  {principal.capabilities.includes("billing.write") && (
+                    <>
+                      <Link className="commerce-primary" to={"/offers/new?" + scope}>
+                        {t("tenants.detail.createOffer")}
+                      </Link>
+                      <Link className="operation-secondary" to={"/invoices/new?" + scope}>
+                        {t("tenants.detail.createInvoice")}
+                      </Link>
+                    </>
+                  )}
+                  <Link className="commerce-link" to={"/billing-requests?" + scope}>
+                    {t("operationsUI.tenantRequests")}
+                  </Link>
+                </section>
+              </aside>
+            )}
+            <div className="record-main">
+              <section className="tenant-identity">
+                <h2>{t("tenants.detail.overviewTitle")}</h2>
+                <Facts
+                  rows={[
+                    [t("tenants.detail.createdAt"), date(detail.tenant.createdAt)],
+                    [
+                      t("tenants.columns.plan"),
+                      detail.currentSubscription
+                        ? i18n.language.startsWith("en")
+                          ? detail.currentSubscription.planVersion.nameEn
+                          : detail.currentSubscription.planVersion.nameRu
+                        : t("tenants.noPlan"),
+                    ],
+                    [t("tenants.columns.endsAt"), date(detail.currentSubscription?.endsAt ?? null)],
+                  ]}
+                />
+              </section>
               {IS_PLATFORM_ONLY ? (
                 <ServerProfileNotice kind="cabinet" />
               ) : cabinetEnabled ? (
@@ -291,8 +298,7 @@ export function TenantPage() {
                 />
               )}
             </div>
-          </Card>
-
+          </div>
           {cabinetEnabled ? null : (
             <Alert tone="info">{t("tenants.detail.offline.documentsNotice")}</Alert>
           )}
@@ -301,12 +307,16 @@ export function TenantPage() {
             canDirectAssign={canDirectAssign}
             capabilities={principal.capabilities}
             financialVisible={financialVisible}
-            accountant={principal.role === "accountant"}
             offlineTenant={!cabinetEnabled}
           />
         </div>
       ) : activeTab === "equipment" ? (
-        <div id="tenant-equipment-panel" role="tabpanel" className="tenant-tab-panel">
+        <div
+          id="tenant-equipment-panel"
+          role="tabpanel"
+          aria-label={t("tenants.detail.tabs.equipment")}
+          className="tenant-tab-panel"
+        >
           <TenantEquipmentPanel
             tenantId={detail.tenant.id}
             canWrite={
@@ -317,14 +327,24 @@ export function TenantPage() {
           />
         </div>
       ) : activeTab === "diagnostics" ? (
-        <div id="tenant-diagnostics-panel" role="tabpanel" className="tenant-tab-panel">
+        <div
+          id="tenant-diagnostics-panel"
+          role="tabpanel"
+          aria-label={t("tenants.detail.tabs.diagnostics")}
+          className="tenant-tab-panel"
+        >
           <TenantDiagnosticsPanel
             tenantId={detail.tenant.id}
             canWrite={principal.capabilities.includes("standaloneLicenses.manage")}
           />
         </div>
       ) : (
-        <div id="tenant-legal-panel" role="tabpanel" className="tenant-tab-panel">
+        <div
+          id="tenant-legal-panel"
+          role="tabpanel"
+          aria-label={t("tenants.detail.tabs.legal")}
+          className="tenant-tab-panel"
+        >
           <TenantLegalPanel
             tenantId={detail.tenant.id}
             canWrite={principal.capabilities.includes("billing.write")}

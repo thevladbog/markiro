@@ -1,11 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import type { BankAccountInput } from "@markiro/platform-contracts";
+import { useState } from "react";
 import { Alert, SectionHeader } from "@markiro/ui";
 
 import { usePlatformPrincipal } from "../../auth/PlatformAuthBoundary.js";
 import { PanelState } from "../../components/PanelState.js";
-import { LegalDataWorkspace } from "../legal/LegalDataWorkspace.js";
+import { BankAccountsPanel } from "../legal/BankAccountsPanel.js";
+import { BillingReadiness } from "../legal/BillingReadiness.js";
+import { useNavigationGuard } from "../../layout/NavigationGuard.js";
+import { SellerProfile } from "./SellerProfile.js";
+import "./organization.css";
 import { getDadataStatus } from "../legal/dadata.js";
 import {
   archiveOperatorBankAccount,
@@ -38,6 +42,7 @@ export function OrganizationPage() {
   const dadata = useQuery({
     queryKey: ["platform", "suggestions", "status"],
     queryFn: getDadataStatus,
+    enabled: canRead,
   });
   const refresh = async () => {
     await Promise.all([
@@ -62,10 +67,11 @@ export function OrganizationPage() {
   const busy =
     saveProfile.isPending || createAccount.isPending || setDefault.isPending || archive.isPending;
 
+  const [saved, setSaved] = useState(false);
+  useNavigationGuard(false, busy);
   return (
-    <section className="organization-page">
+    <section className="registry-page organization-page">
       <SectionHeader
-        eyebrow="SETTINGS / LEGAL / BANKING"
         title={t("legal.organization.title")}
         description={t("legal.organization.subtitle")}
       />
@@ -81,15 +87,37 @@ export function OrganizationPage() {
             void dadata.refetch();
           }}
         >
-          <LegalDataWorkspace
+          {saved && <Alert tone="ok">{t("legal.saved")}</Alert>}
+          <div className="record-layout">
+            <SellerProfile
+              profile={profile.data ?? null}
+              canWrite={canWrite}
+              busy={busy}
+              onEdit={() => setSaved(false)}
+              onSave={async (input) => {
+                await saveProfile.mutateAsync(input);
+                setSaved(true);
+              }}
+            />
+            <aside className="record-side">
+              <BillingReadiness
+                scope="operator"
+                profile={profile.data ?? null}
+                accounts={accounts.data ?? []}
+              />
+              {!dadata.isPending && (
+                <p className="organization-dadata">
+                  {t("legal.dadata.health." + (dadata.error ? "unavailable" : dadata.data.status))}
+                </p>
+              )}
+            </aside>
+          </div>
+          <BankAccountsPanel
             scope="operator"
-            profile={profile.data ?? null}
             accounts={accounts.data ?? []}
-            dadataStatus={dadata.error ? "unavailable" : (dadata.data?.status ?? "unconfigured")}
             canWrite={canWrite}
             busy={busy}
-            onSaveProfile={(input) => saveProfile.mutateAsync(input)}
-            onCreateAccount={(input: BankAccountInput) => createAccount.mutateAsync(input)}
+            onCreate={(input) => createAccount.mutateAsync(input)}
             onSetDefault={(id) => setDefault.mutateAsync(id)}
             onArchive={(id, replacementAccountId) =>
               archive.mutateAsync({ id, ...(replacementAccountId ? { replacementAccountId } : {}) })

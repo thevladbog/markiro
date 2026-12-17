@@ -74,3 +74,44 @@ it("shows only the public transcript page and sync lag in the request workspace"
   expect(screen.getByText("Вопрос клиента")).toBeTruthy();
   expect(screen.getAllByText("Вопрос клиента")).toHaveLength(1);
 });
+
+it("retains the transcript on a transient paging error and clears it on denial", async () => {
+  let status = 503;
+  const id = "00000000-0000-4000-8000-000000000909";
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL) =>
+    String(input).includes("cursor=")
+      ? jsonResponse(status, { code: "unavailable" })
+      : jsonResponse(200, {
+          items: [
+            {
+              id,
+              direction: "customer",
+              text: "Сохранённая история",
+              occurredAt: "2026-10-06T10:00:00Z",
+              delivery: "sent",
+            },
+          ],
+          nextCursor: "older",
+          sync: { state: "healthy", lastSyncedAt: null, errorCode: null },
+        }),
+  );
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <ThemeProvider defaultTheme="light">
+      <QueryClientProvider client={client}>
+        <SupportTranscript requestId={id} />
+      </QueryClientProvider>
+    </ThemeProvider>,
+  );
+  await screen.findByText("Сохранённая история");
+  fireEvent.click(screen.getByRole("button", { name: "Ранние сообщения" }));
+  await screen.findByText(/Не удалось загрузить ранние сообщения/);
+  expect(screen.getByText("Сохранённая история")).toBeDefined();
+  status = 403;
+  fireEvent.click(screen.getByRole("button", { name: "Повторить загрузку" }));
+  await screen.findByText("Нет доступа к чатам поддержки");
+  expect(screen.queryByText("Сохранённая история")).toBeNull();
+  expect(
+    client.getQueryData(["platform", "support", "operator-a", "transcript", id]),
+  ).toBeUndefined();
+});

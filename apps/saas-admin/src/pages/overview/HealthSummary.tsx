@@ -1,9 +1,9 @@
-import type { TFunction } from "i18next";
+import { useTranslation } from "react-i18next";
 
 import { StatusChip, type TagPhase } from "@markiro/ui";
 import type { PlatformHealth } from "@markiro/platform-contracts";
 
-const COMPONENTS = ["database", "jobs", "smtp", "storage"] as const;
+export const HEALTH_COMPONENTS = ["database", "jobs", "smtp", "storage"] as const;
 
 /**
  * Фактический union — `platformHealthSchema["status"]`
@@ -12,7 +12,7 @@ const COMPONENTS = ["database", "jobs", "smtp", "storage"] as const;
  * «канал работает»), `unavailable` — система недоступна, системный сбой
  * (`failed`), а не вывод из оборота человеком.
  */
-function healthStatusPhase(status: PlatformHealth["status"]): TagPhase {
+export function healthStatusPhase(status: PlatformHealth["status"]): TagPhase {
   switch (status) {
     case "ok":
       return "active";
@@ -23,7 +23,8 @@ function healthStatusPhase(status: PlatformHealth["status"]): TagPhase {
   }
 }
 
-export function HealthSummary({ health, t }: { health: PlatformHealth; t: TFunction }) {
+export function HealthSummary({ health }: { health: PlatformHealth }) {
+  const { t, i18n } = useTranslation();
   return (
     <div className="health-summary">
       <div className="health-summary__headline">
@@ -31,17 +32,20 @@ export function HealthSummary({ health, t }: { health: PlatformHealth; t: TFunct
           phase={healthStatusPhase(health.status)}
           label={t(`overview.health.status.${health.status}`)}
         />
-        <span>
+        <time dateTime={health.checkedAt}>
           {t("overview.health.checkedAt", {
-            value: new Date(health.checkedAt).toLocaleTimeString(),
+            value: new Date(health.checkedAt).toLocaleTimeString(i18n.language, {
+              timeZone: "Europe/Moscow",
+              hour12: false,
+            }),
           })}
-        </span>
+        </time>
       </div>
       <dl className="health-summary__components">
-        {COMPONENTS.map((component) => {
+        {HEALTH_COMPONENTS.map((component) => {
           const check = health.checks[component];
           return (
-            <div key={component}>
+            <div key={component} data-status={check.status}>
               <dt>{t(`overview.health.components.${component}`)}</dt>
               <dd>
                 {check.category

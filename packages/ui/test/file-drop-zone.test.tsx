@@ -32,6 +32,7 @@ describe("FileDropZone", () => {
     render(<FileDropZone label="Перетащите файл или нажмите" accept=".csv" onFile={onFile} />);
     const input = screen.getByTestId("file-drop-input") as HTMLInputElement;
     expect(input.type).toBe("file");
+    expect(input.hidden).toBe(true);
     const file = new File(["a"], "report.csv", { type: "text/csv" });
     fireEvent.change(input, { target: { files: [file] } });
     expect(onFile).toHaveBeenCalledWith(file);

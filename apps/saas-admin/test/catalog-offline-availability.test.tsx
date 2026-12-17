@@ -54,6 +54,7 @@ describe("offline availability in the catalog editor", () => {
     const dialog = await screen.findByRole("alertdialog");
     const confirm = within(dialog).getByRole("button", { name: "Подтвердить" });
     expect((confirm as HTMLButtonElement).disabled).toBe(true);
+    expect(within(dialog).getByLabelText("Основание")).toBeInstanceOf(HTMLTextAreaElement);
     await user.type(within(dialog).getByLabelText("Основание"), "Поставка автонома");
     await user.click(confirm);
     await waitFor(() =>

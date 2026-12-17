@@ -1,0 +1,432 @@
+.catalog-list,
+.period-record {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-6);
+}
+.catalog-data-tabs {
+  border-color: var(--line);
+  flex-wrap: wrap;
+}
+.catalog-data-tabs .mk-data-tabs__tab {
+  min-height: 48px;
+}
+.catalog-data-tabs .mk-data-tabs__tab:first-child {
+  padding-left: 0;
+}
+.catalog-registry .registry-trigger {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  color: var(--fg-1);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 4px;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.catalog-registry .registry-trigger:hover {
+  text-decoration-color: currentColor;
+}
+.catalog-registry .registry-cell--company small:first-of-type {
+  font: var(--text-meta);
+  margin-block: var(--sp-1);
+}
+.periods-registry .registry-filters {
+  grid-template-columns: minmax(0, 1.3fr) repeat(2, minmax(0, 1fr));
+}
+.periods-registry .registry-filters > * {
+  min-width: 0;
+}
+.periods-registry .registry-cell--period {
+  max-width: 23ch;
+  overflow-wrap: normal;
+}
+.periods-registry :is(.registry-cell--balance, .registry-cell--remaining) {
+  font-variant-numeric: tabular-nums;
+}
+.periods-registry .registry-cell--actions .registry-cell__caption {
+  display: none;
+}
+.periods-registry .registry-cell--actions .mk-btn {
+  padding-inline: var(--sp-2);
+  white-space: nowrap;
+}
+.periods-registry .registry-cell--remaining strong {
+  white-space: nowrap;
+}
+.periods-registry .registry-cell--company strong {
+  font-weight: 600;
+}
+.catalog-registry .registry-cell--status,
+.catalog-registry .registry-cell--status .mk-tag,
+.periods-registry .registry-cell--state .mk-tag {
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
+}
+:is(.catalog-registry, .periods-registry) .registry-cell .mk-tag {
+  min-height: 28px;
+  line-height: 1.35;
+  padding-block: var(--sp-1);
+}
+
+.mk-side-panel .catalog-form,
+.mk-side-panel .catalog-form fieldset {
+  grid-template-columns: minmax(0, 1fr);
+}
+.catalog-form__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+  align-items: end;
+}
+.catalog-form__actions > .mk-field {
+  flex: 1 1 340px;
+}
+#offline-grant-readiness-panel .form-grid--two {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr));
+}
+.catalog-form .form-grid > .mk-field:has(.catalog-form__full-width) {
+  grid-column: 1 / -1;
+}
+#offline-grant-policies-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-5);
+}
+/* Panels share the shell and focus handling of SidePanel. */
+.mk-side-panel:has(.version-panel, .period-record) {
+  --mk-panel-width: min(100vw, 760px);
+  container-type: inline-size;
+}
+.mk-side-panel:has(.version-panel, .period-record) .mk-side-panel__header {
+  padding: var(--sp-5) var(--sp-7);
+  align-items: center;
+  flex-wrap: nowrap;
+}
+.mk-side-panel:has(.version-panel, .period-record) .mk-side-panel__body {
+  padding: var(--sp-6) var(--sp-7) var(--sp-8);
+}
+.mk-side-panel :is(.period-record, .version-panel) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--fg-1);
+}
+.version-panel .version-panel__header,
+.version-panel__header-actions,
+.version-panel__tags {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+.version-panel .version-panel__header .commerce-kicker {
+  text-transform: none;
+}
+.version-panel .version-panel__header-actions > * {
+  max-width: 100%;
+}
+.version-panel .version-panel__header {
+  gap: var(--sp-3);
+  padding-bottom: var(--sp-5);
+  border-bottom: 1px solid var(--line);
+}
+.version-panel .version-panel__header-actions {
+  flex: 1 1 auto;
+}
+.version-panel .version-panel__tags {
+  margin-right: auto;
+}
+.version-panel .catalog-offline-availability {
+  padding: var(--sp-5) 0;
+}
+.version-panel .version-panel__content {
+  padding: var(--sp-6) 0;
+}
+
+.version-panel .catalog-form {
+  gap: var(--sp-6);
+  grid-template-columns: minmax(0, 1fr);
+}
+.version-panel .catalog-form fieldset {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-4);
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  padding: 0 0 var(--sp-6);
+}
+.version-panel .catalog-form legend,
+.period-record h3,
+.version-panel .effect-rail__label {
+  display: block;
+  margin: 0 0 var(--sp-4);
+  padding: 0;
+  color: var(--fg-1);
+  font: var(--text-h3);
+  letter-spacing: normal;
+  text-transform: none;
+}
+.version-panel .catalog-form :is(.form-grid, .feature-grid) {
+  gap: var(--sp-4);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.version-panel .catalog-form .form-actions {
+  padding: 0;
+  border: 0;
+}
+.version-panel .catalog-unit-field {
+  display: grid;
+  gap: var(--sp-3);
+}
+.version-panel .effect-rail {
+  padding: var(--sp-5);
+  background: var(--surface-panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+}
+.version-panel .effect-rail :is(ul, ol) {
+  padding: 0;
+  margin: var(--sp-4) 0 0;
+}
+.version-panel .effect-rail li {
+  list-style: none;
+  padding-block: var(--sp-3);
+  border-top: 1px solid var(--line);
+  font: var(--text-body-sm);
+}
+.version-panel .effect-rail li span {
+  color: var(--fg-3);
+  font: var(--text-meta);
+  margin-right: var(--sp-3);
+}
+.version-panel .effect-rail :is(.mk-btn, .mk-status-chip) {
+  margin-top: var(--sp-4);
+}
+.version-panel .version-data,
+.catalog-payable-preview dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin: var(--sp-4) 0 0;
+  border: 0;
+}
+.version-panel .version-data div,
+.catalog-payable-preview dl div {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: var(--sp-4);
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  padding: var(--sp-3) 0;
+  min-height: 0;
+}
+.version-panel .version-data dt,
+.catalog-payable-preview dt {
+  font: var(--text-body);
+  color: var(--fg-2);
+  margin: 0;
+}
+.version-panel .version-data dd,
+.catalog-payable-preview dd {
+  font: var(--text-body);
+  font-weight: 500;
+  margin: 0;
+}
+.catalog-payable-preview p {
+  margin: var(--sp-2) 0;
+  font-variant-numeric: tabular-nums;
+}
+.version-panel .panel-live:not(:empty) {
+  padding: var(--sp-4) 0 0;
+  border: 0;
+}
+.version-panel .panel-live:empty {
+  padding: 0;
+  min-height: 0;
+  border: 0;
+}
+
+.period-record {
+  gap: var(--sp-7);
+}
+.period-record header,
+.period-deltas {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+.period-record header h3,
+.period-record h4,
+.period-record p {
+  margin: 0;
+}
+.period-record small,
+.period-history header span {
+  font: var(--text-body-sm);
+  color: var(--fg-2);
+}
+.period-balance {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--sp-4);
+  margin: var(--sp-5) 0 var(--sp-2);
+  padding: var(--sp-4);
+  border: 1px solid var(--line);
+  background: var(--surface-panel);
+  border-radius: var(--r-2);
+}
+.period-balance div {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+.period-balance dt {
+  font: var(--text-body-sm);
+  color: var(--fg-2);
+}
+.period-balance dd {
+  margin: 0;
+  font: var(--text-h3);
+  font-variant-numeric: tabular-nums;
+}
+.period-balance > div:last-child dd {
+  color: var(--ok-fg);
+}
+.period-record form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-4);
+  align-items: start;
+}
+.period-record form > :is(h3, h4) {
+  margin: 0;
+}
+.period-record form .form-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-4);
+  align-items: start;
+}
+.period-record form .form-actions {
+  flex-wrap: wrap;
+}
+.period-record form > .mk-btn,
+.period-history li > .mk-btn {
+  justify-self: start;
+}
+.period-history {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.period-history li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  border-top: 1px solid var(--line);
+  padding: var(--sp-4) 0;
+  gap: var(--sp-3);
+}
+.period-history p {
+  white-space: pre-wrap;
+}
+.period-history .period-note {
+  font: var(--text-body-sm);
+  color: var(--fg-2);
+  background: var(--surface-panel);
+  padding: var(--sp-3);
+  border-left: 2px solid var(--line-strong);
+}
+.period-deltas {
+  justify-content: start;
+  column-gap: var(--sp-6);
+  font: var(--text-body-sm);
+}
+.period-deltas b {
+  font-variant-numeric: tabular-nums;
+}
+.period-history form {
+  background: var(--surface-panel);
+  border: 1px solid var(--line);
+  padding: var(--sp-4);
+  border-radius: var(--r-2);
+}
+
+@container (max-width: 640px) {
+  .version-panel .addon-effect-row {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+  }
+  .version-panel .version-panel__header-actions {
+    flex-basis: 100%;
+  }
+  .version-panel .version-panel__header-actions .version-panel__tags {
+    width: 100%;
+  }
+  .period-balance {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (max-width: 540px) {
+  .mk-side-panel:has(.version-panel, .period-record)
+    :is(.mk-side-panel__header, .mk-side-panel__body) {
+    padding: var(--sp-4);
+  }
+  .version-panel .catalog-form :is(.form-grid, .feature-grid),
+  .period-record form .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .version-panel .version-data div,
+  .catalog-payable-preview dl div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--sp-1);
+  }
+  .version-panel .version-panel__header-actions .mk-btn,
+  .version-panel .form-actions .mk-btn,
+  .period-record form .mk-btn {
+    width: 100%;
+  }
+}
+.periods-registry .registry-cell--actions .mk-btn {
+  padding-inline: var(--sp-2) !important;
+}
+@media (max-width: 1260px) and (min-width: 1101px), (max-width: 980px) {
+  .periods-registry .registry-cell--period {
+    max-width: none;
+  }
+  .periods-registry .registry-cell--company small,
+  .catalog-registry .registry-cell--company small {
+    margin-left: 0;
+  }
+}
+@media (max-width: 660px) {
+  .periods-registry .registry-filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .catalog-data-tabs .mk-data-tabs__tab {
+    padding-inline: var(--sp-2);
+    gap: var(--sp-1);
+    font-size: 14px;
+  }
+}
+@media (max-width: 420px) {
+  .catalog-data-tabs {
+    justify-content: space-between;
+  }
+  .catalog-data-tabs .mk-data-tabs__count {
+    display: none;
+  }
+  .catalog-data-tabs .mk-data-tabs__tab {
+    padding-inline: var(--sp-1);
+  }
+}
+
+.version-panel[tabindex]:focus-visible {
+  outline: var(--focus-ring-w) solid var(--focus-ring);
+  outline-offset: var(--sp-1);
+}

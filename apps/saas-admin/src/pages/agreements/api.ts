@@ -4,7 +4,9 @@ import {
   type AgreementListQuery,
   type AgreementStatus,
   type AgreementSummary,
-  type CreateAgreementInput,
+  type CreateDealInput,
+  type AgreementChannel,
+  type AgreementProof,
   type UpdateAgreementInput,
 } from "@markiro/platform-contracts";
 
@@ -30,7 +32,7 @@ export function getAgreement(id: string) {
   });
 }
 
-export function createAgreement(input: CreateAgreementInput) {
+export function createAgreement(input: CreateDealInput) {
   const body = platformAgreementContracts.create.body.parse(input);
   return platformApiFetch("/agreements", {
     responseSchema: platformAgreementContracts.create.response,
@@ -53,11 +55,16 @@ export function transitionAgreement(
   id: string,
   status: AgreementStatus,
   terminationReason?: string,
+  proof?: AgreementProof,
+  channel?: AgreementChannel,
 ) {
   const validatedId = platformAgreementContracts.transition.params.parse(id);
-  const body = platformAgreementContracts.transition.body.parse(
-    terminationReason === undefined ? { status } : { status, terminationReason },
-  );
+  const body = platformAgreementContracts.transition.body.parse({
+    status,
+    terminationReason,
+    proof,
+    channel,
+  });
   return platformApiFetch(`/agreements/${validatedId}/transition`, {
     responseSchema: platformAgreementContracts.transition.response,
     method: "POST",

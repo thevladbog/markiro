@@ -5,14 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useParams } from "react-router";
-import {
-  Alert,
-  Button,
-  ConfirmDialog,
-  SectionHeader,
-  StatusChip,
-  type TagPhase,
-} from "@markiro/ui";
+import { Alert, Button, ConfirmDialog, Input, StatusChip, type TagPhase } from "@markiro/ui";
 import { usePlatformPrincipal } from "../../auth/PlatformAuthBoundary.js";
 import {
   applyInvoice,
@@ -27,6 +20,8 @@ import {
   type RecordInvoicePaymentInput,
 } from "./api.js";
 import { InvoiceFlowSteps, type FlowState } from "./InvoiceFlowSteps.js";
+import { Facts, RecordHeader } from "../commerce/Registry.js";
+import { useCommerceFormat } from "../commerce/format.js";
 import { invoiceStatusPhase } from "./invoice-status.js";
 
 const DOCUMENT_PENDING_TIMEOUT_MS = 5 * 60 * 1000;
@@ -66,21 +61,14 @@ function flowState(invoice: InvoiceDetail): FlowState {
   return "waiting_application";
 }
 
-function money(value: string): string {
-  return new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" }).format(
-    Number(value),
-  );
-}
-
-function date(value: string | null): string {
-  return value
-    ? new Intl.DateTimeFormat("ru-RU", { dateStyle: "medium" }).format(new Date(value))
-    : "—";
-}
-
 export function InvoiceDetailPage() {
-  const { t } = useTranslation();
   const { invoiceId = "" } = useParams();
+  return <InvoiceRecord key={invoiceId} invoiceId={invoiceId} />;
+}
+function InvoiceRecord({ invoiceId }: { invoiceId: string }) {
+  const { t, i18n } = useTranslation();
+  const english = i18n.language.startsWith("en");
+  const { money, date } = useCommerceFormat();
   const principal = usePlatformPrincipal();
   const navigate = useNavigate();
   const canWrite = principal.capabilities.includes("billing.write");
@@ -108,14 +96,16 @@ export function InvoiceDetailPage() {
 
   const refresh = async () => {
     await Promise.all([
-      client.invalidateQueries({ queryKey: ["platform", "invoices", invoiceId] }),
+      client.invalidateQueries({ queryKey: ["platform", "payments"] }),
+      client.invalidateQueries({ queryKey: ["platform", "operations", "overview"] }),
       client.invalidateQueries({ queryKey: ["platform", "invoices"] }),
     ]);
   };
   const payment = useMutation({
     mutationFn: () => {
+      if (!detail.data?.paymentSummary) throw new Error("Missing payment summary");
       paymentPayload.current ??= {
-        amount: detail.data!.paymentSummary!.remainingAmount,
+        amount: detail.data.paymentSummary.remainingAmount,
         paidAt: new Date().toISOString(),
         bankReference,
         idempotencyKey: paymentKey,
@@ -219,7 +209,7 @@ export function InvoiceDetailPage() {
       </section>
     );
   }
-  if (detail.error || !detail.data) {
+  if (detail.error || !detail.data || detail.data.id !== invoiceId) {
     return (
       <section className="invoice-detail-page">
         <Alert tone="error">{t("billing.detailLoadError")}</Alert>
@@ -265,19 +255,15 @@ export function InvoiceDetailPage() {
   };
 
   return (
-    <section className="invoice-detail-page">
-      <div className="invoice-detail-backline">
-        <Link to="/invoices">← {t("billing.back")}</Link>
-      </div>
-      <SectionHeader
-        eyebrow="COMMERCE / INVOICES / DETAIL"
+    <section className="commerce-record invoice-record">
+      <RecordHeader
         title={t("billing.detailTitle", { number: invoice.number })}
-        description={t("billing.detailDescription")}
-        actionsLabel={t("billing.detailActionsLabel")}
-        actions={
+        back={{ to: "/invoices", label: t("billing.back") }}
+        subtitle={<Link to={"/tenants/" + invoice.tenantId}>{invoice.tenantName}</Link>}
+        status={
           <StatusChip
             phase={invoiceStatusPhase(invoice.status)}
-            label={t(`billing.statuses.${invoice.status}`)}
+            label={t("billing.statuses." + invoice.status)}
           />
         }
       />
@@ -290,202 +276,394 @@ export function InvoiceDetailPage() {
           {t(commercialErrorKey(issue.error, "billing.documents.renderError"))}
         </Alert>
       ) : null}
-      <p className="invoice-tenant-link">
-        <span>{t("billing.tenant")}</span>
-        <Link to={`/tenants/${invoice.tenantId}`}>{invoice.tenantName}</Link>
-      </p>
+      <div className="record-layout">
+        <aside className="record-side">
+          <section className="record-task">
+            <span className="commerce-kicker">
+              {t(
+                canWrite && !["cancelled", "applied"].includes(state)
+                  ? "commerce.nextAction"
+                  : "commerce.recordState",
+              )}
+            </span>
+            <h2>
+              {t(
+                invoice.status === "partially_paid"
+                  ? "commerce.finishPayment"
+                  : "billing.states." + state + ".title",
+              )}
+            </h2>
+            <p>{t("billing.states." + state + ".body")}</p>
+            {state === "waiting_payment" && invoice.paymentSummary && (
+              <div className="invoice-remaining">
+                <span>{t("commerce.remaining")}</span>
+                <strong>{money(invoice.paymentSummary.remainingAmount)}</strong>
+              </div>
+            )}
+            {invoice.status === "draft" && canWrite ? (
+              <section className="invoice-action-panel">
+                <div>
+                  <h2>{t("billing.draftActions")}</h2>
+                  <p>{t("billing.draftActionsHelp")}</p>
+                </div>
+                <div className="invoice-action-buttons">
+                  <Button
+                    loading={issue.isPending}
+                    disabled={issue.isPending || !sellerContext.data || Boolean(reviewError)}
+                    onClick={() => issue.mutate()}
+                  >
+                    {t("billing.issue")}
+                  </Button>
+                  <Button variant="destructive" onClick={() => setConfirmDelete(true)}>
+                    {t("billing.delete.action")}
+                  </Button>
+                </div>
+              </section>
+            ) : null}
 
-      <InvoiceFlowSteps state={state} />
+            {invoice.status === "issued" || invoice.status === "partially_paid" ? (
+              <section className="invoice-action-panel" aria-labelledby="payment-title">
+                <div>
+                  <h2 id="payment-title">{t("billing.paymentTitle")}</h2>
+                  <p>{t("billing.paymentDoesNotApply")}</p>
+                </div>
+                {payment.isError ? <Alert tone="error">{t("billing.paymentError")}</Alert> : null}
+                {canWrite ? (
+                  <form
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      if (bankReference.trim() && !payment.isPending && !withdraw.isPending)
+                        payment.mutate();
+                    }}
+                    className="invoice-action-form"
+                  >
+                    <Input
+                      label={t("billing.bankReference")}
+                      value={bankReference}
+                      readOnly={payment.isPending || payment.isError}
+                      onChange={(event) => setBankReference(event.target.value)}
+                      required
+                    />
+                    <Button
+                      type="submit"
+                      disabled={!bankReference.trim() || withdraw.isPending}
+                      loading={payment.isPending}
+                    >
+                      {payment.isError ? t("billing.retryPayment") : t("billing.confirmPayment")}
+                    </Button>
+                  </form>
+                ) : (
+                  <p>{t("billing.readOnly")}</p>
+                )}
+              </section>
+            ) : null}
 
-      <div className="invoice-summary-grid">
-        <article className="invoice-hero" data-state={state}>
-          <span className="invoice-kicker">{t(`billing.states.${state}.eyebrow`)}</span>
-          <h2>{t(`billing.states.${state}.title`)}</h2>
-          <p>{t(`billing.states.${state}.body`)}</p>
-        </article>
-        <dl className="invoice-facts">
-          <div>
-            <dt>{t("billing.issueDate")}</dt>
-            <dd>{date(invoice.issueDate)}</dd>
-          </div>
-          <div>
-            <dt>{t("billing.dueDate")}</dt>
-            <dd>{date(invoice.dueDate)}</dd>
-          </div>
-          <div>
-            <dt>{t("billing.applicationMode")}</dt>
-            <dd>{t(`billing.modes.${invoice.applicationMode}`)}</dd>
-          </div>
-          <div>
-            <dt>{t("billing.total")}</dt>
-            <dd className="mono">{money(invoice.total)}</dd>
-          </div>
-        </dl>
-      </div>
-
-      <section className="invoice-panel" aria-labelledby="invoice-lines-title">
-        <header>
-          <div>
-            <span className="invoice-kicker">02 / LINES</span>
-            <h2 id="invoice-lines-title">{t("billing.invoiceLines")}</h2>
-          </div>
-        </header>
-        <div className="invoice-table-scroll" tabIndex={0}>
-          <table className="invoice-lines-table">
-            <thead>
-              <tr>
-                <th>{t("billing.position")}</th>
-                <th>{t("billing.item")}</th>
-                <th>{t("billing.activation")}</th>
-                <th>{t("billing.applicationStatus")}</th>
-                <th>{t("billing.total")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {invoice.lines.map((line) => {
-                const event = latestByLine.get(line.id);
-                return (
-                  <tr key={line.id}>
-                    <td className="mono">{String(line.position).padStart(2, "0")}</td>
-                    <td>
-                      <strong>{line.nameRu}</strong>
-                      {line.descriptionRu ? <small>{line.descriptionRu}</small> : null}
-                      <small>
-                        {line.kind} · {line.quantity}{" "}
-                        {line.commercialTerms?.subject === "software_license" &&
-                        line.commercialTerms.billingPeriod
-                          ? t(`catalog.units.${line.commercialTerms.billingPeriod}`)
-                          : line.unit}
-                      </small>
-                    </td>
-                    <td>
-                      {line.commercialTerms?.billingPeriod ? (
-                        <>
-                          <span>{t(`catalog.units.${line.commercialTerms.billingPeriod}`)}</span>
-                          {line.commercialTerms.version === 3 ? (
-                            <>
-                              <br />
-                              {line.commercialTerms.termStart} — {line.commercialTerms.termEnd}
-                            </>
-                          ) : null}
-                          <br />
-                          {t(`commercial.activation.${line.commercialTerms.activationRule}`)}
-                        </>
-                      ) : line.activationPolicy ? (
-                        t(`billing.policies.${line.activationPolicy}`)
-                      ) : (
-                        "—"
-                      )}
-                    </td>
-                    <td>
-                      <StatusChip
-                        phase={invoiceApplicationEventPhase(event?.status ?? "not_started")}
-                        label={t(`billing.applicationStatuses.${event?.status ?? "not_started"}`)}
+            {invoice.paymentSummary?.status === "paid" ? (
+              <section className="invoice-action-panel" aria-labelledby="application-title">
+                <div>
+                  <h2 id="application-title">{t("billing.applicationTitle")}</h2>
+                  {state === "waiting_application" && <p>{t("billing.operatorDecision")}</p>}
+                </div>
+                {application.isError ? (
+                  <Alert tone="error">{t("billing.applicationError")}</Alert>
+                ) : null}
+                {pendingLines.length > 0 && canWrite ? (
+                  <form
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      application.mutate();
+                    }}
+                    className="invoice-application-form"
+                  >
+                    {pendingLines
+                      .filter(
+                        (line) =>
+                          (line.kind === "plan" || line.kind === "addon") &&
+                          line.activationPolicy === "manual",
+                      )
+                      .map((line) => (
+                        <label className="native-field" key={line.id}>
+                          <span>
+                            {t("billing.applyHow", {
+                              name: english ? line.nameEn || line.nameRu : line.nameRu,
+                            })}
+                          </span>
+                          <select
+                            value={decisions[line.id] ?? ""}
+                            onChange={(event) =>
+                              setDecisions((current) => ({
+                                ...current,
+                                [line.id]: event.target.value as "immediate" | "after_current",
+                              }))
+                            }
+                            required
+                          >
+                            <option value="" disabled>
+                              {t("billing.choosePolicy")}
+                            </option>
+                            <option value="immediate">{t("billing.policies.immediate")}</option>
+                            <option value="after_current">
+                              {t("billing.policies.after_current")}
+                            </option>
+                          </select>
+                        </label>
+                      ))}
+                    <label className="native-field">
+                      <span>{t("billing.applicationReason")}</span>
+                      <textarea
+                        value={reason}
+                        onChange={(event) => setReason(event.target.value)}
+                        required
+                        rows={3}
                       />
-                    </td>
-                    <td className="mono">{money(line.lineTotal)}</td>
+                    </label>
+                    <Button
+                      type="submit"
+                      loading={application.isPending}
+                      disabled={manualDecisionMissing || reason.trim().length === 0}
+                    >
+                      {t("billing.applySelected")}
+                    </Button>
+                  </form>
+                ) : pendingLines.length > 0 ? (
+                  <p>{t("billing.readOnly")}</p>
+                ) : null}
+              </section>
+            ) : null}
+          </section>
+          <Link className="commerce-link" to={"/payments?tab=recorded&invoice=" + invoice.id}>
+            {t("commerce.invoicePayments")}
+          </Link>
+        </aside>
+        <div className="record-main">
+          <section className="record-summary">
+            <h2>{t("commerce.invoiceSummary")}</h2>
+            <Facts
+              rows={[
+                [t("billing.issueDate"), date(invoice.issueDate)],
+                [t("billing.dueDate"), date(invoice.dueDate)],
+                [t("billing.applicationMode"), t("billing.modes." + invoice.applicationMode)],
+                [t("billing.total"), money(invoice.total)],
+                [t("commerce.vat"), money(invoice.vatTotal)],
+                [
+                  t("commerce.confirmed"),
+                  invoice.paymentSummary ? money(invoice.paymentSummary.confirmedAmount) : "—",
+                ],
+              ]}
+            />
+            <InvoiceFlowSteps state={state} />
+          </section>
+          {invoice.payments.length > 0 && (
+            <section className="record-history">
+              <h2>{t("commerce.paymentHistory")}</h2>
+              {invoice.payments.map((row) => (
+                <div key={row.id}>
+                  <Link to={"/payments?tab=recorded&payment=" + row.id}>{row.bankReference}</Link>
+                  <span>{date(row.paidAt)}</span>
+                  <strong>{money(row.amount)}</strong>
+                </div>
+              ))}
+            </section>
+          )}
+          <section className="invoice-panel" aria-labelledby="invoice-lines-title">
+            <header>
+              <div>
+                <h2 id="invoice-lines-title">{t("billing.invoiceLines")}</h2>
+              </div>
+            </header>
+            <div className="invoice-table-scroll" tabIndex={0}>
+              <table className="invoice-lines-table">
+                <thead>
+                  <tr>
+                    <th>{t("billing.position")}</th>
+                    <th>{t("billing.item")}</th>
+                    <th>{t("billing.activation")}</th>
+                    <th>{t("billing.applicationStatus")}</th>
+                    <th>{t("billing.total")}</th>
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section
-        className="invoice-panel invoice-documents"
-        aria-labelledby="invoice-documents-title"
-      >
-        <header>
-          <div>
-            <span className="invoice-kicker">03 / DOCUMENTS</span>
-            <h2 id="invoice-documents-title">{t("billing.documents.title")}</h2>
-            <p>{t("billing.documents.description")}</p>
-          </div>
-        </header>
-        {document.isError && !confirmDocumentRender ? (
-          <Alert tone="error">{t("billing.documents.renderError")}</Alert>
-        ) : null}
-        {downloadDocument.isError || downloadBlocked ? (
-          <Alert tone="error">
-            {downloadBlocked
-              ? t("billing.documents.popupBlocked")
-              : t("billing.documents.downloadError")}
-          </Alert>
-        ) : null}
-        {invoice.status === "draft" ? (
-          <p className="invoice-documents__draft-note">{t("billing.documents.draftNote")}</p>
-        ) : (
-          <div className="invoice-documents__list">
-            {(revisions.length > 0 ? revisions : [0]).map((revision) => {
-              const revisionDocuments = invoice.documents.filter(
-                (item) => item.revision === revision,
-              );
-              return (
-                <section className="invoice-documents__revision" key={revision}>
-                  {revision > 0 ? <h3>{t("billing.documents.revision", { revision })}</h3> : null}
-                  {(["html", "pdf"] as const).map((format) => {
-                    const formatDocuments = revisionDocuments.filter(
-                      (document) => document.format === format,
-                    );
-                    return (formatDocuments.length > 0 ? formatDocuments : [undefined]).map(
-                      (item) => {
-                        const pendingIsStale =
-                          item?.status === "pending" &&
-                          documentsNow - new Date(item.updatedAt).getTime() > 5 * 60 * 1000;
-                        return (
-                          <div className="invoice-documents__row" key={item?.id ?? format}>
-                            <div>
-                              <strong>{format.toUpperCase()}</strong>
-                              <span>
-                                {item?.status === "ready"
-                                  ? t("billing.documents.ready")
-                                  : item?.status === "pending"
-                                    ? t(
-                                        pendingIsStale
-                                          ? "billing.documents.pendingStale"
-                                          : "billing.documents.pending",
-                                      )
-                                    : t("billing.documents.failed", {
-                                        format: format.toUpperCase(),
-                                      })}
-                              </span>
-                              {item ? (
-                                <small>{t(`billing.documents.variant.${item.printVariant}`)}</small>
-                              ) : null}
-                            </div>
-                            {item?.status === "ready" ? (
-                              <Button
-                                variant="secondary"
-                                loading={
-                                  downloadDocument.isPending &&
-                                  downloadDocument.variables === item.id
-                                }
-                                onClick={() => openDocument(item.id)}
-                              >
-                                {t(
-                                  `billing.documents.${format === "html" ? "openHtml" : "downloadPdf"}`,
-                                )}
-                              </Button>
-                            ) : null}
+                </thead>
+                <tbody>
+                  {invoice.lines.map((line) => {
+                    const event = latestByLine.get(line.id);
+                    const description = english
+                      ? line.descriptionEn || line.descriptionRu
+                      : line.descriptionRu;
+                    return (
+                      <tr key={line.id}>
+                        <td className="mono">{String(line.position).padStart(2, "0")}</td>
+                        <td>
+                          <strong>{english ? line.nameEn || line.nameRu : line.nameRu}</strong>
+                          {description && <small>{description}</small>}
+                          <small>
+                            {t("commerce.kind." + line.kind)} · {line.quantity}{" "}
+                            {line.commercialTerms?.subject === "software_license" &&
+                            line.commercialTerms.billingPeriod
+                              ? t(`catalog.units.${line.commercialTerms.billingPeriod}`)
+                              : line.unit}
+                          </small>
+                        </td>
+                        <td className="invoice-line-fact">
+                          <span aria-hidden="true" className="invoice-line-caption">
+                            {t("billing.activation")}
+                          </span>
+                          <div>
+                            {line.commercialTerms?.billingPeriod ? (
+                              <>
+                                <span>
+                                  {t(`catalog.units.${line.commercialTerms.billingPeriod}`)}
+                                </span>
+                                {line.commercialTerms.version === 3 ? (
+                                  <>
+                                    <br />
+                                    {line.commercialTerms.termStart} —{" "}
+                                    {line.commercialTerms.termEnd}
+                                  </>
+                                ) : null}
+                                <br />
+                                {t(`commercial.activation.${line.commercialTerms.activationRule}`)}
+                              </>
+                            ) : line.activationPolicy ? (
+                              t(`billing.policies.${line.activationPolicy}`)
+                            ) : (
+                              "—"
+                            )}
                           </div>
-                        );
-                      },
+                        </td>
+                        <td className="invoice-line-fact">
+                          <span aria-hidden="true" className="invoice-line-caption">
+                            {t("billing.applicationStatus")}
+                          </span>
+                          <StatusChip
+                            phase={invoiceApplicationEventPhase(event?.status ?? "not_started")}
+                            label={t(
+                              `billing.applicationStatuses.${event?.status ?? "not_started"}`,
+                            )}
+                          />
+                        </td>
+                        <td className="mono">{money(line.lineTotal)}</td>
+                      </tr>
                     );
                   })}
-                </section>
-              );
-            })}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section
+            className="invoice-panel invoice-documents"
+            aria-labelledby="invoice-documents-title"
+          >
+            <header>
+              <div>
+                <h2 id="invoice-documents-title">{t("billing.documents.title")}</h2>
+                <p>{t("billing.documents.description")}</p>
+              </div>
+            </header>
+            {document.isError && !confirmDocumentRender ? (
+              <Alert tone="error">{t("billing.documents.renderError")}</Alert>
+            ) : null}
+            {downloadDocument.isError || downloadBlocked ? (
+              <Alert tone="error">
+                {downloadBlocked
+                  ? t("billing.documents.popupBlocked")
+                  : t("billing.documents.downloadError")}
+              </Alert>
+            ) : null}
+            {invoice.status === "draft" ? (
+              <p className="invoice-documents__draft-note">{t("billing.documents.draftNote")}</p>
+            ) : (
+              <div className="invoice-documents__list">
+                {(revisions.length > 0 ? revisions : [0]).map((revision) => {
+                  const revisionDocuments = invoice.documents.filter(
+                    (item) => item.revision === revision,
+                  );
+                  return (
+                    <section className="invoice-documents__revision" key={revision}>
+                      {revision > 0 ? (
+                        <h3>{t("billing.documents.revision", { revision })}</h3>
+                      ) : null}
+                      {(["html", "pdf"] as const).map((format) => {
+                        const formatDocuments = revisionDocuments.filter(
+                          (document) => document.format === format,
+                        );
+                        return (formatDocuments.length > 0 ? formatDocuments : [undefined]).map(
+                          (item) => {
+                            const pendingIsStale =
+                              item?.status === "pending" &&
+                              documentsNow - new Date(item.updatedAt).getTime() >
+                                DOCUMENT_PENDING_TIMEOUT_MS;
+                            return (
+                              <div className="invoice-documents__row" key={item?.id ?? format}>
+                                <div>
+                                  <strong>{format.toUpperCase()}</strong>
+                                  <span>
+                                    {item?.status === "ready"
+                                      ? t("billing.documents.ready")
+                                      : item?.status === "pending"
+                                        ? t(
+                                            pendingIsStale
+                                              ? "billing.documents.pendingStale"
+                                              : "billing.documents.pending",
+                                          )
+                                        : t("billing.documents.failed", {
+                                            format: format.toUpperCase(),
+                                          })}
+                                  </span>
+                                  {item ? (
+                                    <small>
+                                      {t(`billing.documents.variant.${item.printVariant}`)}
+                                    </small>
+                                  ) : null}
+                                </div>
+                                {item?.status === "ready" ? (
+                                  <Button
+                                    variant="secondary"
+                                    loading={
+                                      downloadDocument.isPending &&
+                                      downloadDocument.variables === item.id
+                                    }
+                                    onClick={() => openDocument(item.id)}
+                                  >
+                                    {t(
+                                      `billing.documents.${format === "html" ? "openHtml" : "downloadPdf"}`,
+                                    )}
+                                  </Button>
+                                ) : null}
+                              </div>
+                            );
+                          },
+                        );
+                      })}
+                    </section>
+                  );
+                })}
+              </div>
+            )}
+            {invoice.status !== "draft" && documentsNeedRetry && canWrite ? (
+              <div className="invoice-documents__actions">
+                <Button loading={document.isPending} onClick={() => setConfirmDocumentRender(true)}>
+                  {t("billing.documents.retry")}
+                </Button>
+              </div>
+            ) : null}
+          </section>
+        </div>
+      </div>
+      {invoice.status === "issued" && canWrite ? (
+        <section className="invoice-action-panel invoice-action-panel--danger">
+          <div>
+            <h2>{t("billing.withdraw.action")}</h2>
+            <p>{t("billing.withdraw.help")}</p>
           </div>
-        )}
-        {invoice.status !== "draft" && documentsNeedRetry && canWrite ? (
-          <div className="invoice-documents__actions">
-            <Button loading={document.isPending} onClick={() => setConfirmDocumentRender(true)}>
-              {t("billing.documents.retry")}
-            </Button>
-          </div>
-        ) : null}
-      </section>
+          <Button
+            variant="destructive-outline"
+            disabled={payment.isPending}
+            onClick={() => setConfirmCancel(true)}
+          >
+            {t("billing.withdraw.action")}
+          </Button>
+        </section>
+      ) : null}
 
       <ConfirmDialog
         open={confirmDocumentRender}
@@ -527,143 +705,6 @@ export function InvoiceDetailPage() {
         onCancel={() => setConfirmDelete(false)}
         onConfirm={() => deleteDraft.mutate()}
       />
-
-      {invoice.status === "draft" && canWrite ? (
-        <section className="invoice-action-panel">
-          <div>
-            <h2>{t("billing.draftActions")}</h2>
-            <p>{t("billing.draftActionsHelp")}</p>
-          </div>
-          <div className="invoice-action-buttons">
-            <Button
-              loading={issue.isPending}
-              disabled={issue.isPending || !sellerContext.data || Boolean(reviewError)}
-              onClick={() => issue.mutate()}
-            >
-              {t("billing.issue")}
-            </Button>
-            <Button variant="destructive" onClick={() => setConfirmDelete(true)}>
-              {t("billing.delete.action")}
-            </Button>
-          </div>
-        </section>
-      ) : null}
-
-      {invoice.status === "issued" && canWrite ? (
-        <section className="invoice-action-panel invoice-action-panel--danger">
-          <div>
-            <h2>{t("billing.withdraw.action")}</h2>
-            <p>{t("billing.withdraw.help")}</p>
-          </div>
-          <Button variant="destructive" onClick={() => setConfirmCancel(true)}>
-            {t("billing.withdraw.action")}
-          </Button>
-        </section>
-      ) : null}
-
-      {invoice.status === "issued" || invoice.status === "partially_paid" ? (
-        <section className="invoice-action-panel" aria-labelledby="payment-title">
-          <div>
-            <span className="invoice-kicker">04 / PAYMENT</span>
-            <h2 id="payment-title">{t("billing.paymentTitle")}</h2>
-            <p>{t("billing.paymentDoesNotApply")}</p>
-          </div>
-          {payment.isError ? <Alert tone="error">{t("billing.paymentError")}</Alert> : null}
-          {canWrite ? (
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                payment.mutate();
-              }}
-              className="invoice-action-form"
-            >
-              <label className="native-field">
-                <span>{t("billing.bankReference")}</span>
-                <input
-                  value={bankReference}
-                  onChange={(event) => setBankReference(event.target.value)}
-                  required
-                />
-              </label>
-              <Button type="submit" loading={payment.isPending}>
-                {payment.isError ? t("billing.retryPayment") : t("billing.confirmPayment")}
-              </Button>
-            </form>
-          ) : (
-            <p>{t("billing.readOnly")}</p>
-          )}
-        </section>
-      ) : null}
-
-      {invoice.paymentSummary?.status === "paid" ? (
-        <section className="invoice-action-panel" aria-labelledby="application-title">
-          <div>
-            <span className="invoice-kicker">05 / APPLICATION</span>
-            <h2 id="application-title">{t("billing.applicationTitle")}</h2>
-            <p>
-              {state === "waiting_application"
-                ? t("billing.operatorDecision")
-                : t(`billing.states.${state}.body`)}
-            </p>
-          </div>
-          {application.isError ? <Alert tone="error">{t("billing.applicationError")}</Alert> : null}
-          {pendingLines.length > 0 && canWrite ? (
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                application.mutate();
-              }}
-              className="invoice-application-form"
-            >
-              {pendingLines
-                .filter(
-                  (line) =>
-                    (line.kind === "plan" || line.kind === "addon") &&
-                    line.activationPolicy === "manual",
-                )
-                .map((line) => (
-                  <label className="native-field" key={line.id}>
-                    <span>{t("billing.applyHow", { name: line.nameRu })}</span>
-                    <select
-                      value={decisions[line.id] ?? ""}
-                      onChange={(event) =>
-                        setDecisions((current) => ({
-                          ...current,
-                          [line.id]: event.target.value as "immediate" | "after_current",
-                        }))
-                      }
-                      required
-                    >
-                      <option value="" disabled>
-                        {t("billing.choosePolicy")}
-                      </option>
-                      <option value="immediate">{t("billing.policies.immediate")}</option>
-                      <option value="after_current">{t("billing.policies.after_current")}</option>
-                    </select>
-                  </label>
-                ))}
-              <label className="native-field">
-                <span>{t("billing.applicationReason")}</span>
-                <textarea
-                  value={reason}
-                  onChange={(event) => setReason(event.target.value)}
-                  required
-                  rows={3}
-                />
-              </label>
-              <Button
-                type="submit"
-                loading={application.isPending}
-                disabled={manualDecisionMissing || reason.trim().length === 0}
-              >
-                {t("billing.applySelected")}
-              </Button>
-            </form>
-          ) : pendingLines.length > 0 ? (
-            <p>{t("billing.readOnly")}</p>
-          ) : null}
-        </section>
-      ) : null}
     </section>
   );
 }

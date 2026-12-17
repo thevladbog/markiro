@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useParams } from "react-router";
+import { useLocation, useParams } from "react-router";
 
 import {
   LANDING_LEAD_DEFAULT_TOUCH_DAYS,
@@ -13,17 +13,16 @@ import {
 import {
   Alert,
   Button,
-  Card,
   ConfirmDialog,
   DatePicker,
-  DefinitionGrid,
   SectionHeader,
   Select,
   StatusChip,
   Textarea,
-  type DefinitionGridItem,
 } from "@markiro/ui";
 
+import { Facts, RecordHeader } from "../commerce/Registry.js";
+import { registryReturnTo } from "../commerce/registryReturnTo.js";
 import { usePlatformPrincipal } from "../../auth/PlatformAuthBoundary.js";
 import { PanelState } from "../../components/PanelState.js";
 import { useNavigationGuard } from "../../layout/NavigationGuard.js";
@@ -76,88 +75,62 @@ function CopyButton({ value, label }: { value: string; label: string }) {
 
 function LeadContacts({ lead, language }: { lead: LeadDetail; language: string }) {
   const { t } = useTranslation();
-  if (lead.anonymizedAt) {
-    return (
-      <Card title={t("leads.contacts.title")} titleAs="h2" className="leads-card">
-        <p className="leads-muted">
+  return (
+    <section className="lead-contacts">
+      <h2>{t("leads.contacts.title")}</h2>
+      {lead.anonymizedAt ? (
+        <p className="document-note">
           {t("leads.contacts.anonymized", { date: formatLeadDate(lead.anonymizedAt, language) })}
         </p>
-      </Card>
-    );
-  }
-  const items: DefinitionGridItem[] = [
-    {
-      id: "email",
-      term: t("leads.contacts.email"),
-      description: lead.email ? (
-        <span className="leads-contact">
-          <a href={`mailto:${lead.email}`}>{lead.email}</a>
-          <CopyButton value={lead.email} label={t("leads.contacts.copyEmail")} />
-        </span>
       ) : (
-        "—"
-      ),
-    },
-    { id: "name", term: t("leads.contacts.name"), description: lead.name ?? "—" },
-    {
-      id: "phone",
-      term: t("leads.contacts.phone"),
-      description: lead.phone ? (
-        <span className="leads-contact">
-          <span className="font-mono">{lead.phone}</span>
-          <CopyButton value={lead.phone} label={t("leads.contacts.copyPhone")} />
-        </span>
-      ) : (
-        "—"
-      ),
-    },
-  ];
-  return (
-    <Card title={t("leads.contacts.title")} titleAs="h2" className="leads-card">
-      <DefinitionGrid items={items} />
-    </Card>
+        <Facts
+          rows={[
+            [t("leads.contacts.name"), lead.name],
+            [
+              t("leads.contacts.email"),
+              lead.email && (
+                <span className="leads-contact">
+                  <a href={"mailto:" + lead.email}>{lead.email}</a>
+                  <CopyButton value={lead.email} label={t("leads.contacts.copyEmail")} />
+                </span>
+              ),
+            ],
+            [
+              t("leads.contacts.phone"),
+              lead.phone && (
+                <span className="leads-contact">
+                  <span className="font-mono">{lead.phone}</span>
+                  <CopyButton value={lead.phone} label={t("leads.contacts.copyPhone")} />
+                </span>
+              ),
+            ],
+          ]}
+        />
+      )}
+    </section>
   );
 }
 
 function LeadFacts({ lead, language }: { lead: LeadDetail; language: string }) {
   const { t } = useTranslation();
-  const items: DefinitionGridItem[] = [
-    {
-      id: "company",
-      term: t("leads.facts.company"),
-      description: lead.company ?? t("leads.noCompany"),
-    },
-    { id: "inn", term: t("leads.facts.inn"), description: lead.inn ?? "—", mono: true },
-    {
-      id: "productGroup",
-      term: t("leads.facts.productGroup"),
-      description: lead.productGroup ?? "—",
-    },
-    {
-      id: "lines",
-      term: t("leads.facts.lines"),
-      description: lead.linesBucket ? t(`leads.lines.${lead.linesBucket}`) : "—",
-    },
-    {
-      id: "tariff",
-      term: t("leads.facts.tariff"),
-      description: lead.tariffCode ?? "—",
-      mono: true,
-    },
-    { id: "source", term: t("leads.facts.source"), description: lead.firstSourcePath, mono: true },
-    { id: "utm", term: t("leads.facts.utm"), description: formatUtm(lead.firstUtm) ?? "—" },
-    { id: "referrer", term: t("leads.facts.referrer"), description: lead.firstReferrer ?? "—" },
-    { id: "locale", term: t("leads.facts.locale"), description: t(`leads.locale.${lead.locale}`) },
-    {
-      id: "createdAt",
-      term: t("leads.facts.createdAt"),
-      description: formatLeadDateTime(lead.createdAt, language),
-    },
-  ];
   return (
-    <Card title={t("leads.facts.title")} titleAs="h2" className="leads-card">
-      <DefinitionGrid items={items} />
-    </Card>
+    <section>
+      <h2>{t("leads.facts.title")}</h2>
+      <Facts
+        rows={[
+          [t("leads.facts.company"), lead.company ?? t("leads.noCompany")],
+          [t("leads.facts.inn"), lead.inn],
+          [t("leads.facts.productGroup"), lead.productGroup],
+          [t("leads.facts.lines"), lead.linesBucket ? t("leads.lines." + lead.linesBucket) : null],
+          [t("leads.facts.tariff"), lead.tariffCode],
+          [t("leads.facts.source"), lead.firstSourcePath],
+          [t("leads.facts.utm"), formatUtm(lead.firstUtm)],
+          [t("leads.facts.referrer"), lead.firstReferrer],
+          [t("leads.facts.locale"), t("leads.locale." + lead.locale)],
+          [t("leads.facts.createdAt"), formatLeadDateTime(lead.createdAt, language)],
+        ]}
+      />
+    </section>
   );
 }
 
@@ -248,80 +221,70 @@ function LeadWork({
   language: string;
 }) {
   const { t } = useTranslation();
-  const statusChip = (
-    <StatusChip
-      phase={LEAD_STATUS_TO_PHASE[lead.status]}
-      label={t(`leads.status.${lead.status}`)}
-    />
-  );
-  if (!canWrite) {
+  if (!canWrite)
     return (
-      <Card title={t("leads.work.title")} titleAs="h2" className="leads-card">
-        <DefinitionGrid
-          items={[
-            { id: "status", term: t("leads.work.status"), description: statusChip },
-            {
-              id: "nextTouch",
-              term: t("leads.work.nextTouch"),
-              description: lead.nextTouchAt ? formatLeadDate(lead.nextTouchAt, language) : "—",
-            },
-            { id: "note", term: t("leads.work.note"), description: lead.ownerNote ?? "—" },
-          ]}
-        />
-      </Card>
+      <Facts
+        rows={[
+          [
+            t("leads.work.nextTouch"),
+            lead.nextTouchAt ? formatLeadDate(lead.nextTouchAt, language) : null,
+          ],
+          [t("leads.work.note"), lead.ownerNote],
+        ]}
+      />
     );
-  }
   return (
-    <Card title={t("leads.work.title")} titleAs="h2" className="leads-card">
-      <div className="leads-work">
-        <div className="leads-inline-form">
-          <Select<LandingLeadStatus>
-            label={t("leads.work.status")}
-            value={lead.status}
-            disabled={busy}
-            options={LANDING_LEAD_STATUSES.map((value) => ({
-              value,
-              label: t(`leads.status.${value}`),
-            }))}
-            onValueChange={(value) => {
-              if (value === lead.status) return;
-              void run(
-                "update",
-                () => updateLead(lead.id, { status: value }),
-                "leads.notice.statusChanged",
-              );
-            }}
-          />
-          {statusChip}
-        </div>
-        {lead.anonymizedAt ? null : (
-          <div className="leads-contact-action">
-            <Button
-              disabled={busy}
-              onClick={() =>
-                void run("contacted", () => markLeadContacted(lead.id), "leads.notice.contacted")
-              }
-            >
-              {t("leads.work.contacted")}
-            </Button>
-            <span className="leads-muted">
-              {t("leads.work.contactedHint", { count: LANDING_LEAD_DEFAULT_TOUCH_DAYS })}
-            </span>
-          </div>
-        )}
-        <NextTouchForm key={lead.nextTouchAt ?? "none"} lead={lead} busy={busy} run={run} />
-        {/* The API refuses note edits after anonymization: a note may hold personal data. */}
-        {lead.anonymizedAt ? null : <NoteForm key={lead.id} lead={lead} busy={busy} run={run} />}
+    <div className="leads-work">
+      <div className="leads-inline-form">
+        <Select<LandingLeadStatus>
+          label={t("leads.work.status")}
+          value={lead.status}
+          disabled={busy}
+          options={LANDING_LEAD_STATUSES.map((value) => ({
+            value,
+            label: t(`leads.status.${value}`),
+          }))}
+          onValueChange={(value) => {
+            if (value === lead.status) return;
+            void run(
+              "update",
+              () => updateLead(lead.id, { status: value }),
+              "leads.notice.statusChanged",
+            );
+          }}
+        />
       </div>
-    </Card>
+      {lead.anonymizedAt ? null : (
+        <div className="leads-contact-action">
+          <Button
+            disabled={busy}
+            onClick={() =>
+              void run("contacted", () => markLeadContacted(lead.id), "leads.notice.contacted")
+            }
+          >
+            {t("leads.work.contacted")}
+          </Button>
+          <span className="leads-muted">
+            {t("leads.work.contactedHint", { count: LANDING_LEAD_DEFAULT_TOUCH_DAYS })}
+          </span>
+        </div>
+      )}
+      <NextTouchForm key={lead.nextTouchAt ?? "none"} lead={lead} busy={busy} run={run} />
+      {/* The API refuses note edits after anonymization: a note may hold personal data. */}
+      {lead.anonymizedAt ? null : <NoteForm key={lead.id} lead={lead} busy={busy} run={run} />}
+    </div>
   );
 }
 
 export function LeadPage() {
+  const { leadId = "" } = useParams();
+  return <LeadRecord key={leadId} leadId={leadId} />;
+}
+function LeadRecord({ leadId }: { leadId: string }) {
   const { t, i18n } = useTranslation();
   const principal = usePlatformPrincipal();
   const queryClient = useQueryClient();
-  const { leadId = "" } = useParams();
+  const returnTo = registryReturnTo("/leads", useLocation().state);
   const validId = platformLeadParamsSchema.safeParse({ id: leadId });
   const canRead = principal.capabilities.includes("leads.read");
   const canWrite = principal.capabilities.includes("leads.write");
@@ -388,23 +351,28 @@ export function LeadPage() {
   const busy = action.isPending;
 
   return (
-    <section className="leads-page lead-detail-page">
-      <SectionHeader
-        eyebrow="OPERATIONS / LEADS"
+    <section className="commerce-record lead-record">
+      <RecordHeader
         title={detail.company ?? t("leads.noCompany")}
-        description={t("leads.detail.description", {
+        subtitle={t("leads.detail.description", {
           date: formatLeadDateTime(detail.createdAt, language),
         })}
-        actionsLabel={t("leads.detail.actions")}
-        actions={<Link to="/leads">{t("leads.detail.back")}</Link>}
+        back={{ to: returnTo, label: t("leads.detail.back") }}
+        status={
+          <StatusChip
+            phase={LEAD_STATUS_TO_PHASE[detail.status]}
+            label={t("leads.status." + detail.status)}
+          />
+        }
       />
       {notice ? <Alert tone={notice.tone}>{t(notice.key)}</Alert> : null}
-      <div className="leads-grid">
-        <div className="leads-column">
-          <LeadWork lead={detail} canWrite={canWrite} busy={busy} run={run} language={language} />
-          <Card title={t("leads.journal.title")} titleAs="h2" className="leads-card">
-            <LeadJournal events={detail.events} />
-          </Card>
+      <div className="record-layout">
+        <aside className="record-side" aria-labelledby="lead-work-title">
+          <section className="record-task">
+            <span className="commerce-kicker">{t("leads.title")}</span>
+            <h2 id="lead-work-title">{t("leads.work.title")}</h2>
+            <LeadWork lead={detail} canWrite={canWrite} busy={busy} run={run} language={language} />
+          </section>
           <LeadTenantPanel
             lead={detail}
             canWrite={canWrite}
@@ -425,19 +393,20 @@ export function LeadPage() {
               )
             }
           />
-        </div>
-        <div className="leads-column">
+        </aside>
+        <div className="record-main">
           <LeadContacts lead={detail} language={language} />
           <LeadFacts lead={detail} language={language} />
+          <section>
+            <h2>{t("leads.journal.title")}</h2>
+            <LeadJournal events={detail.events} />
+          </section>
           {canWrite && !detail.anonymizedAt ? (
-            <Card
-              title={t("leads.anonymize.title")}
-              titleAs="h2"
-              className="leads-card leads-card--danger"
-            >
+            <section className="lead-privacy">
+              <h2>{t("leads.anonymize.title")}</h2>
               <p className="leads-muted">{t("leads.anonymize.hint")}</p>
               <Button
-                variant="destructive"
+                variant="destructive-outline"
                 disabled={busy}
                 onClick={() => {
                   // The dialog shows only its own error, not an earlier action's.
@@ -447,7 +416,7 @@ export function LeadPage() {
               >
                 {t("leads.anonymize.action")}
               </Button>
-            </Card>
+            </section>
           ) : null}
         </div>
       </div>

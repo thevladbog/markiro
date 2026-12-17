@@ -38,7 +38,8 @@ export interface ManifestPreview {
   notes: string[];
 }
 
-export type ManifestProblem = "too_large" | "not_jws" | "unreadable" | "wrong_product";
+export type ManifestProblem =
+  "too_large" | "not_jws" | "unreadable" | "wrong_product" | "read_error";
 
 export type ManifestReading =
   { ok: true; preview: ManifestPreview } | { ok: false; problem: ManifestProblem };
@@ -80,7 +81,13 @@ export function readManifestText(text: string): ManifestReading {
 
 export async function readManifestFile(file: Blob): Promise<ManifestReading> {
   if (file.size > MANIFEST_MAX_BYTES) return { ok: false, problem: "too_large" };
-  return readManifestText(await file.text());
+  let text: string;
+  try {
+    text = await file.text();
+  } catch {
+    return { ok: false, problem: "read_error" };
+  }
+  return readManifestText(text);
 }
 
 export type SelectionIssue =

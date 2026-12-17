@@ -1,7 +1,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useNavigate, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 
 import {
   LANDING_LEAD_REQUEST_KINDS,
@@ -11,7 +11,6 @@ import {
 import {
   Alert,
   Button,
-  Card,
   DatePicker,
   EmptyState,
   Input,
@@ -19,10 +18,10 @@ import {
   Select,
   Spinner,
   StatusChip,
-  Table,
   type TableColumn,
 } from "@markiro/ui";
 
+import { RegistryTable, RegistryPager } from "../commerce/Registry.js";
 import { usePlatformPrincipal } from "../../auth/PlatformAuthBoundary.js";
 import { leadKeys, listLeads, type LeadListItem } from "./api.js";
 import { formatLeadDate, formatLeadDateTime, LEAD_STATUS_TO_PHASE } from "./leadFormat.js";
@@ -34,7 +33,12 @@ export function LeadsPage() {
   const { t, i18n } = useTranslation();
   const principal = usePlatformPrincipal();
   const navigate = useNavigate();
+  const location = useLocation();
   const [params, setParams] = useSearchParams();
+  const state = { returnTo: "/leads" + location.search };
+  const [datesOpen, setDatesOpen] = useState(false);
+  const hasDates = params.has("from") || params.has("to");
+  const showDates = hasDates || datesOpen;
   const [text, setText] = useState(params.get("search") ?? "");
   const parsed = platformLeadListQuerySchema.safeParse({
     ...Object.fromEntries(
@@ -79,7 +83,9 @@ export function LeadsPage() {
   function change(key: (typeof FILTER_KEYS)[number], value: string) {
     setParams((previous) => {
       const next = new URLSearchParams(previous);
-      if (key !== "page") next.delete("page");
+      if (key !== "page" || text.trim() !== searchParam) next.delete("page");
+      if (text.trim()) next.set("search", text.trim());
+      else next.delete("search");
       if (value) next.set(key, value);
       else next.delete(key);
       return next;
@@ -99,22 +105,23 @@ export function LeadsPage() {
 
   const columns: TableColumn<LeadListItem>[] = [
     {
-      key: "company",
+      key: "number",
       title: t("leads.columns.company"),
-      wrap: true,
-      minWidth: 220,
       render: (lead) => (
-        <Link className="table-link" to={`/leads/${lead.id}`}>
-          <span>{lead.company ?? t("leads.noCompany")}</span>
+        <>
+          <Link to={`/leads/${lead.id}`} state={state}>
+            <span>{lead.company ?? t("leads.noCompany")}</span>
+          </Link>
           <small>
             {lead.anonymized ? t("leads.anonymizedShort") : (lead.email ?? "—")}
             {lead.inn ? ` · ${t("leads.innShort", { inn: lead.inn })}` : ""}
           </small>
-        </Link>
+        </>
       ),
     },
     {
       key: "lastEvent",
+      width: "19%",
       title: t("leads.columns.lastEvent"),
       render: (lead) =>
         lead.lastEvent ? (
@@ -128,12 +135,21 @@ export function LeadsPage() {
     },
     {
       key: "tariff",
+      width: 90,
       title: t("leads.columns.tariff"),
       mono: true,
       render: (lead) => lead.tariffCode ?? "—",
     },
     {
+      key: "nextTouch",
+      width: 166,
+      title: t("leads.columns.nextTouch"),
+      mono: true,
+      render: (lead) => (lead.nextTouchAt ? formatLeadDate(lead.nextTouchAt, language) : "—"),
+    },
+    {
       key: "status",
+      width: 171,
       title: t("leads.columns.status"),
       render: (lead) => (
         <StatusChip
@@ -142,86 +158,100 @@ export function LeadsPage() {
         />
       ),
     },
-    {
-      key: "nextTouch",
-      title: t("leads.columns.nextTouch"),
-      mono: true,
-      render: (lead) => (lead.nextTouchAt ? formatLeadDate(lead.nextTouchAt, language) : "—"),
-    },
   ];
   const pageCount = Math.max(1, Math.ceil((leads.data?.total ?? 0) / PAGE_SIZE));
 
   return (
-    <section className="leads-page">
-      <SectionHeader
-        eyebrow="OPERATIONS / LEADS"
-        title={t("leads.title")}
-        description={t("leads.description")}
-      />
+    <section className="registry-page leads-registry">
+      <SectionHeader title={t("leads.title")} description={t("leads.description")} />
       {!canRead ? (
         <Alert tone="error">{t("leads.forbidden")}</Alert>
       ) : (
         <>
           <form
-            className="leads-filters"
+            className="registry-period-filters"
             aria-label={t("leads.filters.label")}
             onSubmit={(event) => event.preventDefault()}
           >
-            <Input
-              label={t("leads.filters.search")}
-              value={text}
-              maxLength={200}
-              type="search"
-              onChange={(event) => setText(event.target.value)}
-            />
-            <Select
-              label={t("leads.filters.status")}
-              value={query.status ?? ""}
-              options={[
-                { value: "", label: t("leads.filters.allStatuses") },
-                ...LANDING_LEAD_STATUSES.map((value) => ({
-                  value,
-                  label: t(`leads.status.${value}`),
-                })),
-              ]}
-              onValueChange={(value) => change("status", value)}
-            />
-            <Select
-              label={t("leads.filters.kind")}
-              value={query.kind ?? ""}
-              options={[
-                { value: "", label: t("leads.filters.allKinds") },
-                ...LANDING_LEAD_REQUEST_KINDS.map((value) => ({
-                  value,
-                  label: t(`leads.eventKind.${value}`),
-                })),
-              ]}
-              onValueChange={(value) => change("kind", value)}
-            />
-            <DatePicker
-              {...calendar}
-              label={t("leads.filters.from")}
-              value={query.from ?? ""}
-              onValueChange={(value) => change("from", value ?? "")}
-            />
-            <DatePicker
-              {...calendar}
-              label={t("leads.filters.to")}
-              value={query.to ?? ""}
-              onValueChange={(value) => change("to", value ?? "")}
-            />
-            <Button
-              variant="secondary"
-              disabled={!filtered && !text}
-              onClick={() => {
-                setText("");
-                setParams({});
-              }}
-            >
-              {t("leads.filters.clear")}
-            </Button>
+            <div className="registry-filters">
+              <Input
+                label={t("leads.filters.search")}
+                value={text}
+                maxLength={200}
+                type="search"
+                onChange={(event) => setText(event.target.value)}
+              />
+              <Select
+                label={t("leads.filters.status")}
+                value={query.status ?? ""}
+                options={[
+                  { value: "", label: t("leads.filters.allStatuses") },
+                  ...LANDING_LEAD_STATUSES.map((value) => ({
+                    value,
+                    label: t(`leads.status.${value}`),
+                  })),
+                ]}
+                onValueChange={(value) => change("status", value)}
+              />
+              <Select
+                label={t("leads.filters.kind")}
+                value={query.kind ?? ""}
+                options={[
+                  { value: "", label: t("leads.filters.allKinds") },
+                  ...LANDING_LEAD_REQUEST_KINDS.map((value) => ({
+                    value,
+                    label: t(`leads.eventKind.${value}`),
+                  })),
+                ]}
+                onValueChange={(value) => change("kind", value)}
+              />
+              <Button
+                variant="secondary"
+                aria-expanded={showDates}
+                aria-controls="lead-dates"
+                onClick={() => {
+                  if (hasDates) {
+                    const next = new URLSearchParams(params);
+                    next.delete("from");
+                    next.delete("to");
+                    next.delete("page");
+                    setParams(next);
+                  }
+                  setDatesOpen(!showDates);
+                }}
+              >
+                {t(hasDates ? "offerWorkspace.clearDates" : "offerWorkspace.period")}
+              </Button>
+            </div>
+            <div className="registry-period-fields" hidden={!showDates} id="lead-dates">
+              <DatePicker
+                {...calendar}
+                label={t("leads.filters.from")}
+                value={query.from ?? ""}
+                onValueChange={(value) => change("from", value ?? "")}
+              />
+              <DatePicker
+                {...calendar}
+                label={t("leads.filters.to")}
+                value={query.to ?? ""}
+                onValueChange={(value) => change("to", value ?? "")}
+              />
+              <p className="offer-muted">{t("leads.filters.timezone")}</p>
+            </div>
+            {(filtered || text || params.size > 0) && (
+              <Button
+                variant="ghost"
+                size="compact"
+                onClick={() => {
+                  setDatesOpen(false);
+                  setText("");
+                  setParams({});
+                }}
+              >
+                {t("leads.filters.clear")}
+              </Button>
+            )}
           </form>
-          <p className="leads-muted">{t("leads.filters.timezone")}</p>
           {!parsed.success ? (
             <Alert tone="error">{t("leads.filters.invalid")}</Alert>
           ) : leads.isPending ? (
@@ -235,54 +265,31 @@ export function LeadsPage() {
                 {t("leads.retry")}
               </Button>
             </Alert>
-          ) : leads.data.items.length === 0 ? (
-            <Card padding={0}>
-              <EmptyState
-                title={t(filtered ? "leads.filteredEmpty.title" : "leads.empty.title")}
-                hint={t(filtered ? "leads.filteredEmpty.hint" : "leads.empty.hint")}
-              />
-            </Card>
           ) : (
-            <section
-              className="commerce-ledger"
-              aria-label={t("leads.registry")}
-              aria-busy={leads.isFetching}
-            >
-              <header className="commerce-ledger__header">
-                <h2>{t("leads.registry")}</h2>
-                <span className="commerce-ledger__count" aria-live="polite">
-                  {t("leads.count", { count: leads.data.total })}
-                </span>
-              </header>
-              <Table
-                scrollLabel={t("leads.tableRegion")}
-                rows={leads.data.items}
-                columns={columns}
-                empty={t("leads.empty.title")}
-                onRowClick={(lead) => void navigate(`/leads/${lead.id}`)}
+            <div className="registry-body" aria-busy={leads.isFetching}>
+              {leads.data.items.length ? (
+                <RegistryTable
+                  name={t("leads.registry")}
+                  scrollLabel={t("leads.tableRegion")}
+                  rows={leads.data.items}
+                  columns={columns}
+                  onRowClick={(lead) => void navigate("/leads/" + lead.id, { state })}
+                />
+              ) : (
+                <EmptyState
+                  title={t(filtered ? "leads.filteredEmpty.title" : "leads.empty.title")}
+                  hint={t(filtered ? "leads.filteredEmpty.hint" : "leads.empty.hint")}
+                />
+              )}
+              <RegistryPager
+                section="leads"
+                page={query.page}
+                pages={pageCount}
+                pending={leads.isPlaceholderData}
+                summary={t("leads.count", { count: leads.data.total })}
+                onChange={(n) => change("page", n === 1 ? "" : String(n))}
               />
-              {pageCount > 1 ? (
-                <nav className="leads-pagination" aria-label={t("leads.pagination.label")}>
-                  <Button
-                    variant="secondary"
-                    disabled={query.page <= 1}
-                    onClick={() => change("page", query.page > 2 ? String(query.page - 1) : "")}
-                  >
-                    {t("leads.pagination.previous")}
-                  </Button>
-                  <span aria-live="polite">
-                    {t("leads.pagination.page", { page: query.page, pageCount })}
-                  </span>
-                  <Button
-                    variant="secondary"
-                    disabled={query.page >= pageCount}
-                    onClick={() => change("page", String(query.page + 1))}
-                  >
-                    {t("leads.pagination.next")}
-                  </Button>
-                </nav>
-              ) : null}
-            </section>
+            </div>
           )}
         </>
       )}

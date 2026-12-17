@@ -69,6 +69,7 @@ export function MonthlyServiceTermsFields({
               ]}
             />
             <Input
+              className="catalog-form__full-width"
               label={t("catalog.monthlyService.includedMinutes")}
               inputMode="numeric"
               value={value.includedMinutes}

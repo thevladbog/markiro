@@ -62,10 +62,11 @@ describe("LegalProfileForm", () => {
     expect(
       screen.getByText("Настройте налоговую политику продавца перед публикацией."),
     ).toBeDefined();
-    await user.selectOptions(screen.getByLabelText("Тип плательщика"), "self_employed");
-    expect((screen.getByLabelText("Налоговая политика продавца") as HTMLSelectElement).value).toBe(
-      "unconfigured",
-    );
+    await user.click(screen.getByRole("combobox", { name: "Тип плательщика" }));
+    await user.click(screen.getByRole("option", { name: "Самозанятый" }));
+    expect(
+      screen.getByRole("combobox", { name: "Налоговая политика продавца" }).textContent,
+    ).toContain("Не настроена");
     cleanup();
     renderForm("tenant");
     expect(screen.queryByLabelText("Налоговая политика продавца")).toBeNull();
@@ -74,11 +75,13 @@ describe("LegalProfileForm", () => {
   it("saves an explicitly selected NPD policy with the seller profile", async () => {
     const save = renderForm("operator");
     const user = userEvent.setup();
-    await user.selectOptions(screen.getByLabelText("Тип плательщика"), "individual");
+    await user.click(screen.getByRole("combobox", { name: "Тип плательщика" }));
+    await user.click(screen.getByRole("option", { name: "Физическое лицо" }));
     await user.type(screen.getByLabelText("ФИО"), "Иванов Иван Иванович");
     await user.type(screen.getByLabelText("Краткое наименование"), "Иванов");
     await user.type(screen.getByLabelText("Адрес регистрации"), "Москва");
-    await user.selectOptions(screen.getByLabelText("Налоговая политика продавца"), "npd");
+    await user.click(screen.getByRole("combobox", { name: "Налоговая политика продавца" }));
+    await user.click(screen.getByRole("option", { name: "НПД — без НДС" }));
     await user.click(screen.getByLabelText("Реквизиты проверены по документам"));
     await user.click(screen.getByRole("button", { name: "Сохранить и подтвердить" }));
     await waitFor(() => expect(save).toHaveBeenCalledOnce());
@@ -92,9 +95,10 @@ describe("LegalProfileForm", () => {
     const save = renderForm("operator");
     const user = userEvent.setup();
 
-    await user.selectOptions(screen.getByLabelText("Тип плательщика"), "individual");
-    expect((screen.getByLabelText("Тип плательщика") as HTMLSelectElement).value).toBe(
-      "individual",
+    await user.click(screen.getByRole("combobox", { name: "Тип плательщика" }));
+    await user.click(screen.getByRole("option", { name: "Физическое лицо" }));
+    expect(screen.getByRole("combobox", { name: "Тип плательщика" }).textContent).toContain(
+      "Физическое лицо",
     );
     expect(screen.getByLabelText("ФИО")).toBeDefined();
     expect(screen.getByLabelText("Адрес регистрации")).toBeDefined();

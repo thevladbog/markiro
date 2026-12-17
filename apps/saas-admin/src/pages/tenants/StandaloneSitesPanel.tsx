@@ -1,8 +1,9 @@
+import { DetailTable, type DetailColumn } from "../../components/DetailTable.js";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
-import { Alert, Button, Card, StatusChip, Table, type TableColumn } from "@markiro/ui";
+import { Alert, Button, Card, StatusChip } from "@markiro/ui";
 import type { StandaloneSite } from "@markiro/platform-contracts";
 
 import { getStandaloneSites } from "./standalone-api.js";
@@ -23,7 +24,7 @@ export function StandaloneSitesPanel({ tenantId }: { tenantId: string }) {
   const [issuingFor, setIssuingFor] = useState<StandaloneSite | null>(null);
   const [registering, setRegistering] = useState(false);
   const now = new Date();
-  const columns: TableColumn<StandaloneSite>[] = [
+  const columns: DetailColumn<StandaloneSite>[] = [
     {
       key: "name",
       title: t("tenants.detail.standalone.columns.name"),
@@ -32,12 +33,14 @@ export function StandaloneSitesPanel({ tenantId }: { tenantId: string }) {
     {
       key: "host",
       title: t("tenants.detail.standalone.columns.host"),
+      width: 102,
       mono: true,
       render: (site) => site.hostId.slice(0, 8),
     },
     {
       key: "inn",
       title: t("tenants.detail.standalone.columns.inn"),
+      width: 130,
       mono: true,
       render: (site) => site.requestInn ?? t("tenants.detail.standalone.noValue"),
     },
@@ -50,6 +53,7 @@ export function StandaloneSitesPanel({ tenantId }: { tenantId: string }) {
     {
       key: "license",
       title: t("tenants.detail.standalone.columns.license"),
+      width: 208,
       wrap: true,
       render: (site) => {
         const phase = licensePhase(site, now);
@@ -71,6 +75,7 @@ export function StandaloneSitesPanel({ tenantId }: { tenantId: string }) {
     {
       key: "actions",
       title: t("tenants.detail.standalone.columns.actions"),
+      width: 158,
       render: (site) => (
         <span className="standalone-site-actions">
           <Button
@@ -136,7 +141,7 @@ export function StandaloneSitesPanel({ tenantId }: { tenantId: string }) {
                 })}
               </Alert>
             ))}
-          <Table
+          <DetailTable
             columns={columns}
             rows={query.data.sites}
             getRowKey={(site) => site.id}

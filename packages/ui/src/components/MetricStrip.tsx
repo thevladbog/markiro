@@ -21,22 +21,24 @@ export interface MetricStripProps {
 
 export function MetricStrip({ items, label, className, style }: MetricStripProps) {
   return (
-    <dl className={cn("mk-metric-strip", className)} aria-label={label} role="group" style={style}>
-      {items.map((item) => (
-        <div
-          className={cn(
-            "mk-metric-strip__item",
-            `mk-metric-strip__item--${item.tone ?? "neutral"}`,
-          )}
-          key={item.id}
-        >
-          <dt className="mk-metric-strip__label">{item.label}</dt>
-          <dd className="mk-metric-strip__value">
-            {item.value}
-            {item.hint ? <span className="mk-metric-strip__hint">{item.hint}</span> : null}
-          </dd>
-        </div>
-      ))}
-    </dl>
+    <div role="group" aria-label={label}>
+      <dl className={cn("mk-metric-strip", className)} style={style}>
+        {items.map((item) => (
+          <div
+            className={cn(
+              "mk-metric-strip__item",
+              `mk-metric-strip__item--${item.tone ?? "neutral"}`,
+            )}
+            key={item.id}
+          >
+            <dt className="mk-metric-strip__label">{item.label}</dt>
+            <dd className="mk-metric-strip__value">
+              {item.value}
+              {item.hint ? <span className="mk-metric-strip__hint">{item.hint}</span> : null}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </div>
   );
 }

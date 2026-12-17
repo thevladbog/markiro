@@ -1,291 +1,310 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useParams } from "react-router";
+import { Link, useLocation, useParams } from "react-router";
 import { Alert, Button, SectionHeader, Spinner, StatusChip } from "@markiro/ui";
-
+import type { BillingAct } from "@markiro/platform-contracts";
 import { usePlatformPrincipal } from "../../auth/PlatformAuthBoundary.js";
 import { getBillingRequest } from "../billing-requests/api.js";
 import { getInvoice } from "../billing/api.js";
+import { DocumentLine } from "../commerce/DocumentLine.js";
+import { Facts, RecordHeader } from "../commerce/Registry.js";
+import { useCommerceFormat } from "../commerce/format.js";
+import { registryReturnTo } from "../commerce/registryReturnTo.js";
 import { openDocumentInNewTab } from "../documents/openDocumentInNewTab.js";
 import { getBillingAct, getBillingActDocumentDownload } from "./api.js";
 import { BILLING_ACT_STATUS_TO_PHASE } from "./BillingActsPage.js";
 
 export function BillingActDetailPage() {
-  const { t, i18n } = useTranslation();
-  const principal = usePlatformPrincipal();
-  const { actId } = useParams();
-  const [downloadBlocked, setDownloadBlocked] = useState(false);
+  const { actId = "" } = useParams();
+  const { t } = useTranslation();
+  const canRead = usePlatformPrincipal().capabilities.includes("billing.read");
   const detail = useQuery({
     queryKey: ["platform", "billing", "acts", actId],
-    queryFn: () => getBillingAct(actId!),
-    enabled: Boolean(actId) && principal.capabilities.includes("billing.read"),
+    queryFn: () => getBillingAct(actId),
+    enabled: Boolean(actId) && canRead,
   });
-  const invoice = useQuery({
-    queryKey: ["platform", "invoices", detail.data?.invoiceId],
-    queryFn: () => getInvoice(detail.data!.invoiceId!),
-    enabled: Boolean(detail.data?.invoiceId),
-  });
-  const request = useQuery({
-    queryKey: ["platform", "billing", "requests", detail.data?.requestId],
-    queryFn: () => getBillingRequest(detail.data!.requestId!),
-    enabled: Boolean(detail.data?.requestId),
-  });
-  const downloadDocument = useMutation({
-    mutationFn: (documentId: string) => getBillingActDocumentDownload(actId!, documentId),
-  });
-
-  if (!principal.capabilities.includes("billing.read")) {
+  if (!canRead)
     return (
-      <section className="catalog-page">
-        <h1>{t("billingActs.detail.forbiddenTitle")}</h1>
+      <section className="registry-page">
+        <SectionHeader title={t("billingActs.detail.forbiddenTitle")} />
         <Alert tone="error">{t("billingActs.detail.forbiddenBody")}</Alert>
       </section>
     );
-  }
   if (detail.isPending) return <Spinner label={t("shell.routeLoading")} />;
-  if (detail.error || !detail.data) {
+  if (detail.error || detail.data.id !== actId)
     return (
-      <section className="catalog-page">
-        <h1>{t("billingActs.detail.title")}</h1>
-        <Alert tone="error">{t("billingActs.detail.loadError")}</Alert>
+      <section className="registry-page">
+        <SectionHeader title={t("billingActs.detail.title")} />
+        <Alert tone="error">
+          {t("billingActs.detail.loadError")}{" "}
+          <Button variant="secondary" onClick={() => void detail.refetch()}>
+            {t("offerWorkspace.retry")}
+          </Button>
+        </Alert>
       </section>
     );
-  }
+  return <ActRecord key={actId} act={detail.data} />;
+}
 
-  const act = detail.data;
-  const openDocument = (documentId: string) => {
-    setDownloadBlocked(false);
-    const opened = openDocumentInNewTab(() =>
-      downloadDocument.mutateAsync(documentId).then(({ url }) => url),
-    );
-    if (!opened) setDownloadBlocked(true);
-  };
+function ActRecord({ act }: { act: BillingAct }) {
+  const { t, i18n } = useTranslation();
+  const { date, time, money } = useCommerceFormat();
+  const timestamp = (value: string) =>
+    date(value) + " · " + time(value) + " " + t("agreements.deal.msk");
+  const location = useLocation();
+  const english = i18n.language.startsWith("en");
+  const invoiceQuery = useQuery({
+    queryKey: ["platform", "invoices", act.invoiceId],
+    queryFn: () => getInvoice(act.invoiceId ?? ""),
+    enabled: Boolean(act.invoiceId),
+  });
+  const requestQuery = useQuery({
+    queryKey: ["platform", "billing", "requests", act.requestId],
+    queryFn: () => getBillingRequest(act.requestId ?? ""),
+    enabled: Boolean(act.requestId),
+  });
+  const invoice =
+    !invoiceQuery.error &&
+    invoiceQuery.data?.id === act.invoiceId &&
+    invoiceQuery.data.tenantId === act.tenantId
+      ? invoiceQuery.data
+      : undefined;
+  const request =
+    !requestQuery.error &&
+    requestQuery.data?.id === act.requestId &&
+    requestQuery.data.tenantId === act.tenantId
+      ? requestQuery.data
+      : undefined;
+  const usage = act.serviceUsageSnapshot;
+  const totals = usage.reduce(
+    (sum, entry) => ({
+      actual: sum.actual + entry.actualMinutes,
+      allowance: sum.allowance + entry.allowanceMinutes,
+    }),
+    { actual: 0, allowance: 0 },
+  );
   return (
-    <section className="invoice-detail-page billing-act-detail">
-      <div className="invoice-detail-backline">
-        <Link to="/billing-acts">← {t("billingActs.backToRegistry")}</Link>
-      </div>
-      <SectionHeader
-        eyebrow="COMMERCE / ACTS / DETAIL"
+    <section className="commerce-record act-record">
+      <RecordHeader
         title={act.number}
-        description={t("billingActs.detail.description")}
-        actionsLabel={t("billingActs.actions")}
-        actions={
-          <div className="billing-request-actions">
-            <StatusChip
-              phase={BILLING_ACT_STATUS_TO_PHASE[act.status]}
-              label={t(`billingActs.status.${act.status}`)}
-            />
-            {act.requestId ? (
-              <Link to={`/billing-requests/${act.requestId}`}>
-                {request.data?.number ?? t("billingActs.detail.openRequest")}
-              </Link>
-            ) : null}
-          </div>
+        back={{
+          to: registryReturnTo("/billing-acts", location.state),
+          label: t("billingActs.backToRegistry"),
+        }}
+        subtitle={
+          <Link to={"/tenants/" + act.tenantId}>
+            {invoice?.tenantName ?? request?.tenantName ?? t("billingActs.detail.openTenant")}
+          </Link>
+        }
+        status={
+          <StatusChip
+            phase={BILLING_ACT_STATUS_TO_PHASE[act.status]}
+            label={t("billingActs.status." + act.status)}
+          />
         }
       />
-      <p className="invoice-tenant-link">
-        <span>{t("billingActs.fields.tenant")}</span>
-        <Link to={`/tenants/${act.tenantId}`}>
-          {invoice.data?.tenantName ?? t("billingActs.detail.openTenant")}
-        </Link>
-      </p>
-      {act.invoiceId ? (
-        <p className="invoice-tenant-link">
-          <span>{t("billingActs.fields.invoice")}</span>
-          <Link to={`/invoices/${act.invoiceId}`}>
-            {invoice.data?.number ?? t("billingActs.detail.openInvoice")}
-          </Link>
-        </p>
-      ) : null}
-
-      <div className="invoice-summary-grid">
-        <article className="invoice-hero" data-state={act.status}>
-          <span className="invoice-kicker">01 / CLOSING DOCUMENT</span>
-          <h2>{t(`billingActs.detail.state.${act.status}.title`)}</h2>
-          <p>{t(`billingActs.detail.state.${act.status}.body`)}</p>
-        </article>
-        <dl className="invoice-facts">
-          <div>
-            <dt>{t("billingActs.fields.periodStart")}</dt>
-            <dd>{formatCivilDate(act.periodStart, i18n.language)}</dd>
-          </div>
-          <div>
-            <dt>{t("billingActs.fields.periodEnd")}</dt>
-            <dd>{formatCivilDate(act.periodEnd, i18n.language)}</dd>
-          </div>
-          <div>
-            <dt>{t("billingActs.detail.issuedAt")}</dt>
-            <dd>{formatDate(act.issuedAt, i18n.language)}</dd>
-          </div>
-          <div>
-            <dt>{t("billingActs.preview.total")}</dt>
-            <dd className="mono">
-              {invoice.data ? formatMoney(invoice.data.total, i18n.language) : "—"}
-            </dd>
-          </div>
-        </dl>
-      </div>
-
-      {act.invoiceId && invoice.isPending ? (
-        <Spinner label={t("billingActs.source.loadingDetail")} />
-      ) : null}
-      {act.invoiceId && invoice.error ? (
-        <Alert tone="error">{t("billingActs.detail.invoiceLoadError")}</Alert>
-      ) : null}
-      {invoice.data ? (
-        <section className="invoice-panel" aria-labelledby="billing-act-lines-title">
-          <header>
-            <div>
-              <span className="invoice-kicker">02 / LINES</span>
-              <h2 id="billing-act-lines-title">{t("billingActs.detail.linesTitle")}</h2>
-              <p>{t("billingActs.detail.linesDescription")}</p>
-            </div>
-          </header>
-          <div className="invoice-table-scroll" tabIndex={0}>
-            <table className="invoice-lines-table">
-              <thead>
-                <tr>
-                  <th>{t("billing.position")}</th>
-                  <th>{t("billing.item")}</th>
-                  <th>{t("documents.columns.quantity")}</th>
-                  <th>{t("billing.total")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {invoice.data.lines.map((line) => (
-                  <tr key={line.id}>
-                    <td className="mono">{String(line.position).padStart(2, "0")}</td>
-                    <td>
-                      <strong>{line.nameRu}</strong>
-                      {line.descriptionRu ? <small>{line.descriptionRu}</small> : null}
-                    </td>
-                    <td>
-                      {line.quantity} {line.unit}
-                    </td>
-                    <td className="mono">{formatMoney(line.lineTotal, i18n.language)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      ) : null}
-
-      {act.serviceUsageSnapshot.length ? (
-        <section className="invoice-panel" aria-labelledby="billing-act-service-usage-title">
-          <header>
-            <div>
-              <span className="invoice-kicker">03 / SERVICE WORK</span>
-              <h2 id="billing-act-service-usage-title">
-                {t("billingActs.detail.serviceUsageTitle")}
-              </h2>
-              <p>{t("billingActs.detail.serviceUsageDescription")}</p>
-            </div>
-          </header>
-          <div className="invoice-table-scroll" tabIndex={0}>
-            <table className="invoice-lines-table">
-              <thead>
-                <tr>
-                  <th>{t("billing.position")}</th>
-                  <th>{t("billingActs.serviceUsage.work")}</th>
-                  <th>{t("billingActs.serviceUsage.performedAt")}</th>
-                  <th>{t("billingActs.serviceUsage.actual")}</th>
-                  <th>{t("billingActs.serviceUsage.allowance")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {act.serviceUsageSnapshot.map((entry) => (
-                  <tr key={entry.entryId}>
-                    <td className="mono">{String(entry.sequence).padStart(2, "0")}</td>
-                    <td>
-                      <strong>{entry.workReference}</strong>
-                      <small>{entry.description}</small>
-                    </td>
-                    <td>{formatDate(entry.performedAt, i18n.language)}</td>
-                    <td className="mono">
-                      {entry.actualMinutes} {t("billingActs.serviceUsage.minutesShort")}
-                    </td>
-                    <td className="mono">
-                      {entry.allowanceMinutes} {t("billingActs.serviceUsage.minutesShort")}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      ) : null}
-
-      <section
-        className="invoice-panel invoice-documents"
-        aria-labelledby="billing-act-document-title"
-      >
-        <header>
-          <div>
-            <span className="invoice-kicker">04 / DOCUMENT</span>
-            <h2 id="billing-act-document-title">{t("billingActs.detail.documentTitle")}</h2>
-            <p>{t("billingActs.detail.documentDescription")}</p>
-          </div>
-        </header>
-        {downloadDocument.isError || downloadBlocked ? (
-          <Alert tone="error">
-            {downloadBlocked
-              ? t("billingActs.detail.popupBlocked")
-              : t("billingActs.detail.downloadError")}
-          </Alert>
-        ) : null}
-        {act.document ? (
-          <div className="invoice-documents__list">
-            <section className="invoice-documents__revision">
-              <h3>{t("billingActs.detail.revision", { revision: act.document.revision })}</h3>
-              <div className="invoice-documents__row">
-                <div>
-                  <strong>PDF</strong>
-                  <span>{t(`billingActs.detail.documentState.${act.document.state}`)}</span>
-                  <small>{t(`billingActs.print.variant.${act.document.printVariant}`)}</small>
-                </div>
-                {act.document.state === "ready" ? (
-                  <Button
-                    variant="secondary"
-                    loading={downloadDocument.isPending}
-                    onClick={() => openDocument(act.document!.id)}
-                  >
-                    {t("billingActs.detail.downloadPdf")}
-                  </Button>
-                ) : null}
-              </div>
+      <div className="record-layout">
+        <ActPrintForm act={act} />
+        <div className="record-main">
+          <section>
+            <h2>{t("billingActs.detail.summary")}</h2>
+            <Facts
+              rows={[
+                [
+                  t("billingActs.registry.period"),
+                  date(act.periodStart) + " – " + date(act.periodEnd),
+                ],
+                [
+                  t("billingActs.fields.invoiceSource"),
+                  invoice ? (
+                    <Link to={"/invoices/" + invoice.id}>{invoice.number}</Link>
+                  ) : act.invoiceId ? (
+                    "—"
+                  ) : (
+                    t("billingActs.registry.withoutInvoice")
+                  ),
+                ],
+                ...(act.requestId
+                  ? ([
+                      [
+                        t("billingActs.fields.request"),
+                        request ? (
+                          <Link to={"/billing-requests/" + request.id}>{request.number}</Link>
+                        ) : (
+                          "—"
+                        ),
+                      ],
+                    ] as const)
+                  : []),
+                [t("offerWorkspace.createdAt"), timestamp(act.createdAt)],
+                ...(act.issuedAt
+                  ? ([[t("billingActs.detail.issuedAt"), timestamp(act.issuedAt)]] as const)
+                  : []),
+                ...(act.cancelledAt
+                  ? ([[t("billingActs.detail.cancelledAt"), timestamp(act.cancelledAt)]] as const)
+                  : []),
+                ...(invoice
+                  ? ([
+                      [t("commerce.vat"), money(invoice.vatTotal)],
+                      [t("billingActs.registry.invoiceTotal"), money(invoice.total)],
+                    ] as const)
+                  : []),
+              ]}
+            />
+          </section>
+          {act.invoiceId && invoiceQuery.isPending && (
+            <Spinner label={t("billingActs.source.loadingDetail")} />
+          )}
+          {act.invoiceId && !invoiceQuery.isPending && !invoice && (
+            <Alert tone="error">
+              <span>{t("billingActs.detail.invoiceLoadError")}</span>{" "}
+              <Button
+                variant="ghost"
+                loading={invoiceQuery.isFetching}
+                onClick={() => void invoiceQuery.refetch()}
+              >
+                {t("offerWorkspace.retry")}
+              </Button>
+            </Alert>
+          )}
+          {act.requestId && !requestQuery.isPending && !request && (
+            <Alert tone="warn">
+              {t("billingActs.detail.requestLoadError")}{" "}
+              <Button
+                variant="ghost"
+                loading={requestQuery.isFetching}
+                onClick={() => void requestQuery.refetch()}
+              >
+                {t("offerWorkspace.retry")}
+              </Button>
+            </Alert>
+          )}
+          {invoice && (
+            <section aria-labelledby="act-lines">
+              <h2 id="act-lines">{t("billingActs.detail.linesTitle")}</h2>
+              <p className="document-note">{t("billingActs.detail.linesDescription")}</p>
+              <ol className="document-lines">
+                {invoice.lines.map((line) => {
+                  const name = english
+                    ? (line.commercialTerms?.documentNameEn ?? line.nameEn)
+                    : (line.commercialTerms?.documentNameRu ?? line.nameRu);
+                  const description = english
+                    ? (line.descriptionEn ?? line.descriptionRu)
+                    : line.descriptionRu;
+                  const unit = line.commercialTerms?.billingPeriod
+                    ? t("catalog.units." + line.commercialTerms.billingPeriod)
+                    : line.unit;
+                  return (
+                    <DocumentLine
+                      key={line.id}
+                      position={line.position}
+                      name={name}
+                      amount={money(line.lineTotal)}
+                    >
+                      {description && <p>{description}</p>}
+                      <span>
+                        {line.quantity} {unit}
+                      </span>
+                    </DocumentLine>
+                  );
+                })}
+              </ol>
             </section>
-          </div>
-        ) : (
-          <p className="invoice-documents__draft-note">
-            {t("billingActs.detail.documentUnavailable")}
-          </p>
-        )}
-      </section>
+          )}
+          {usage.length > 0 && (
+            <section aria-labelledby="act-usage">
+              <h2 id="act-usage">{t("billingActs.detail.serviceUsageTitle")}</h2>
+              <p className="document-note">{t("billingActs.detail.serviceUsageDescription")}</p>
+              <ol className="document-lines">
+                {usage.map((entry) => (
+                  <DocumentLine
+                    key={entry.entryId}
+                    position={entry.sequence}
+                    name={entry.workReference}
+                  >
+                    <p>{entry.description}</p>
+                    <span>
+                      {entry.kind === "correction" && t("billingActs.detail.correction") + " · "}
+                      <time dateTime={entry.performedAt}>{timestamp(entry.performedAt)}</time>
+                    </span>
+                    <span>
+                      {t("billingActs.serviceUsage.entryMinutes", {
+                        actual: entry.actualMinutes,
+                        allowance: entry.allowanceMinutes,
+                      })}
+                    </span>
+                  </DocumentLine>
+                ))}
+              </ol>
+              {usage.length > 1 && (
+                <p className="work-total">{t("billingActs.detail.workTotal", totals)}</p>
+              )}
+            </section>
+          )}
+        </div>
+      </div>
     </section>
   );
 }
 
-function formatMoney(value: string, locale: string): string {
-  return new Intl.NumberFormat(locale, {
-    style: "currency",
-    currency: "RUB",
-    minimumFractionDigits: 2,
-  }).format(Number(value));
-}
-
-function formatCivilDate(value: string, locale: string): string {
-  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }).format(
-    new Date(`${value}T00:00:00Z`),
+function ActPrintForm({ act }: { act: BillingAct }) {
+  const { t } = useTranslation();
+  const [downloadBlocked, setDownloadBlocked] = useState(false);
+  const download = useMutation({
+    mutationFn: (documentId: string) => getBillingActDocumentDownload(act.id, documentId),
+  });
+  const document = act.document;
+  const openDocument = (id: string) => {
+    const opened = openDocumentInNewTab(() => download.mutateAsync(id).then(({ url }) => url));
+    setDownloadBlocked(!opened);
+  };
+  return (
+    <aside className="record-side" aria-labelledby="act-document">
+      <section className="record-task">
+        <span className="commerce-kicker">{t("commerce.recordState")}</span>
+        <h2>{t("billingActs.detail.state." + act.status + ".title")}</h2>
+        <p>{t("billingActs.detail.state." + act.status + ".body")}</p>
+        <h3 id="act-document">{t("billingActs.detail.documentTitle")}</h3>
+        {document ? (
+          <>
+            <div className="act-document">
+              <strong>
+                PDF · {t("billingActs.detail.revision", { revision: document.revision })}
+              </strong>
+              <span>{t("billingActs.print.variant." + document.printVariant)}</span>
+              <span>{t("billingActs.detail.documentState." + document.state)}</span>
+            </div>
+            {document.state === "ready" && (
+              <>
+                <Button
+                  variant={act.status === "cancelled" ? "secondary" : "primary"}
+                  disabled={download.isPending}
+                  loading={download.isPending}
+                  onClick={() => openDocument(document.id)}
+                >
+                  {t("billingActs.detail.downloadPdf")}
+                </Button>
+                <details className="commerce-more">
+                  <summary>SHA-256</summary>
+                  <code>{document.sha256}</code>
+                </details>
+              </>
+            )}
+          </>
+        ) : (
+          <p>{t("billingActs.detail.documentUnavailable")}</p>
+        )}
+        {(download.isError || downloadBlocked) && (
+          <Alert tone="error">
+            {t(
+              downloadBlocked
+                ? "billingActs.detail.popupBlocked"
+                : "billingActs.detail.downloadError",
+            )}
+          </Alert>
+        )}
+      </section>
+    </aside>
   );
-}
-
-function formatDate(value: string | null, locale: string): string {
-  return value
-    ? new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(
-        new Date(value),
-      )
-    : "—";
 }

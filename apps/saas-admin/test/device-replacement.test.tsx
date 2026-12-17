@@ -121,6 +121,7 @@ async function fill() {
   await user.type(screen.getByLabelText("Future device name"), "Future device");
   await user.click(screen.getByRole("combobox", { name: "Future device kind" }));
   await user.click(screen.getByRole("option", { name: "Handheld" }));
+  expect(screen.getByLabelText("Reason")).toBeInstanceOf(HTMLTextAreaElement);
   await user.type(screen.getByLabelText("Reason"), "Private support reason");
 }
 async function inspect() {

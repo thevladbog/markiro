@@ -9,6 +9,7 @@ import {
   HeightRule,
   ImageRun,
   LevelFormat,
+  PageBreak,
   PageNumber,
   Paragraph,
   Packer,
@@ -294,7 +295,13 @@ export async function renderLegalDocxBilingual(
         ]),
     ...(input.showMetadata === false ? [] : [createMetadataTable(input, operator)]),
     ...source.sections.flatMap((section, index) =>
-      renderBilingualSection(section, index, input.locale, assets),
+      renderBilingualSection(
+        section,
+        index,
+        input.locale,
+        assets,
+        source.sections[index + 1]?.startsPage === true,
+      ),
     ),
   ]);
 }
@@ -304,6 +311,7 @@ function renderBilingualSection(
   index: number,
   locale: LegalLocale,
   _assets: LegalDocxAssets,
+  breakFollows: boolean,
 ): readonly FileChild[] {
   for (const block of section.ru.blocks) {
     if (block.kind === "step") {
@@ -315,13 +323,17 @@ function renderBilingualSection(
 
   const width = section.bilingual ? BILINGUAL_COLUMN_WIDTH : CONTENT_WIDTH;
 
-  const column = (heading: string, blocks: readonly LegalBlock[]): readonly FileChild[] => [
+  const column = (
+    heading: string,
+    blocks: readonly LegalBlock[],
+    language: LegalLocale = locale,
+  ): readonly FileChild[] => [
     new Paragraph({
       heading: HeadingLevel.HEADING_1,
       children: [new TextRun(heading)],
     }),
     ...blocks.flatMap((block, blockIndex) =>
-      renderBlock(block, locale, blocks[blockIndex + 1]?.kind === "table", width),
+      renderBlock(block, language, blocks[blockIndex + 1]?.kind === "table", width),
     ),
   ];
 
@@ -337,16 +349,16 @@ function renderBilingualSection(
     ? [
         cell(column(section.ru.heading, section.ru.blocks), BILINGUAL_COLUMN_WIDTH),
         cell([new Paragraph({ children: [] })], BILINGUAL_GUTTER),
-        cell(column(section.en.heading, section.en.blocks), BILINGUAL_COLUMN_WIDTH),
+        cell(column(section.en.heading, section.en.blocks, "en"), BILINGUAL_COLUMN_WIDTH),
       ]
     : [cell(column(section.ru.heading, section.ru.blocks), CONTENT_WIDTH)];
 
   return [
-    // pageBreakBefore on a paragraph inside a table cell does not break the
-    // page, so a part that must start its own page gets an empty paragraph
-    // ahead of the section table. The leading section already starts a page.
+    // A real page break also separates the adjacent tables. In Writer,
+    // pageBreakBefore on an empty paragraph can produce an extra blank
+    // sheet after a full-height bilingual row.
     ...(index > 0 && section.startsPage === true
-      ? [new Paragraph({ pageBreakBefore: true, spacing: { before: 0, after: 0 }, children: [] })]
+      ? [new Paragraph({ spacing: { before: 0, after: 0 }, children: [new PageBreak()] })]
       : []),
     new Table({
       width: { size: CONTENT_WIDTH, type: WidthType.DXA },
@@ -364,8 +376,9 @@ function renderBilingualSection(
       },
       rows: [new TableRow({ children: cells })],
     }),
-    // Word merges tables that touch, so consecutive sections need a spacer.
-    new Paragraph({ spacing: { before: 0, after: 120 }, children: [] }),
+    // The next page-break paragraph already separates the two tables.
+    // A second spacer can spill onto an otherwise empty page in Writer.
+    ...(breakFollows ? [] : [new Paragraph({ spacing: { before: 0, after: 120 }, children: [] })]),
   ];
 }
 
