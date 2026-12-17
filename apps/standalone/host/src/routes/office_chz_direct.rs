@@ -408,6 +408,32 @@ pub async fn reserve(
     if source.digest().map_err(ApiError::internal)? != request.digest {
         return Err(invalid("source changed after review"));
     }
+    // Protocol 9 always signs the frozen shift date. The legacy source URL has
+    // no contour, so enforce this on the first write that identifies it, before
+    // allowing an office to POST externally. An explicit date remains editable.
+    if request.kind == Kind::Introduction && request.production_date.is_none() {
+        let overridden: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM chz_direct_attempts
+             WHERE source_kind='shift' AND source_id=? AND environment=?
+               AND participant_inn=? AND product_group=? AND document_kind='UTILISATION'
+               AND status IN ('CHECKED_OK','ACCEPTED','SUCCESS')
+               AND reported_production_date<>?)",
+        )
+        .bind(request.source_id.to_string())
+        .bind(request.environment.as_str())
+        .bind(&source.inn)
+        .bind(&source.group)
+        .bind(&source.production_date)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(ApiError::internal)?;
+        if overridden {
+            return Err(ApiError::conflict(
+                "chz_production_date_required",
+                "update the office and review the reported production date",
+            ));
+        }
+    }
     let conflict: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM chz_direct_attempts
            WHERE environment=? AND participant_inn=? AND source_kind=? AND source_id=?

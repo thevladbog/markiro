@@ -846,6 +846,10 @@ export const chzProductionSchema = z.strictObject({
 });
 export type ChzProduction = z.infer<typeof chzProductionSchema>;
 
+// A newer host can add fields. Only known attributes may enter an office draft.
+export const chzCertificateResponseSchema = z.object(chzCertificateSchema.shape);
+export const chzProductionResponseSchema = z.object(chzProductionSchema.shape);
+
 export function productionValues(defaults?: ChzProduction | null) {
   const values: Partial<Record<keyof ChzProduction, string>> = {};
   for (const key of chzProductionSchema.keyof().options) {
@@ -896,8 +900,8 @@ export const officeProductSchema = z.object({
   defaultPalletTemplateId: z.uuid().nullable(),
   defaultPalletSheetId: z.uuid().nullable().default(null),
   egaisCode: z.string().nullable().default(null),
-  chzCertificate: chzCertificateSchema.nullable().optional(),
-  chzProduction: chzProductionSchema.nullable().optional(),
+  chzCertificate: chzCertificateResponseSchema.nullable().optional(),
+  chzProduction: chzProductionResponseSchema.nullable().optional(),
   defaultCounterpartyId: z.uuid().nullable().default(null),
   photoChecksum: sha256HexSchema.nullable().default(null),
   /** The wizard's demo product (spec 2026-10-21): read-only, sent only when true. */

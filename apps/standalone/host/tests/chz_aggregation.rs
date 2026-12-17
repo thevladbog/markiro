@@ -1045,6 +1045,39 @@ async fn suz_failed_application_is_rejected_and_allows_a_new_attempt() {
 }
 
 #[tokio::test]
+async fn legacy_introduction_cannot_lose_an_accepted_production_date_override() {
+    let a = admin().await;
+    let (path, report) = accepted_application(&a).await;
+    assert_post(
+        &a,
+        &path,
+        json!({"state":"observed","status":"SUCCESS","errors":[]}),
+        StatusCode::OK,
+    )
+    .await;
+    let route = "/v1/office/chz-direct";
+    let mut entry = json!({
+        "id":Uuid::new_v4(), "environment":"sandbox", "sourceKind":"shift",
+        "sourceId":report["sourceId"], "kind":"introduction", "count":1,
+        "digest":report["digest"], "payloadDigest":"b".repeat(64)
+    });
+    let error = assert_post(&a, route, entry.clone(), StatusCode::CONFLICT).await;
+    assert_eq!(
+        error["error"]["details"]["constraint"],
+        "chz_production_date_required"
+    );
+
+    // An override in the sandbox cannot block an old office in production.
+    entry["environment"] = json!("production");
+    assert_post(&a, route, entry.clone(), StatusCode::OK).await;
+    entry["environment"] = json!("sandbox");
+    entry["id"] = json!(Uuid::new_v4());
+    entry["productionDate"] = report["productionDate"].clone();
+    let saved = assert_post(&a, route, entry, StatusCode::OK).await;
+    assert_eq!(saved["productionDate"], report["productionDate"]);
+}
+
+#[tokio::test]
 async fn late_failure_cannot_release_a_successfully_processed_application() {
     let admin = admin().await;
     let (path, mut payload) = accepted_application(&admin).await;

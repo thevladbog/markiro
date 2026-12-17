@@ -1922,6 +1922,27 @@ describe("catalog shapes", () => {
     expect(bootstrapRequestSchema.safeParse({ ...request, templates: null }).success).toBe(false);
   });
 
+  it("ignores future CHZ attributes in product responses but refuses to write them", () => {
+    const product = officeProductSchema.parse(fixture("office-product.json"));
+    const create = productCreateSchema.parse(fixture("product-create.json"));
+    const update = productUpdateSchema.parse(fixture("product-update.json"));
+    const certificate = { kind: "CONFORMITY_DECLARATION", number: "D-1", date: "2024-02-29" };
+    const production = { tnved: "0401201100" };
+    const fields = {
+      chzCertificate: { ...certificate, futureField: true },
+      chzProduction: { ...production, futureField: 1 },
+    };
+    expect(officeProductSchema.parse({ ...product, ...fields })).toEqual({
+      ...product,
+      chzCertificate: certificate,
+      chzProduction: production,
+    });
+    for (const [field, value] of Object.entries(fields)) {
+      expect(productCreateSchema.safeParse({ ...create, [field]: value }).success).toBe(false);
+      expect(productUpdateSchema.safeParse({ ...update, [field]: value }).success).toBe(false);
+    }
+  });
+
   it("read a draft product, and refuse an unknown status, a count that is no whole number or an id that is no UUID", () => {
     const product = officeProductSchema.parse(fixture("office-product.json"));
     // Before it has a group and both capacities a product is a draft, and all of them are blank.

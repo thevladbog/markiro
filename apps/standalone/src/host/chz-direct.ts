@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { chzCertificateSchema, chzProductionSchema } from "./protocol.js";
+import { chzCertificateResponseSchema, chzProductionResponseSchema } from "./protocol.js";
 
 import { chzCommand, chzEnvironmentSchema, type ChzConnection } from "./chz-aggregation.js";
 import type { ChzOrderConnection } from "./chz-documents.js";
@@ -13,8 +13,8 @@ export const chzDirectPreview = z.object({
   group: z.string(),
   groupName: z.string().optional(),
   flow: z.enum(["automatic", "separate", "external_application"]).optional(),
-  certificate: chzCertificateSchema.optional(),
-  defaults: chzProductionSchema.optional(),
+  certificate: chzCertificateResponseSchema.optional(),
+  defaults: chzProductionResponseSchema.optional(),
   shelfLifeDays: z.number().int().positive().optional(),
   documents: z
     .array(
