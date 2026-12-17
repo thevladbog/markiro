@@ -34,10 +34,10 @@ class HostHeartbeat(
             db.recovery.work {
                 monitor.heartbeat(api(), config, beforeRestore = { hello ->
                     if (db.recovery.observeHostDataset(hello.hostId, hello.datasetEpoch)) throw RecoveryBlocked()
+                    hello.restoreEpoch?.let { PreprintedLabels.observeEpoch(db, it) }
                 }) { blocks.registerKnown() }.onSuccess { observation ->
                     if (observation.restored) {
                         meta.remove(MetaStore.BOX_REGISTRY_UNTIL)
-                        db.recovery.commit { db.metaDao().removePrefix("preprinted:cache:") }
                         runCatching { restoreStock() }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
                     }
                     meta.put(MetaStore.HOST_PROTOCOL, observation.protocol.toString())

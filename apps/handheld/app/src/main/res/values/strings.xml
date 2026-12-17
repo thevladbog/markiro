@@ -1122,6 +1122,9 @@
     <string name="pool_mismatch">Этикетка не подходит. Проверьте владельца, вид упаковки и смену.</string>
     <string name="pool_offline">Нет связи. Считайте выделенную этому ТСД этикетку или восстановите связь.</string>
     <string name="pool_unavailable">Не удалось проверить этикетку. Повторите сканирование.</string>
+    <string name="pool_retry_label">Считайте ту же этикетку повторно.</string>
+    <string name="pool_retry_code">Нет подтверждения. Восстановите связь и снова считайте …%1$s.</string>
+    <string name="pool_restored">Хост восстановлен. Снова считайте …%1$s для проверки.</string>
     <string name="pool_wrong">Сейчас нужен другой код.</string>
     <string name="pool_duplicate">Эта этикетка уже считана.</string>
     <string name="pool_closed_box">Короб закрыт без печати</string>

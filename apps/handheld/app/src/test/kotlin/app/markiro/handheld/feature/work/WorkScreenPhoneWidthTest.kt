@@ -96,6 +96,26 @@ class WorkScreenPhoneWidthTest {
     }
 
     @Test
+    @Config(qualifiers = "ru-w320dp-h520dp-mdpi")
+    fun preprintedConfirmationUsesTheFrozenCountAndTheViewModelCallbacks() {
+        val shift = app.markiro.handheld.core.host.HostFactsFixtures.shift().copy(
+            ssccPool = app.markiro.handheld.core.network.host.SsccPoolDto("general", "MB"),
+            palletsEnabled = false, palletBoxCapacity = null)
+        val progress = app.markiro.handheld.core.host.PoolProgress('M', app.markiro.handheld.core.host.PoolDraft(),
+            9, 0, null)
+        var confirmations = 0
+        compose.setContent {
+            MarkiroTheme {
+                WorkScreen(ui.copy(shift = shift, box = BoxUi(1, 9, 12, "second"), pool = progress,
+                    boxConfirm = BoxUi(1, 8, 12, "first")), WorkCallbacks(onConfirmEarlyBoxClose = { confirmations++ }))
+            }
+        }
+        compose.onNodeWithText("Сохраним фактический состав · 8 из 12").assertIsDisplayed()
+        compose.onNodeWithText("Завершить сборку короба").assertIsDisplayed().performClick()
+        assertEquals(1, confirmations)
+    }
+
+    @Test
     fun theTotalAgainstThePlanStaysOnOneLine() = countersStayOnOneLine(listOf("Всего", "Этот ТСД", "Ошибки", "Дубли"))
 
     @Test

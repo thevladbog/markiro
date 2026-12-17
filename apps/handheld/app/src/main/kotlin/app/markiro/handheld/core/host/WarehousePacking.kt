@@ -22,7 +22,15 @@ data class WarehouseDraft(
     val order: WarehouseOrder = WarehouseOrder.PRINT,
     val label: String? = null,
     val waitingFor: String? = null,
-)
+    val waitingCount: Int? = null,
+    val requestId: String? = null,
+    val rescan: Rescan? = null,
+) {
+    fun afterRestore() = copy(
+        rescan = label?.let { Rescan(it, requestId) } ?: rescan,
+        label = null, requestId = null,
+    )
+}
 
 data class WarehouseProgress(
     val draft: WarehouseDraft,
@@ -30,6 +38,7 @@ data class WarehouseProgress(
     val error: PoolError? = null,
     val closed: Boolean = false,
     val result: AttachResult? = null,
+    val retrySscc: String? = null,
 ) {
     val readyLabels get() = draft.order != WarehouseOrder.PRINT
     val needsPallet get() = when (draft.order) {
@@ -50,18 +59,24 @@ class WarehousePacking @Inject constructor(
     private suspend fun open() = pallets.deviceId()?.let { db.palletDao().openWarehouse(it) }
     private fun key() = "preprinted:warehouse:${db.recovery.token().owner.deviceId}"
 
-    suspend fun state(): WarehouseProgress? {
+    fun observeRestore() = db.metaDao().observe(PreprintedLabels.RESTORE_EPOCH)
+
+    suspend fun state(): WarehouseProgress? = db.recovery.exclusive { readState() }
+
+    private suspend fun readState(): WarehouseProgress? {
         if (db.deviceConfigDao().get()?.backend != "host") return null
         val saved = db.metaDao().get(key())
         val stock = labels.stock(null)
         if (saved == null && stock == null) return null
         val draft = saved?.let { Json.decodeFromString<WarehouseDraft>(it) } ?: WarehouseDraft()
-        // Removing the final box deletes the open pallet. An old request to
-        // finish that pallet must never apply to its replacement.
+        // A removal or a rejected membership invalidates both automatic and manual
+        // closure. A replacement must reach capacity or be confirmed again.
         val waiting = draft.waitingFor?.takeIf { id ->
-            open()?.palletId == id && db.palletMembershipDao().countOnPallet(id) > 0
+            open()?.palletId == id && draft.waitingCount != null && draft.waitingCount > 0 &&
+                db.palletMembershipDao().countOnPallet(id) == draft.waitingCount
         }
-        return WarehouseProgress(draft.copy(waitingFor = waiting), stock?.pallets)
+        val current = if (waiting == null) draft.copy(waitingFor = null, waitingCount = null) else draft
+        return WarehouseProgress(current, stock?.pallets, retrySscc = PreprintedLabels.pending(db, null))
     }
 
     suspend fun refresh(): WarehouseProgress? {
@@ -82,7 +97,7 @@ class WarehousePacking @Inject constructor(
         }
 
     suspend fun choose(order: WarehouseOrder) = change { _, current ->
-        if (open() != null || current.draft.label != null) current.copy(error = PoolError.WRONG_STEP)
+        if (open() != null || current.draft.label != null || current.draft.rescan != null || current.retrySscc != null) current.copy(error = PoolError.WRONG_STEP)
         else save(WarehouseDraft(order))
     }
 
@@ -107,7 +122,9 @@ class WarehousePacking @Inject constructor(
 
     private suspend fun finish(pallet: PalletEntity, draft: WarehouseDraft, operator: String?): WarehouseProgress {
         if (draft.label != null) return close(pallet, draft, operator)
-        return save(draft.copy(waitingFor = pallet.palletId))
+        return save(draft.copy(
+            waitingFor = pallet.palletId, waitingCount = db.palletMembershipDao().countOnPallet(pallet.palletId),
+        ))
     }
 
     suspend fun finish(operator: String?): WarehouseProgress = try {
@@ -129,13 +146,16 @@ class WarehousePacking @Inject constructor(
         try {
             if (before.needsPallet) {
                 val expected = open()?.let { owner(it) }
-                val claim = labels.obtain(null, "pallet", sscc, expected)
+                val claim = labels.obtain(null, "pallet", sscc, expected, draft.rescan) {
+                    state()?.draft == draft
+                }
                 change { _, current ->
                     val pallet = open()
                     if (current.draft != draft || expected != pallet?.let { owner(it) }) throw PoolRefusal(PoolError.WRONG_STEP)
-                    labels.consume(null, claim, expected)
-                    val claimed = draft.copy(label = sscc)
-                    if (pallet == null) save(claimed) else close(pallet, claimed, operator)
+                    labels.consume(null, claim)
+                    val claimed = draft.copy(label = sscc, requestId = claim.requestId, rescan = null)
+                    if (pallet != null && draft.order == WarehouseOrder.BOXES_FIRST) close(pallet, claimed, operator)
+                    else save(claimed)
                 }
             } else {
                 change { held, current ->
@@ -146,7 +166,7 @@ class WarehousePacking @Inject constructor(
                     val owner = owner(attached.pallet)
                     if (draft.label != null && checkNotNull(PreprintedLabels.used(db, draft.label)).counterpartyId != owner.counterpartyId)
                         throw PoolRefusal(PoolError.MISMATCH)
-                    val after = if (attached.atCapacity) finish(attached.pallet, draft, operator) else current
+                    val after = if (attached.atCapacity) finish(attached.pallet, draft, operator) else save(draft)
                     after.copy(result = attached)
                 }
             }

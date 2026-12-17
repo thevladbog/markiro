@@ -159,7 +159,7 @@ private fun PalletsListScreen(state: PalletsUi, cb: PalletsCallbacks) {
         if (pool != null) {
             var choosing by remember { mutableStateOf(false) }
             Column(Modifier.fillMaxWidth().padding(horizontal = MarkiroSizes.sp4)) {
-                if (state.pallet == null && pool.draft.label == null) {
+                if (state.pallet == null && pool.draft.label == null && pool.draft.rescan == null && pool.retrySscc == null) {
                     SecondaryButton(stringResource(pool.draft.order.title()), { choosing = true })
                     DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
                         WarehouseOrder.entries.forEach { order ->
@@ -177,7 +177,13 @@ private fun PalletsListScreen(state: PalletsUi, cb: PalletsCallbacks) {
                     pool.palletsLeft?.let {
                         Text(stringResource(R.string.pool_stock_pallets, it), style = t.caption, color = c.fg2)
                     }
-                    if (pool.error != null) Banner(stringResource(pool.error.messageId()), Tone.Err, Icons.Outlined.Warning)
+                    when {
+                        pool.retrySscc != null && pool.needsPallet ->
+                            Banner(stringResource(R.string.pool_retry_code, pool.retrySscc.takeLast(6)), Tone.Warn, Icons.Outlined.Warning)
+                        pool.error != null -> Banner(stringResource(pool.error.messageId()), Tone.Err, Icons.Outlined.Warning)
+                        pool.draft.rescan != null ->
+                            Banner(stringResource(R.string.pool_restored, pool.draft.rescan.sscc.takeLast(6)), Tone.Warn, Icons.Outlined.Warning)
+                    }
                     if (pool.closed) Banner(stringResource(R.string.pool_closed_pallet), Tone.Ok, Icons.Outlined.CheckCircle)
                     if (state.pallet != null) Text(
                         stringResource(if (pool.needsPallet) R.string.pool_next_pallet else R.string.pool_warehouse_next),

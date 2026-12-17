@@ -37,7 +37,7 @@ class SiteReprintMigrationTest {
                 assertEquals("existing", upgraded.metaDao().get("kept-setting"))
                 assertTrue(upgraded.siteReprintDao().owed("owner", 1).isEmpty())
                 assertTrue(upgraded.siteReprintDao().unresolved("owner", 1).isEmpty())
-                assertEquals(29, upgraded.openHelper.readableDatabase.version)
+                assertEquals(30, upgraded.openHelper.readableDatabase.version)
             } finally { upgraded.close() }
         } finally { context.deleteDatabase(name) }
     }
@@ -60,7 +60,7 @@ class SiteReprintMigrationTest {
                 assertEquals(saved, upgraded.siteReprintDao().audit(saved.recordId))
                 assertEquals(listOf(saved), upgraded.siteReprintDao().history(saved.jobId))
                 assertEquals(ReprintAuditCounts(1, 0), upgraded.siteReprintDao().counts(saved.ownerJson, saved.generation))
-                assertEquals(29, upgraded.openHelper.readableDatabase.version)
+                assertEquals(30, upgraded.openHelper.readableDatabase.version)
             } finally { upgraded.close() }
         } finally { context.deleteDatabase(name) }
     }

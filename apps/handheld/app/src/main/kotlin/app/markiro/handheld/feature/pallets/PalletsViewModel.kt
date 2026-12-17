@@ -196,6 +196,16 @@ class PalletsViewModel(
                 val pool = recovery.work { gateway.packing?.state() }
                 _state.update { it.copy(pool = pool) }
                 launch { refreshStock() }
+                gateway.packing?.let { packing ->
+                    launch {
+                        packing.observeRestore().distinctUntilChanged().collect {
+                            action.withLock {
+                                val current = recovery.work { packing.state() }
+                                _state.update { it.copy(pool = current, confirmEarlyClose = false) }
+                            }
+                        }
+                    }
+                }
             }
             // A closed pallet's label owns the screen; a scan landing behind it
             // would attach a box to a pallet the operator has already finished.
@@ -232,6 +242,13 @@ class PalletsViewModel(
                     // recorded somewhere else.
                     val onPallet = members.filter { m -> m.status != MembershipStatus.REJECTED }
                     _state.update { it.copy(members = onPallet, boxCount = onPallet.size) }
+                    val waiting = _state.value.pool?.draft?.waitingCount
+                    if (waiting != null && waiting != onPallet.size) {
+                        action.withLock {
+                            val current = recovery.work { gateway.packing?.state() }
+                            _state.update { it.copy(pool = current) }
+                        }
+                    }
                 }
             }
         }

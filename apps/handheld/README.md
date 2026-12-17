@@ -47,8 +47,16 @@ missing label. Finish open packs before closing the shift.
 
 Tap the next-scan hint to inspect stock and refresh offline assignments. Only
 labels reserved for this device and this shift can be used without the host.
+If a claim loses its reply, reconnect and scan the same label again. The device
+keeps the original request across restarts and blocks shift closure until the
+host resolves it. After a host restore, re-scan labels held by open drafts.
+Scanned marks and closed packs stay on the device. Counts remain hidden if a
+lost reply makes the stock uncertain, until a fresh stock check succeeds.
+
 For warehouse work select the pallet-first or boxes-first sequence before
-starting a pallet. The ordinary print-on-close option remains available.
+starting a pallet. Removing a box or losing one to a server conflict cancels a
+pending request for the final pallet label. Scan a replacement or confirm the
+new quantity. The ordinary print-on-close option remains available.
 
 Room 30 adds the frozen source and order to the shift mirror. Used grants,
 unfinished label scans and retry identities live in business metadata separate

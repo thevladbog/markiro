@@ -78,6 +78,9 @@ data class WorkCallbacks(
     val onClose: () -> Unit = {},
     val onConflicts: () -> Unit = {},
     val onCloseBoxEarly: () -> Unit = {},
+    val onRequestEarlyBoxClose: () -> Unit = {},
+    val onConfirmEarlyBoxClose: () -> Unit = {},
+    val onCancelEarlyBoxClose: () -> Unit = {},
     val onRefreshPool: () -> Unit = {},
     val onLabelQueue: () -> Unit = {},
     val onRequestEarlyPalletClose: () -> Unit = {},
@@ -93,7 +96,6 @@ fun WorkScreen(state: WorkUi, cb: WorkCallbacks) {
     var menu by remember { mutableStateOf(false) }
     var historySheet by remember { mutableStateOf(false) }
     var labelsSheet by remember { mutableStateOf(false) }
-    var boxConfirm by remember { mutableStateOf(false) }
     var teamSheet by remember { mutableStateOf(false) }
     val numbers = NumberFormat.getIntegerInstance()
     Column(Modifier.fillMaxSize().background(c.surfacePage)) {
@@ -147,11 +149,12 @@ fun WorkScreen(state: WorkUi, cb: WorkCallbacks) {
                         // misleads, and on an over-full one it means nothing.
                         val early = state.box.capacity <= 0 || state.box.filled < state.box.capacity
                         DropdownMenuItem(
-                            enabled = state.pool == null || (state.pool.items > 0 && early && !state.pool.draft.finishBox),
+                            enabled = state.pool == null || (state.pool.items > 0 && early && !state.pool.draft.finishBox &&
+                                state.pool.retrySscc == null && state.pool.rescan == null && !state.pool.checking),
                             text = { Text(stringResource(if (early) R.string.work_close_box_early else R.string.work_close_box_full, state.box.filled)) },
                             onClick = {
                                 menu = false
-                                if (state.pool == null) cb.onCloseBoxEarly() else boxConfirm = true
+                                if (state.pool == null) cb.onCloseBoxEarly() else cb.onRequestEarlyBoxClose()
                             },
                         )
                     }
@@ -365,14 +368,15 @@ fun WorkScreen(state: WorkUi, cb: WorkCallbacks) {
             }
         }
     }
-    if (boxConfirm && progress != null && state.box != null) {
-        ModalBottomSheet(onDismissRequest = { boxConfirm = false }, containerColor = c.surfaceCard) {
+    val boxConfirm = state.boxConfirm
+    if (boxConfirm != null && progress != null) {
+        ModalBottomSheet(onDismissRequest = cb.onCancelEarlyBoxClose, containerColor = c.surfaceCard) {
             Column(Modifier.padding(MarkiroSizes.sp4), verticalArrangement = Arrangement.spacedBy(MarkiroSizes.sp2)) {
                 Text(stringResource(R.string.pool_early), style = t.strong, color = c.fg1)
                 progress.draft.box?.let { Text(it, style = t.code, color = c.fg2) }
-                Text(stringResource(R.string.pool_early_count, progress.items, state.box.capacity), style = t.body, color = c.fg2)
-                PrimaryButton(stringResource(R.string.pool_finish_box), { boxConfirm = false; cb.onCloseBoxEarly() })
-                MarkiroTextButton(stringResource(R.string.common_cancel), { boxConfirm = false })
+                Text(stringResource(R.string.pool_early_count, boxConfirm.filled, boxConfirm.capacity), style = t.body, color = c.fg2)
+                PrimaryButton(stringResource(R.string.pool_finish_box), cb.onConfirmEarlyBoxClose)
+                MarkiroTextButton(stringResource(R.string.common_cancel), cb.onCancelEarlyBoxClose)
             }
         }
     }
@@ -599,6 +603,7 @@ internal fun PoolError.messageId() = when (this) {
     PoolError.OFFLINE -> R.string.pool_offline
     PoolError.WRONG_STEP -> R.string.pool_wrong
     PoolError.DUPLICATE -> R.string.pool_duplicate
+    PoolError.RETRY_LABEL -> R.string.pool_retry_label
     PoolError.UNAVAILABLE -> R.string.pool_unavailable
 }
 
@@ -618,8 +623,10 @@ private fun PoolHint(pool: PoolProgress, box: BoxUi, pallets: Boolean, onDetails
         .background(colors.bg).clickable(onClick = onDetails).heightIn(min = 60.dp).padding(MarkiroSizes.sp2)) {
         val note = when {
             pool.checking -> stringResource(R.string.pool_checking)
+            pool.retrySscc != null -> stringResource(R.string.pool_retry_code, pool.retrySscc.takeLast(6))
             pool.error == PoolError.TAKEN && pool.takenBy != null -> stringResource(R.string.pool_taken_by, pool.takenBy)
             pool.error != null -> stringResource(pool.error.messageId())
+            pool.rescan != null -> stringResource(R.string.pool_restored, checkNotNull(pool.rescan).sscc.takeLast(6))
             pool.palletClosed -> stringResource(R.string.pool_closed_pallet)
             pool.boxClosed -> stringResource(R.string.pool_closed_box)
             else -> null

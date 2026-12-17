@@ -26,7 +26,17 @@ data class PoolDraft(
     val pallet: String? = null,
     val finishBox: Boolean = false,
     val finishPallet: Boolean = false,
-)
+    val boxRequestId: String? = null,
+    val palletRequestId: String? = null,
+    val rescanBox: Rescan? = null,
+    val rescanPallet: Rescan? = null,
+) {
+    fun afterRestore() = copy(
+        rescanBox = box?.let { Rescan(it, boxRequestId) } ?: rescanBox,
+        rescanPallet = pallet?.let { Rescan(it, palletRequestId) } ?: rescanPallet,
+        box = null, pallet = null, boxRequestId = null, palletRequestId = null,
+    )
+}
 
 @Serializable
 data class LabelScan(val at: Long, val kind: Char, val tail: String, val error: PoolError? = null)
@@ -44,9 +54,11 @@ data class PoolProgress(
     val refreshFailed: Boolean = false,
     val takenBy: String? = null,
     val checking: Boolean = false,
+    val retrySscc: String? = null,
 ) {
-    val pending get() = draft != PoolDraft() || items > 0 || boxes > 0
-    val canFinishPallet get() = boxes > 0 && items == 0 && draft.box == null && !draft.finishPallet
+    val rescan get() = if (next == 'B') draft.rescanBox else draft.rescanPallet
+    val pending get() = retrySscc != null || draft != PoolDraft() || items > 0 || boxes > 0
+    val canFinishPallet get() = retrySscc == null && rescan == null && boxes > 0 && items == 0 && draft.box == null && !draft.finishPallet
 }
 
 /**
@@ -83,6 +95,10 @@ class PoolPacking @Inject constructor(
     /** The last-position P is deferred to capacity or manual finish. Every other P is read only once. */
     private fun next(shift: ShiftEntity, draft: PoolDraft, items: Int, count: Int): Char? {
         val order = checkNotNull(shift.ssccPool).order
+        // Restore rechecks every previously held label before the next mark, even
+        // in a marks-first order where a new box would normally come before P.
+        order.firstOrNull { (it == 'B' && draft.rescanBox != null) || (it == 'P' && draft.rescanPallet != null) }
+            ?.let { return it }
         if (draft.finishPallet || (shift.palletBoxCapacity != null && count >= shift.palletBoxCapacity)) {
             return if (draft.pallet == null) 'P' else null
         }
@@ -102,7 +118,9 @@ class PoolPacking @Inject constructor(
         val current = draft(shift.id)
         val items = items(shift.id)
         val count = count(shift.id)
-        PoolProgress(checkNotNull(next(shift, current, items, count)), current, items, count, labels.stock(shift.id))
+        val step = checkNotNull(next(shift, current, items, count))
+        val retry = if (step == 'M') null else PreprintedLabels.pending(db, shift.id, if (step == 'B') "box" else "pallet")
+        PoolProgress(step, current, items, count, labels.stock(shift.id), retrySscc = retry)
     }
 
     suspend fun refresh(shiftId: String) = labels.refresh(shiftId)
@@ -123,14 +141,19 @@ class PoolPacking @Inject constructor(
                 recorder.rejectAggregationSetMember(shift, raw, operatorId, lookup)?.let { return@work before.copy(mark = it) }
                 null
             } else {
-                labels.obtain(shift.id, if (before.next == 'B') "box" else "pallet", sscc)
+                labels.obtain(shift.id, if (before.next == 'B') "box" else "pallet", sscc, rescan = before.rescan) {
+                    unchanged(shift, before)
+                }
             }
             change(shift, before, operatorId) {
                 if (label != null) {
                     labels.consume(shift.id, label)
                     remember(shift.id, before.next, label.sscc)
-                    val updated = if (before.next == 'B') before.draft.copy(box = label.sscc)
-                    else before.draft.copy(pallet = label.sscc)
+                    val updated = if (before.next == 'B') {
+                        before.draft.copy(box = label.sscc, boxRequestId = label.requestId, rescanBox = null)
+                    } else {
+                        before.draft.copy(pallet = label.sscc, palletRequestId = label.requestId, rescanPallet = null)
+                    }
                     updated to null
                 } else {
                     val box = boxes.currentBox(shift.id)
@@ -150,45 +173,63 @@ class PoolPacking @Inject constructor(
         }
     }
 
-    suspend fun early(shift: ShiftEntity, operatorId: String?, pallet: Boolean): PoolProgress {
+    suspend fun early(
+        shift: ShiftEntity,
+        operatorId: String?,
+        pallet: Boolean,
+        expectedBoxId: String? = null,
+        expectedItems: Int? = null,
+    ): PoolProgress {
         val before = progress(shift)
-        val allowed = if (pallet) before.canFinishPallet else before.items > 0
+        val allowed = if (pallet) before.canFinishPallet
+            else before.items > 0 && before.rescan == null && before.retrySscc == null
         if (!allowed) return before.copy(error = PoolError.WRONG_STEP)
-        return change(shift, before, operatorId) {
+        return change(shift, before, operatorId, expectedBoxId, expectedItems) {
             if (pallet) before.draft.copy(finishPallet = true) to null
             else before.draft.copy(finishBox = true) to null
         }
+    }
+
+    private suspend fun unchanged(shift: ShiftEntity, before: PoolProgress): Boolean {
+        val fresh = db.shiftDao().get(shift.id) ?: return false
+        return fresh.status != "closed" && fresh.ssccPool == shift.ssccPool &&
+            fresh.boxCapacity == shift.boxCapacity && fresh.palletBoxCapacity == shift.palletBoxCapacity &&
+            db.deviceConfigDao().get()?.backend == "host" && before.draft == draft(shift.id) &&
+            before.items == items(shift.id) && before.boxes == count(shift.id)
     }
 
     private suspend fun change(
         shift: ShiftEntity,
         before: PoolProgress,
         operatorId: String?,
+        expectedBoxId: String? = null,
+        expectedItems: Int? = null,
         update: suspend () -> Pair<PoolDraft, ScanOutcome?>,
     ): PoolProgress = db.recovery.exclusive {
         lock.withLock { held ->
             db.recovery.commit {
                 val id = shift.id
-                val fresh = db.shiftDao().get(id)
-                if (fresh == null || fresh.status == "closed" || fresh.ssccPool != shift.ssccPool ||
-                    db.deviceConfigDao().get()?.backend != "host" || before.draft != draft(id) ||
-                    before.items != items(id) || before.boxes != count(id)) return@commit before.copy(error = PoolError.WRONG_STEP)
+                if (!unchanged(shift, before) || (expectedBoxId != null &&
+                    (db.boxDao().open(id)?.boxId != expectedBoxId || before.items != expectedItems))) {
+                    return@commit progress(shift).copy(error = PoolError.WRONG_STEP)
+                }
                 val (changed, mark) = update()
                 var draft = changed
-                val now = Iso.format(System.currentTimeMillis())
                 val items = items(id)
                 val boxClosed = items > 0 && next(shift, draft, items, before.boxes) == null
                 if (boxClosed) {
                     val box = checkNotNull(db.boxDao().open(id))
                     val pallet = if (shift.palletsEnabled) pallets.currentPallet(held, id, db.deviceConfigDao().get()?.deviceId) else null
+                    val now = Iso.format(maxOf(System.currentTimeMillis(), pallet?.openedAt?.let(Iso::parse) ?: 0L))
                     check(db.boxDao().close(box.boxId, checkNotNull(draft.box), now, operatorId, pallet?.palletId) == 1)
                     db.boxDao().setPrintState(box.boxId, BoxPrint.PRINTED, "preprinted")
-                    draft = draft.copy(box = null, finishBox = false)
+                    draft = draft.copy(box = null, finishBox = false, boxRequestId = null)
                 }
                 val palletClosed = shift.palletBoxCapacity != null && draft.pallet != null &&
                     (draft.finishPallet || count(id) >= shift.palletBoxCapacity)
                 if (palletClosed) {
                     val pallet = checkNotNull(db.palletDao().open(id))
+                    val now = Iso.format(maxOf(System.currentTimeMillis(), Iso.parse(pallet.openedAt) ?: 0L))
                     check(db.palletDao().close(pallet.palletId, checkNotNull(draft.pallet), now, operatorId) == 1)
                     db.palletDao().setPrintState(pallet.palletId, PalletPrint.PRINTED, "preprinted")
                     draft = PoolDraft()
@@ -205,6 +246,7 @@ class PoolPacking @Inject constructor(
 
         suspend fun pending(db: HandheldDatabase, shift: ShiftEntity): Boolean =
             shift.ssccPool != null && (db.metaDao().get(draftKey(shift.id)) != null ||
+                PreprintedLabels.pending(db, shift.id) != null ||
                 db.palletDao().open(shift.id) != null ||
                 db.boxDao().open(shift.id)?.let { db.boxDao().itemCount(it.boxId) > 0 } == true)
     }

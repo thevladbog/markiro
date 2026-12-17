@@ -6,6 +6,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.markiro.handheld.core.box.BoxRepository
 import app.markiro.handheld.core.box.ClosePallet
 import app.markiro.handheld.core.box.SsccPool
+import app.markiro.handheld.core.pallets.SsccBlockApplier
 import app.markiro.handheld.core.pallets.WarehousePallets
 import app.markiro.handheld.core.storage.BoxRegistryEntity
 import app.markiro.handheld.core.storage.MetaStore
@@ -46,11 +47,20 @@ class PreprintedTest {
     private var denied: String? = null
     private var assigned = listOf<SsccClaimDto>()
     private val sent = mutableListOf<String>()
+    private var stockBoxes = 10
+    private var inGet: suspend () -> Unit = {}
+    private var inPost: suspend () -> Unit = {}
     private val transport = object : HostTransport {
-        override suspend fun get(path: String) = HostResult.Ok(200, Json.encodeToString(SsccStockDto(10, 4, assigned)), null)
+        override suspend fun get(path: String): HostResult {
+            if (offline) return HostResult.Failed(TransportFailure.UNREACHABLE)
+            val snapshot = SsccStockDto(stockBoxes, 4, assigned)
+            inGet()
+            return HostResult.Ok(200, Json.encodeToString(snapshot), null)
+        }
         override suspend fun post(path: String, body: String): HostResult {
             assertEquals("/v1/device/sscc/claim", path)
             sent.add(body)
+            inPost()
             if (offline) return HostResult.Failed(TransportFailure.UNREACHABLE)
             denied?.let { return HostResult.Ok(409, """{"error":{"code":"$it","details":{"deviceId":"other"}}}""", null) }
             val request = Json.parseToJsonElement(body).jsonObject
@@ -163,12 +173,16 @@ class PreprintedTest {
         db.close()
         reopen()
         offline = true
+        assertFalse(labels().refresh(SHIFT))
+        assertEquals(10, labels().stock(SHIFT)?.boxes)
         assertEquals(PoolError.OFFLINE, session().scan(b, grant.sscc, OPERATOR).error)
         assertNull(session().scan(a, grant.sscc, OPERATOR).error)
         assertEquals(PoolError.DUPLICATE, session().scan(a, grant.sscc, OPERATOR).error)
         session().scan(a, HostFactsFixtures.KM_A, OPERATOR)
         session().early(a, OPERATOR, pallet = false)
-        labels().refresh(SHIFT)
+        assertFalse(labels().refresh(SHIFT))
+        offline = false
+        assertTrue(labels().refresh(SHIFT))
         assertEquals(PoolError.TAKEN, session().scan(a, grant.sscc, OPERATOR).error)
         assertEquals(9, labels().stock(SHIFT)?.boxes)
         assertEquals(1, sent.size)
@@ -184,8 +198,220 @@ class PreprintedTest {
         offline = true
         db.deviceConfigDao().get()!!.let { db.deviceConfigDao().upsert(it.copy(hostRestoreEpoch = "new")) }
         assertEquals(PoolError.OFFLINE, session().scan(shift, box.sscc, OPERATOR).error)
-        labels().refresh(SHIFT)
+        assertFalse(labels().refresh(SHIFT))
+        offline = false
+        assertTrue(labels().refresh(SHIFT))
+        offline = true
         assertNull(session().scan(shift, box.sscc, OPERATOR).error)
+    }
+
+    @Test fun singleBoxPalletCannotCloseBeforeItsImplicitOpening() = runBlocking {
+        val shift = shift("PBM", capacity = 1).copy(palletBoxCapacity = 1)
+        db.shiftDao().upsert(shift)
+        val pallet = label("pallet", 3).sscc
+        session().scan(shift, pallet, OPERATOR)
+        session().scan(shift, label("box", 5).sscc, OPERATOR)
+        val future = System.currentTimeMillis() + 60_000
+        val packing = PoolPacking(db, lock, PalletRepository(db, lock) { future }, BoxRepository(db), ScanRecorder(db), labels())
+        assertTrue(packing.scan(shift, HostFactsFixtures.KM_A, OPERATOR).palletClosed)
+        val closed = db.palletDao().bySscc(pallet)!!
+        assertTrue(checkNotNull(closed.closedAt) >= closed.openedAt)
+    }
+
+    @Test fun delayedStockResponseCannotUndoALocalClaim() = runBlocking {
+        val shift = shift("BM")
+        assertTrue(labels().refresh(SHIFT))
+        inGet = { assertNull(session().scan(shift, label("box", 5).sscc, OPERATOR).error) }
+        labels().refresh(SHIFT)
+        assertEquals(9, labels().stock(SHIFT)?.boxes)
+    }
+
+    @Test fun unresolvedFirstLabelBlocksCloseAndOtherCodesUntilRetryEvenAfterRestart() = runBlocking {
+        val shift = shift("BM")
+        val box = label("box", 5).sscc
+        assertTrue(labels().refresh(SHIFT))
+        inPost = {
+            assertTrue(ShiftCloser(db).preview(SHIFT)!!.pendingPoolDraft)
+            assertTrue(runCatching { ShiftCloser(db).close(SHIFT, OPERATOR, null) }.exceptionOrNull() is PendingPoolDraft)
+        }
+        offline = true
+        assertEquals(PoolError.OFFLINE, session().scan(shift, box, OPERATOR).error)
+        db.close()
+        reopen()
+        assertTrue(ShiftCloser(db).preview(SHIFT)!!.pendingPoolDraft)
+        assertTrue(session().progress(shift).pending)
+        offline = false
+        stockBoxes = 9 // the host already granted this exact request, the answer was lost
+        assertTrue(labels().refresh(SHIFT))
+        assertNotNull(session().scan(shift, label("box", 6).sscc, OPERATOR).error)
+        assertEquals(1, sent.size)
+        assertNull(session().scan(shift, box, OPERATOR).error)
+        assertEquals(sent.first(), sent.last())
+        assertTrue(labels().stock(SHIFT)?.boxes in listOf(null, 9))
+        assertTrue(labels().refresh(SHIFT))
+        assertEquals(9, labels().stock(SHIFT)?.boxes)
+    }
+
+    @Test fun definiteRefusalOfTheFirstPalletAllowsANewLabelOrClose() = runBlocking {
+        val shift = shift("PBM")
+        val first = label("pallet", 8).sscc
+        offline = true
+        assertEquals(PoolError.OFFLINE, session().scan(shift, first, OPERATOR).error)
+        assertTrue(ShiftCloser(db).preview(SHIFT)!!.pendingPoolDraft)
+        offline = false
+        denied = "sscc_pool_taken"
+        assertEquals(PoolError.TAKEN, session().scan(shift, first, OPERATOR).error)
+        assertFalse(ShiftCloser(db).preview(SHIFT)!!.pendingPoolDraft)
+        denied = null
+        assertNull(session().scan(shift, label("pallet", 9).sscc, OPERATOR).error)
+    }
+
+    private suspend fun heartbeat(epoch: String) {
+        val transport = HostPalletFixtures.routes("/v1/hello" to listOf(HostPalletFixtures.ok(
+            """{"product":"markiro-host","protocol":9,"minProtocol":1,"hostId":"h","initialized":true,"restoreEpoch":"$epoch"}"""
+        )))
+        val api = HostApi(transport)
+        val meta = MetaStore(db)
+        val pool = SsccPool(db)
+        HostHeartbeat(db, HostLinkMonitor({ 0L }, {}), { api }, db.deviceConfigDao(),
+            HostBlockSupplier(db, meta, api, pool, SsccBlockApplier(pool)), meta).beat()
+        assertEquals(epoch, db.deviceConfigDao().get()?.hostRestoreEpoch)
+    }
+
+    @Test fun restoreRechecksOnlyOpenLabelsWithOriginalIdsAndKeepsMarksAndClosedFacts() = runBlocking {
+        val shift = shift("PBM")
+        val pallet = label("pallet", 1).sscc
+        val first = label("box", 1).sscc
+        val second = label("box", 2).sscc
+        for (code in listOf(pallet, first, HostFactsFixtures.KM_A, HostFactsFixtures.KM_B, second, "010460068200001321third"))
+            assertNull(session().scan(shift, code, OPERATOR).error)
+        val original = sent.toList()
+        heartbeat("initial")
+        assertEquals(second, session().progress(shift).draft.box)
+        heartbeat("restored")
+        db.close()
+        reopen()
+        val progress = session().progress(shift)
+        assertEquals(1, progress.items)
+        assertEquals(1, progress.boxes)
+        assertNull(progress.draft.box)
+        assertNull(progress.draft.pallet)
+        assertNotNull(PreprintedLabels.used(db, first))
+        assertNull(PreprintedLabels.used(db, second))
+        assertNull(PreprintedLabels.used(db, pallet))
+        assertNotNull(session().scan(shift, "010460068200001321fourth", OPERATOR).error)
+        assertNull(session().scan(shift, pallet, OPERATOR).error)
+        assertNull(session().scan(shift, second, OPERATOR).error)
+        assertEquals(listOf(original.first(), original.last()), sent.takeLast(2))
+        assertTrue(session().scan(shift, "010460068200001321fourth", OPERATOR).palletClosed)
+        assertEquals(7, HostRecordFreezer(db).freezeAll())
+    }
+
+    @Test fun lateClaimFromBeforeRestoreIsNeverAdopted() = runBlocking {
+        val shift = shift("BM")
+        heartbeat("one")
+        val box = label("box", 2).sscc
+        inPost = { heartbeat("two") }
+        assertNotNull(session().scan(shift, box, OPERATOR).error)
+        assertNull(PreprintedLabels.used(db, box))
+        assertTrue(ShiftCloser(db).preview(SHIFT)!!.pendingPoolDraft)
+        inPost = {}
+        assertNull(session().scan(shift, box, OPERATOR).error)
+        assertEquals(sent.first(), sent.last())
+    }
+
+    @Test fun restoredAssignedDraftRequiresHostResolutionAndRejectsStaleConfirmation() = runBlocking {
+        heartbeat("initial")
+        val shift = shift("BM")
+        val box = label("box", 5)
+        assigned = listOf(box)
+        assertTrue(labels().refresh(SHIFT))
+        assertNull(session().scan(shift, box.sscc, OPERATOR).error)
+        assertNull(session().scan(shift, HostFactsFixtures.KM_A, OPERATOR).error)
+        assertTrue(sent.isEmpty())
+        val stale = session().early(shift, OPERATOR, false, "another-box", 1)
+        assertEquals(PoolError.WRONG_STEP, stale.error)
+        assertEquals(0, db.boxDao().closedCount(SHIFT))
+        heartbeat("restored")
+        assertTrue(labels().refresh(SHIFT))
+        assertEquals('B', session().progress(shift).next)
+        offline = true
+        assertEquals(PoolError.OFFLINE, session().scan(shift, box.sscc, OPERATOR).error)
+        assertEquals(1, sent.size)
+        assertEquals(1, session().progress(shift).items)
+        offline = false
+        denied = "sscc_pool_spoiled"
+        assertEquals(PoolError.SPOILED, session().scan(shift, box.sscc, OPERATOR).error)
+        assertEquals(sent.first(), sent.last())
+        denied = null
+        assertNull(session().scan(shift, label("box", 6).sscc, OPERATOR).error)
+        assertTrue(session().scan(shift, HostFactsFixtures.KM_B, OPERATOR).boxClosed)
+        assertFalse(ShiftCloser(db).preview(SHIFT)!!.pendingPoolDraft)
+        // The assignment from the previous GET is invalid after a terminal denial.
+        offline = true
+        assertEquals(PoolError.OFFLINE, session().scan(shift, box.sscc, OPERATOR).error)
+    }
+
+    @Test fun warehouseRestoreRequiresRescanAndDoesNotPrematurelyClosePartialPallet() = runBlocking {
+        heartbeat("initial")
+        db.palletProductDao().replaceAll(listOf(PalletProductEntity("p", "04600682000017", "milk", null, 180, 3, 8)))
+        labels().refresh(null)
+        warehouse().choose(WarehouseOrder.PALLET_FIRST)
+        val pallet = label("pallet", 8).sscc
+        assertNull(warehouse().scan(pallet, OPERATOR).error)
+        assertNull(warehouse().scan(box(1), OPERATOR).error)
+        heartbeat("restored")
+        assertTrue(warehouse().state()!!.needsPallet)
+        assertFalse(warehouse().finish(OPERATOR).closed)
+        assertNull(warehouse().scan(pallet, OPERATOR).error)
+        assertEquals(2, sent.size)
+        assertEquals(requestId(sent.first()), requestId(sent.last()))
+        assertNull(db.palletDao().bySscc(pallet))
+        assertTrue(warehouse().finish(OPERATOR).closed)
+    }
+
+    private fun requestId(body: String) = Json.parseToJsonElement(body).jsonObject.getValue("requestId")
+
+    @Test fun warehouseReplaysOriginalOwnerAndRechecksItAfterReplacingTheLastBox() = runBlocking {
+        db.palletProductDao().replaceAll(listOf(PalletProductEntity("p", "04600682000017", "milk", null, 180, 1, 8)))
+        labels().refresh(null)
+        warehouse().choose(WarehouseOrder.BOXES_FIRST)
+        val first = box(1)
+        val waiting = warehouse().scan(first, OPERATOR)
+        val code = label("pallet", 6).sscc
+        offline = true
+        assertEquals(PoolError.OFFLINE, warehouse().scan(code, OPERATOR).error)
+        assertTrue(WarehousePallets(db, lock, ClosePallet(db, SsccPool(db), lock), MetaStore(db))
+            .remove(checkNotNull(waiting.draft.waitingFor), first, OPERATOR))
+        assertTrue(warehouse().scan(box(2, "c"), OPERATOR).needsPallet)
+        offline = false
+        assertEquals(PoolError.MISMATCH, warehouse().scan(code, OPERATOR).error)
+        assertEquals(2, sent.size)
+        assertEquals(sent.first(), sent.last())
+        assertNull(warehouse().state()!!.retrySscc)
+        assertNull(db.palletDao().bySscc(code))
+    }
+
+    @Test fun warehouseRemovalAndServerRejectionInvalidatePendingClose() = runBlocking {
+        db.palletProductDao().replaceAll(listOf(PalletProductEntity("p", "04600682000017", "milk", null, 180, 3, 8)))
+        labels().refresh(null)
+        warehouse().choose(WarehouseOrder.BOXES_FIRST)
+        val first = box(1)
+        val second = box(2)
+        assertNull(warehouse().scan(first, OPERATOR).error)
+        assertNull(warehouse().scan(second, OPERATOR).error)
+        val waiting = warehouse().scan(box(3), OPERATOR)
+        assertTrue(waiting.needsPallet)
+        val id = checkNotNull(waiting.draft.waitingFor)
+        assertTrue(WarehousePallets(db, lock, ClosePallet(db, SsccPool(db), lock), MetaStore(db)).remove(id, first, OPERATOR))
+        db.close()
+        reopen()
+        assertFalse(warehouse().state()!!.needsPallet)
+        assertTrue(warehouse().scan(box(4), OPERATOR).needsPallet)
+        db.palletMembershipDao().markRejected(id, second, "taken", null, "t")
+        assertFalse(warehouse().state()!!.needsPallet)
+        assertTrue(warehouse().scan(box(5), OPERATOR).needsPallet)
+        assertTrue(warehouse().scan(label("pallet", 7).sscc, OPERATOR).closed)
     }
 
     private fun warehouse() = WarehousePacking(db, lock,

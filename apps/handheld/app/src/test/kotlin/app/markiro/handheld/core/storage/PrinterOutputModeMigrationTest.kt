@@ -32,7 +32,7 @@ class PrinterOutputModeMigrationTest {
         val upgraded = Room.databaseBuilder(context, HandheldDatabase::class.java, name)
             .addMigrations(MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30).allowMainThreadQueries().build()
         try {
-            assertEquals(29, upgraded.openHelper.readableDatabase.version)
+            assertEquals(30, upgraded.openHelper.readableDatabase.version)
             assertEquals(printer, upgraded.printerDao().get("p"))
             assertEquals(printer, upgraded.printerDao().destination("box", "box", "initial")?.printer)
             assertEquals("unknown", upgraded.boxDao().get("box")?.printState)

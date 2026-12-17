@@ -1092,6 +1092,9 @@
     <string name="pool_mismatch">Wrong label. Check the owner, pack type and shift.</string>
     <string name="pool_offline">Offline. Scan a label reserved for this device or reconnect.</string>
     <string name="pool_unavailable">Could not verify the label. Scan again.</string>
+    <string name="pool_retry_label">Scan the same label again.</string>
+    <string name="pool_retry_code">No confirmation. Reconnect and scan …%1$s again.</string>
+    <string name="pool_restored">Host restored. Scan …%1$s again to verify it.</string>
     <string name="pool_wrong">A different code is required.</string>
     <string name="pool_duplicate">Label already scanned.</string>
     <string name="pool_closed_box">Box closed without printing</string>

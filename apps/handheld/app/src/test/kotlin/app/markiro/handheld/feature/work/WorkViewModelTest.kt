@@ -212,6 +212,44 @@ class WorkViewModelTest {
         assertEquals(0, model.state.value.unprintedLabels)
     }
 
+    @Test fun earlyPoolBoxConfirmationHoldsScannerAndRejectsChangedCount() = runTest {
+        aggregating(capacity = 4)
+        db.deviceConfigDao().get()!!.let { db.deviceConfigDao().upsert(it.copy(backend = "host")) }
+        val shift = db.shiftDao().get("s1")!!.copy(
+            ssccPool = SsccPoolDto("general", "MB"), palletsEnabled = false, palletBoxCapacity = null,
+        )
+        db.shiftDao().upsert(shift)
+        val host = object : HostTransport {
+            override suspend fun get(path: String): HostResult = error("No stock requested")
+            override suspend fun post(path: String, body: String): HostResult = error("No labels requested")
+        }
+        val model = vm(readyLabels = PreprintedLabels(db, HostApi(host), HostCalls {}))
+        model.state.first { it.pool?.next == 'M' }
+        scan("aaa")
+        model.state.first { it.pool?.items == 1 && it.box?.filled == 1 }
+        model.requestEarlyBoxClose()
+        val captured = model.state.first { it.boxConfirm != null }.boxConfirm!!
+        scans.emit(ScanEvent("010460068200001321blocked", null, "wedge", 0))
+        advanceUntilIdle()
+        assertEquals(1, db.codeDao().countForShift("s1"))
+        assertEquals(1, captured.filled)
+        model.cancelEarlyBoxClose()
+        model.state.first { it.boxConfirm == null }
+        scan("bbb")
+        model.state.first { it.pool?.items == 2 && it.box?.filled == 2 }
+        model.requestEarlyBoxClose()
+        model.state.first { it.boxConfirm?.filled == 2 }
+        ScanRecorder(db).record(shift, "010460068200001321third", "op-1", db.boxDao().open("s1")!!.boxId)
+        model.confirmEarlyBoxClose()
+        model.state.first { it.boxConfirm == null && it.pool?.error != null && it.box?.filled == 3 }
+        assertEquals('M', model.state.value.pool?.next)
+        model.requestEarlyBoxClose()
+        model.state.first { it.boxConfirm?.filled == 3 }
+        model.confirmEarlyBoxClose()
+        model.state.first { it.boxConfirm == null && it.pool?.next == 'B' }
+        assertEquals(0, transport.sent)
+    }
+
     @Test fun hostHeartbeatControlsReachabilityWithoutCloudRequests() = runTest {
         val config = checkNotNull(db.deviceConfigDao().get())
         db.deviceConfigDao().upsert(config.copy(backend = "host"))

@@ -19,10 +19,19 @@ import java.io.IOException
 import java.util.UUID
 
 @Serializable
-enum class PoolError { TAKEN, SPOILED, MISMATCH, OFFLINE, WRONG_STEP, DUPLICATE, UNAVAILABLE }
+enum class PoolError { TAKEN, SPOILED, MISMATCH, OFFLINE, WRONG_STEP, DUPLICATE, UNAVAILABLE, RETRY_LABEL }
 class PoolRefusal(val error: PoolError, val deviceName: String? = null) : Exception()
 
-data class AcquiredLabel(val grant: SsccClaimDto, val cache: String, val assigned: Boolean) {
+@Serializable
+data class Rescan(val sscc: String, val requestId: String?)
+
+data class AcquiredLabel(
+    val grant: SsccClaimDto,
+    val cache: String,
+    val requestId: String?,
+    val intentKey: String,
+) {
+    val assigned get() = requestId == null
     val sscc get() = grant.sscc
 }
 
@@ -47,20 +56,30 @@ class PreprintedLabels(
     private val meta get() = db.metaDao()
     private val refreshLock = Mutex()
 
-    private fun scope(shiftId: String?) = "${db.recovery.token().owner.deviceId}:${shiftId ?: "warehouse"}:"
     private suspend fun cache(shiftId: String?) =
-        "preprinted:cache:${db.deviceConfigDao().get()?.hostRestoreEpoch.orEmpty()}:${scope(shiftId)}"
-    private fun intent(shiftId: String?, kind: String, sscc: String, owner: WarehouseOwner?) =
-        "preprinted:" + scope(shiftId) + "claim:$kind:$sscc:${owner?.let { it.counterpartyId ?: "org" } ?: "any"}"
+        "preprinted:cache:${meta.get(RESTORE_EPOCH) ?: db.deviceConfigDao().get()?.hostRestoreEpoch.orEmpty()}:${scope(db, shiftId)}"
+    private fun revision(shiftId: String?) = "preprinted:revision:" + scope(db, shiftId)
 
-    suspend fun stock(shiftId: String?): PoolStock? =
-        meta.get(cache(shiftId) + "stock")?.let { Json.decodeFromString<PoolStock>(it) }
+    private suspend fun changed(shiftId: String?) {
+        meta.put(MetaEntity(revision(shiftId), UUID.randomUUID().toString()))
+    }
+
+    private fun intent(shiftId: String?, kind: String, sscc: String, owner: WarehouseOwner?) =
+        claimPrefix(db, shiftId) + "$kind:$sscc:${owner?.let { it.counterpartyId ?: "org" } ?: "any"}"
+
+    suspend fun stock(shiftId: String?): PoolStock? {
+        val raw = meta.get(cache(shiftId) + "stock") ?: return null
+        // Process death can leave a claim in flight before its exception handler ran.
+        return if (pending(db, shiftId) == null) Json.decodeFromString<PoolStock>(raw) else null
+    }
 
     /** A failed refresh never drops the last offline allocation. */
     suspend fun refresh(shiftId: String?): Boolean = db.recovery.work {
         if (db.deviceConfigDao().get()?.backend != "host") return@work false
         refreshLock.withLock {
-            val cache = cache(shiftId)
+            // A claim on another screen can start or complete during GET. Never overwrite
+            // the newer allocation or counts with a snapshot from before that change.
+            val (cache, version) = db.recovery.exclusive { cache(shiftId) to meta.get(revision(shiftId)) }
             val response = try {
                 calls.run { api.ssccStock(shiftId) }
             } catch (_: IOException) {
@@ -71,7 +90,7 @@ class PreprintedLabels(
             if (response.boxes < 0 || response.pallets < 0 || response.assigned.any { !it.valid() }) return@withLock false
             val assigned = response.assigned.map { MetaEntity(cache + it.sscc, Json.encodeToString(it)) }
             db.recovery.commit {
-                if (cache != cache(shiftId)) return@commit false
+                if (cache != cache(shiftId) || version != meta.get(revision(shiftId))) return@commit false
                 // Until a close reaches the host its assignment still appears in stock.
                 val used = response.assigned.chunked(500).flatMap { batch ->
                     meta.present(batch.map { usedKey(it.sscc) })
@@ -83,61 +102,122 @@ class PreprintedLabels(
                 )
                 meta.removePrefix(cache)
                 meta.putAll(assigned)
-                meta.put(MetaEntity(cache + "stock", Json.encodeToString(counts)))
+                // A missing POST reply may mean the server already excluded the grant.
+                // Keep offline assignments, but wait for an unambiguous GET before counting.
+                if (pending(db, shiftId) == null) meta.put(MetaEntity(cache + "stock", Json.encodeToString(counts)))
                 true
             }
         }
     }
 
     /** Network is always outside the lease. A lost answer retries the same UUID after process death. */
-    suspend fun obtain(shiftId: String?, kind: String, sscc: String, owner: WarehouseOwner? = null): AcquiredLabel {
-        if (db.deviceConfigDao().get()?.backend != "host" || ScanClassifier.parseSscc(sscc) != sscc)
-            throw PoolRefusal(PoolError.MISMATCH)
-        if (used(db, sscc) != null) throw PoolRefusal(PoolError.TAKEN)
-        val cache = cache(shiftId)
-        val local = meta.get(cache + sscc)?.let { Json.decodeFromString<SsccClaimDto>(it) }
-        val claim = local ?: run {
-            val key = intent(shiftId, kind, sscc, owner)
-            val requestId = db.recovery.commit {
-                meta.get(key) ?: UUID.randomUUID().toString().also { meta.put(MetaEntity(key, it)) }
+    suspend fun obtain(
+        shiftId: String?,
+        kind: String,
+        sscc: String,
+        owner: WarehouseOwner? = null,
+        rescan: Rescan? = null,
+        stillExpected: suspend () -> Boolean = { true },
+    ): AcquiredLabel {
+        if (ScanClassifier.parseSscc(sscc) != sscc) throw PoolRefusal(PoolError.MISMATCH)
+        val requested = intent(shiftId, kind, sscc, owner)
+        // The last warehouse box can be removed and replaced while a claim is
+        // unresolved. Replay the original owner, then validate against today's boxes.
+        val key = if (shiftId != null) requested else {
+            val prefix = requested.substringBeforeLast(':') + ":"
+            meta.withPrefix(prefix).firstOrNull { it.key.startsWith(prefix) }?.key ?: requested
+        }
+        val claimOwner = if (key == requested) owner else when (val saved = key.substringAfterLast(':')) {
+            "any" -> null
+            "org" -> WarehouseOwner(null)
+            else -> WarehouseOwner(saved)
+        }
+        val (cache, local, requestId) = db.recovery.exclusive {
+            if (db.deviceConfigDao().get()?.backend != "host" || !stillExpected()) throw PoolRefusal(PoolError.WRONG_STEP)
+            if (used(db, sscc) != null) throw PoolRefusal(PoolError.TAKEN)
+            val cache = cache(shiftId)
+            val previous = meta.get(key)
+            if (previous == null && pending(db, shiftId, kind) != null) throw PoolRefusal(PoolError.RETRY_LABEL)
+            val retry = rescan?.takeIf { it.sscc == sscc }
+            val local = if (retry == null) meta.get(cache + sscc)?.let { Json.decodeFromString<SsccClaimDto>(it) } else null
+            if (local != null) return@exclusive Triple(cache, local, null)
+            val id = previous ?: retry?.requestId ?: UUID.randomUUID().toString()
+            db.recovery.commit {
+                meta.put(MetaEntity(key, id))
+                if (previous != null || retry != null) meta.remove(cache + "stock")
+                changed(shiftId)
             }
+            Triple(cache, null, id)
+        }
+        val claim = local ?: run {
+            checkNotNull(requestId)
             var refusal: String? = null
             var takenBy: String? = null
+            var refused = false
             try {
                 calls.run {
-                    api.claimSscc(shiftId, kind, sscc, requestId, owner).onFailure {
+                    api.claimSscc(shiftId, kind, sscc, requestId, claimOwner).onFailure {
                         val error = it as? HostApiError
+                        // Pool conflicts use a direct error code, not details.constraint.
+                        // HostCalls maps these to IOException as well as a lost reply.
+                        refused = error?.status in setOf(400, 403, 404, 409, 422) && error?.code != null
                         takenBy = error?.deviceId
                         refusal = (error?.failure as? HostFailure.Constraint)?.name ?: error?.code
                     }
                 }
             } catch (e: Exception) {
                 if (e !is IOException && e !is HttpException) throw e
+                db.recovery.commit {
+                    if (cache == cache(shiftId) && meta.get(key) == requestId) {
+                        if (refused || e is HttpException) {
+                            meta.remove(key)
+                            if (refusal in setOf("sscc_pool_taken", "sscc_pool_spoiled", "sscc_pool_mismatch")) {
+                                meta.remove(cache + sscc)
+                            }
+                        } else meta.remove(cache + "stock")
+                        changed(shiftId)
+                    }
+                }
                 val name = if (shiftId != null && takenBy != null)
                     ShiftParticipationStore(db).get(shiftId)?.deviceNames?.get(takenBy) else null
                 throw PoolRefusal(when (refusal) {
                     "sscc_pool_taken" -> PoolError.TAKEN
                     "sscc_pool_mismatch" -> PoolError.MISMATCH
                     "sscc_pool_spoiled" -> PoolError.SPOILED
-                    else -> if (e is IOException) PoolError.OFFLINE else PoolError.UNAVAILABLE
+                    else -> if (!refused && e is IOException) PoolError.OFFLINE else PoolError.UNAVAILABLE
                 }, name)
             }
         }
-        if (!claim.valid() || claim.sscc != sscc || claim.kind != kind ||
-            (owner != null && owner.counterpartyId != claim.counterpartyId)) throw PoolRefusal(PoolError.MISMATCH)
-        return AcquiredLabel(claim, cache, local != null)
+        if (!claim.valid() || claim.sscc != sscc || claim.kind != kind) throw PoolRefusal(PoolError.MISMATCH)
+        if (owner != null && owner.counterpartyId != claim.counterpartyId) {
+            // A well-formed grant with a different issuer is a definite mismatch.
+            // Never adopt it into this pallet or keep prompting for that same label.
+            if (requestId != null) db.recovery.commit {
+                if (cache == cache(shiftId) && meta.get(key) == requestId) {
+                    meta.remove(key)
+                    meta.remove(cache + "stock")
+                    changed(shiftId)
+                }
+            }
+            throw PoolRefusal(PoolError.MISMATCH)
+        }
+        return AcquiredLabel(claim, cache, requestId, key)
     }
 
     /** Runs in the same commit as the operation that adopts the SSCC. */
-    suspend fun consume(shiftId: String?, acquired: AcquiredLabel, owner: WarehouseOwner? = null) {
+    suspend fun consume(shiftId: String?, acquired: AcquiredLabel) {
         val claim = acquired.grant
         val cache = cache(shiftId)
-        if (cache != acquired.cache || (acquired.assigned && meta.get(cache + claim.sscc) != Json.encodeToString(claim)))
+        if (cache != acquired.cache || (!acquired.assigned && meta.get(acquired.intentKey) != acquired.requestId) ||
+            (acquired.assigned && meta.get(cache + claim.sscc) != Json.encodeToString(claim)))
             throw PoolRefusal(PoolError.UNAVAILABLE)
         if (used(db, claim.sscc) != null) throw PoolRefusal(PoolError.TAKEN)
         meta.put(MetaEntity(usedKey(claim.sscc), Json.encodeToString(claim)))
         meta.remove(cache + claim.sscc)
-        meta.remove(intent(shiftId, claim.kind, claim.sscc, owner))
+        // Older versions could leave denied alternatives for the same step. A
+        // successful adoption settles this kind, never an outstanding other kind.
+        meta.removePrefix(claimPrefix(db, shiftId) + claim.kind + ":")
+        changed(shiftId)
         stock(shiftId)?.let {
             val remaining = if (claim.kind == "box") it.copy(boxes = (it.boxes - 1).coerceAtLeast(0))
             else it.copy(pallets = (it.pallets - 1).coerceAtLeast(0))
@@ -146,6 +226,42 @@ class PreprintedLabels(
     }
 
     companion object {
+        internal const val RESTORE_EPOCH = "preprinted:restore"
+        private fun scope(db: HandheldDatabase, shiftId: String?) =
+            "${db.recovery.token().owner.deviceId}:${shiftId ?: "warehouse"}:"
+
+        private fun claimPrefix(db: HandheldDatabase, shiftId: String?) = "preprinted:" + scope(db, shiftId) + "claim:"
+
+        suspend fun pending(db: HandheldDatabase, shiftId: String?, kind: String? = null): String? {
+            val prefix = claimPrefix(db, shiftId)
+            val filter = prefix + (kind?.let { "$it:" } ?: "")
+            return db.metaDao().withPrefix(filter).firstOrNull { it.key.startsWith(filter) }
+                ?.key?.removePrefix(prefix)?.substringAfter(':')?.substringBefore(':')
+        }
+
+        /** Invalidate before registerKnown (which may fail or be interrupted). Only the grants
+         * still attached to open drafts are reversible. Frozen/closed labels remain spent. */
+        suspend fun observeEpoch(db: HandheldDatabase, epoch: String) = db.recovery.exclusive {
+            val meta = db.metaDao()
+            val known = meta.get(RESTORE_EPOCH) ?: db.deviceConfigDao().get()?.hostRestoreEpoch
+            if (known == null || known == epoch) return@exclusive
+            db.recovery.commit {
+                meta.put(MetaEntity(RESTORE_EPOCH, epoch))
+                meta.removePrefix("preprinted:cache:")
+                for (row in meta.withPrefix("preprinted:draft:")) {
+                    val draft = Json.decodeFromString<PoolDraft>(row.value)
+                    listOfNotNull(draft.box, draft.pallet).forEach { meta.remove(usedKey(it)) }
+                    meta.put(row.copy(value = Json.encodeToString(draft.afterRestore())))
+                }
+                val warehouse = "preprinted:warehouse:${db.recovery.token().owner.deviceId}"
+                meta.get(warehouse)?.let {
+                    val draft = Json.decodeFromString<WarehouseDraft>(it)
+                    draft.label?.let { sscc -> meta.remove(usedKey(sscc)) }
+                    meta.put(MetaEntity(warehouse, Json.encodeToString(draft.afterRestore())))
+                }
+            }
+        }
+
         private fun usedKey(sscc: String) = "preprinted:used:$sscc"
         suspend fun used(db: HandheldDatabase, sscc: String): SsccClaimDto? =
             db.metaDao().get(usedKey(sscc))?.let { Json.decodeFromString<SsccClaimDto>(it) }

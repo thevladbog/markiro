@@ -36,7 +36,7 @@ class PrintTemplateMigrationTest {
         old.close()
         val upgraded = Room.databaseBuilder(context, HandheldDatabase::class.java, name).addMigrations(MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30).allowMainThreadQueries().build()
         try {
-            assertEquals(29, upgraded.openHelper.readableDatabase.version)
+            assertEquals(30, upgraded.openHelper.readableDatabase.version)
             assertEquals(spec, upgraded.printTemplateDao().snapshot("box", "box")?.specJson)
             assertEquals("unknown", upgraded.boxDao().get("box")?.printState)
             assertEquals("link lost", upgraded.boxDao().get("box")?.printReason)

@@ -28,6 +28,7 @@ import app.markiro.handheld.core.duplicate.DuplicateSend
 import app.markiro.handheld.core.duplicate.JobStatus
 import app.markiro.handheld.core.duplicate.Verification
 import app.markiro.handheld.core.host.LabelScan
+import app.markiro.handheld.core.host.PreprintedLabels
 import app.markiro.handheld.core.host.PoolPacking
 import app.markiro.handheld.core.host.PoolProgress
 import app.markiro.handheld.core.host.PoolError
@@ -111,7 +112,7 @@ data class LastScan(
 }
 
 /** The open box, as the fill grid needs it. Null outside an aggregation shift. */
-data class BoxUi(val ordinal: Int, val filled: Int, val capacity: Int)
+data class BoxUi(val ordinal: Int, val filled: Int, val capacity: Int, val boxId: String? = null)
 
 /** The closed box a print state is about, carried so no step has to look it up again. */
 data class ClosedBoxUi(val boxId: String, val ordinal: Int, val sscc: String, val itemCount: Int)
@@ -216,6 +217,7 @@ data class WorkUi(
     val strip: SharedStrip? = null,
     val pool: PoolProgress? = null,
     val labelFeed: List<LabelScan> = emptyList(),
+    val boxConfirm: BoxUi? = null,
 )
 
 data class ValidationUi(val pending: Int = 0, val conflicts: Int = 0, val fetchedAt: String? = null)
@@ -340,10 +342,11 @@ class WorkViewModel(
             open == null -> flow { emit(BoxUi(boxes.closedCount(shiftId) + 1, 0, capacity)) }
             else -> flow {
                 val ordinal = boxes.ordinal(open)
-                emitAll(boxes.observeItemCount(open.boxId).map { BoxUi(ordinal, it, capacity) })
+                emitAll(boxes.observeItemCount(open.boxId).map { BoxUi(ordinal, it, capacity, open.boxId) })
             }
         }
     }
+    private val boxConfirmState = MutableStateFlow<BoxUi?>(null)
     private val palletConfirmState = MutableStateFlow<PalletConfirm?>(null)
 
     private val closing = AtomicBoolean(false)
@@ -433,6 +436,7 @@ class WorkViewModel(
         assemblyCounts,
         poolProgress,
         labelFeed,
+        boxConfirmState,
     ) { values ->
         val shift = values[0] as ShiftEntity?
         val unitCounters = values[2] as Counters
@@ -469,6 +473,7 @@ class WorkViewModel(
             strip = strip,
             pool = values[19] as PoolProgress?,
             labelFeed = values[20] as List<LabelScan>,
+            boxConfirm = values[21] as BoxUi?,
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, WorkUi(null, null, 0, null, 0, 0, 0, emptyList(), SyncState(), false, null))
 
@@ -482,10 +487,17 @@ class WorkViewModel(
         // pallets enabled shows «0 / N коробов» from entry rather than only
         // after the first box closes into one.
         viewModelScope.launch(grantDenial.handler) { db.recovery.work(generation) {
-            scanActionMutex.withLock {
-                val shift = db.shiftDao().get(shiftId)
-                if (shift?.ssccPool != null) poolProgress.value = packing?.progress(shift)
-                showCurrentPallet()
+            val epochs = if (packing == null) flowOf(null) else db.metaDao().observe(PreprintedLabels.RESTORE_EPOCH)
+            epochs.distinctUntilChanged().collect {
+                scanActionMutex.withLock {
+                    val shift = db.shiftDao().get(shiftId)
+                    if (shift?.ssccPool != null) {
+                        boxConfirmState.value = null
+                        palletConfirmState.value = null
+                        poolProgress.value = packing?.progress(shift)
+                    }
+                    showCurrentPallet()
+                }
             }
         } }
         // A send the app died inside is unknown, never resumed. Emitting the
@@ -509,6 +521,10 @@ class WorkViewModel(
                 // disassemble a box was ALSO recorded here as «НЕВЕРНЫЙ КОД»,
                 // with an error beep and a bumped error counter.
                 if (!scanning.value) return@collect
+                if (boxConfirmState.value != null) {
+                    signals.play(SignalKind.ERROR)
+                    return@collect
+                }
                 try {
                     onScan(event.raw)
                 } catch (_: app.markiro.handheld.core.grants.GrantDenied) {
@@ -653,18 +669,23 @@ class WorkViewModel(
         }
     }
 
-    private suspend fun poolAction(shift: ShiftEntity, raw: String? = null, pallet: Boolean = false) {
+    private suspend fun poolAction(
+        shift: ShiftEntity,
+        raw: String? = null,
+        pallet: Boolean = false,
+        confirmed: BoxUi? = null,
+    ) {
         val operator = session.state.value
         val id = operator.operator?.operatorId ?: return
         if (operator.locked || packing == null) return
         val progress = try {
-            if (raw != null && palletConfirmState.value != null) return signals.play(SignalKind.ERROR)
+            if (raw != null && (palletConfirmState.value != null || boxConfirmState.value != null)) return signals.play(SignalKind.ERROR)
             val current = poolProgress.value
             if (current != null && raw != null && current.next != 'M') {
                 poolProgress.value = current.copy(checking = true, error = null)
             }
             if (raw != null) packing.scan(shift, raw, id, hostSetLookup.takeIf { state.value.reachable })
-            else packing.early(shift, id, pallet)
+            else packing.early(shift, id, pallet, confirmed?.boxId, confirmed?.filled)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -724,8 +745,26 @@ class WorkViewModel(
         palletUi.value = PalletUi(open?.let { pallets.boxCount(it.palletId) } ?: 0, capacity)
     }
 
-    /** «Закрыть короб досрочно», with the operator having seen the count inside. */
-    fun closeEarly() {
+    fun requestEarlyBoxClose() {
+        val box = state.value.box ?: return
+        val pool = poolProgress.value ?: return
+        if (box.boxId != null && box.filled > 0 && box.filled == pool.items && !pool.checking &&
+            pool.retrySscc == null && pool.rescan == null && !pool.draft.finishBox) boxConfirmState.value = box
+    }
+
+    fun cancelEarlyBoxClose() {
+        boxConfirmState.value = null
+    }
+
+    fun confirmEarlyBoxClose() {
+        val confirmed = boxConfirmState.value ?: return
+        submitEarlyBoxClose(confirmed)
+    }
+
+    fun closeEarly() = submitEarlyBoxClose(null)
+
+    /** Confirm exactly the box and quantity shown. A scan already in flight may have changed both. */
+    private fun submitEarlyBoxClose(confirmed: BoxUi?) {
         // A second tap while the first close is still running would queue a close
         // of the box that first one just opened. `CloseBox` serialises them
         // anyway; this stops the pointless second attempt from being started.
@@ -735,9 +774,12 @@ class WorkViewModel(
                 printAwareWork {
                     if (awaitingPrintConfirmation()) return@printAwareWork
                     val shift = db.shiftDao().get(shiftId) ?: return@printAwareWork
-                    if (shift.ssccPool != null) poolAction(shift) else closeAndPrint(shift)
+                    if (shift.ssccPool != null) {
+                        if (confirmed != null && confirmed == boxConfirmState.value) poolAction(shift, confirmed = confirmed)
+                    } else if (confirmed == null) closeAndPrint(shift)
                 }
             } finally {
+                if (confirmed != null) boxConfirmState.compareAndSet(confirmed, null)
                 closing.set(false)
             }
         } }
