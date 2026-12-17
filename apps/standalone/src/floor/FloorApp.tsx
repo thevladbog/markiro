@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { PoolClient } from "./work/pool.js";
 import {
   useCallback,
@@ -617,7 +618,15 @@ export function FloorApp({
       void palletLink
         .refresh()
         .then(async () => {
-          if (!poolApi) await palletLink.topUp((await palletStore.read()).open?.palletIssuer);
+          const [saved] = poolApi
+            ? await local.query(
+                "SELECT mode FROM floor_warehouse_roll WHERE host_id=? AND device_id=?",
+                [hostId, deviceId],
+                z.object({ mode: z.enum(["auto", "first", "last"]) }),
+              )
+            : [];
+          if (!saved || saved.mode === "auto")
+            await palletLink.topUp((await palletStore.read()).open?.palletIssuer);
         })
         .then(() => {
           if (alive.current && current.current.view.kind === "pallet_assembly" && !ending.current) {
@@ -626,7 +635,17 @@ export function FloorApp({
         })
         .catch(() => undefined);
     }
-  }, [poolApi, palletAssemblyActive, online, shiftReads.done, palletLink, palletStore]);
+  }, [
+    local,
+    hostId,
+    deviceId,
+    poolApi,
+    palletAssemblyActive,
+    online,
+    shiftReads.done,
+    palletLink,
+    palletStore,
+  ]);
 
   if (view.kind === "setup") {
     const { back } = view;

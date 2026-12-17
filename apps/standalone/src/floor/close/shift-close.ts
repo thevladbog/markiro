@@ -327,6 +327,15 @@ export async function closeShift(
   try {
     await local.transaction([
       ...guards,
+      ...(shift.snapshot.ssccPool
+        ? [
+            {
+              sql: "UPDATE floor_shifts SET id=id WHERE host_id=? AND device_id=? AND id=? AND NOT EXISTS (SELECT 1 FROM floor_pool_labels WHERE host_id=? AND device_id=? AND shift_id=? AND state IN ('pending','active'))",
+              values: [...scope, ...scope],
+              expectedChanges: 1,
+            },
+          ]
+        : []),
       {
         sql:
           "DELETE FROM floor_boxes WHERE host_id = ? AND device_id = ? AND shift_id = ? " +

@@ -1,3 +1,4 @@
+import { fireEvent, within } from "@testing-library/react";
 import { buildSscc } from "@markiro/domain";
 import { describe, it, expect, vi } from "vitest";
 import type { SsccPool } from "../src/host/protocol.js";
@@ -8,6 +9,44 @@ import { printStation } from "./support/printing.js";
 import { km, PREFIX, rows } from "./support/floor-work.js";
 
 describe("WorkScreen · labels scanned in packing order", () => {
+  it("resumes the scanner when shift close needs a label for a partial box", async () => {
+    const at = await printStation();
+    at.shift.snapshot.ssccPool = { source: "general", order: "MB" };
+    const work = renderWork(at);
+    const sscc = buildSscc(0, PREFIX, 5);
+    const claimLabel = vi.fn(async () => ({
+      kind: "box" as const,
+      sscc,
+      counterpartyId: null,
+      block: {
+        id: crypto.randomUUID(),
+        issuerPrefix: PREFIX,
+        fromSerial: 5,
+        toSerial: 5,
+        extension: 0,
+      },
+    }));
+    work.rerender({
+      online: true,
+      poolApi: { claimLabel, labelStock: async () => ({ boxes: 1, pallets: 0, assigned: [] }) },
+    });
+    await work.scanner.listening();
+    await work.settled();
+    await work.scan(km("Z1"));
+    await work.press("Закрыть смену");
+    await work.settled();
+    work.pause();
+    const actions = work.view.container.querySelector<HTMLElement>(".shift-close__actions");
+    if (!actions) throw Error("missing close prompt");
+    fireEvent.click(within(actions).getByRole("button", { name: "Закрыть короб" }));
+    await work.settled();
+    await work.scan("]C100" + sscc);
+    await work.settled();
+    expect(claimLabel).toHaveBeenCalledTimes(1);
+    expect(rows(at.db, "SELECT sscc FROM floor_boxes WHERE closed_at IS NOT NULL")).toEqual([
+      { sscc },
+    ]);
+  });
   const orders: SsccPool["order"][] = ["BM", "MB", "PBM", "PMB", "BPM", "BMP", "MPB", "MBP"];
   for (const order of orders)
     it(order + " commits exactly the scanned packages and no print jobs", async () => {

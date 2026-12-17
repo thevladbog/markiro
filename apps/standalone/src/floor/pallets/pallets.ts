@@ -1,4 +1,4 @@
-import { poolSerial, consumeGrant, clearEarly } from "../work/pool.js";
+import { poolSerial, consumeGrant, clearEarly, earlyLevels, activeGrant } from "../work/pool.js";
 import { buildSscc, DomainError } from "@markiro/domain";
 import { z } from "zod";
 
@@ -375,7 +375,20 @@ export async function closePalletIfFull(
   pallets: ShiftPallets,
 ): Promise<PalletCloseResult | null> {
   const open = await readOpenPallet(context.local, context.pairing, context.shift.copy.id);
-  if (open === null || open.boxCount < pallets.capacity) return null;
+  if (open === null) return null;
+  if (open.boxCount < pallets.capacity) {
+    if (!context.shift.snapshot.ssccPool) return null;
+    const scope = {
+      local: context.local,
+      pairing: context.pairing,
+      shiftId: context.shift.copy.id,
+    };
+    if (
+      !(await activeGrant(scope, "pallet")) ||
+      !(await earlyLevels(scope, { pallet: open.boxCount })).has("pallet")
+    )
+      return null;
+  }
   return closeOpenPallet(context, pallets);
 }
 

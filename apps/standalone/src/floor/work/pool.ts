@@ -1,3 +1,4 @@
+import { SSCC_HELD_SQL } from "../sscc-held.js";
 import { buildSscc, parseScannedSscc } from "@markiro/domain";
 import { z } from "zod";
 import type { HostApi } from "../../host/api.js";
@@ -82,7 +83,7 @@ export async function earlyLevels(scope: PoolScope, counts: Partial<Record<Level
     key(scope),
     z.object({ kind: z.enum(["box", "pallet"]), quantity: z.number() }),
   );
-  const stale = rows.filter((r) => counts[r.kind] !== r.quantity);
+  const stale = rows.filter((r) => counts[r.kind] !== undefined && counts[r.kind] !== r.quantity);
   if (stale.length) await scope.local.transaction(stale.map((r) => clearEarly(scope, r.kind)));
   return new Set(rows.filter((r) => counts[r.kind] === r.quantity).map((r) => r.kind));
 }
@@ -132,6 +133,13 @@ export async function claimPoolLabel(
   const sscc = parseScannedSscc(raw.trim());
   if (!sscc) throw new PoolError("pool.mismatch");
   const { local } = scope;
+  const held = await local.query(SSCC_HELD_SQL, [sscc, sscc, sscc], z.object({ n: z.number() }));
+  const other = await local.query(
+    "SELECT 1 AS n FROM floor_pool_labels WHERE sscc=? AND state IN ('active','used') LIMIT 1",
+    [sscc],
+    z.object({ n: z.number() }),
+  );
+  if (held.length || other.length) throw new PoolError("pool.taken");
   const pending = await unresolvedLabel(scope, kind);
   if (pending?.state === "pending" && pending.sscc !== sscc) throw new PoolError("pool.retry");
   const values = [...key(scope), kind, sscc];

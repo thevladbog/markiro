@@ -118,6 +118,8 @@ async fn opening_creates_the_reference_tables_in_wal_mode_and_keeps_data() {
             "floor_exceptions",
             "floor_pallet_exceptions",
             "floor_pallets",
+            "floor_pool_early",
+            "floor_pool_labels",
             "floor_print_jobs",
             "floor_restore_epochs",
             "floor_scans",
@@ -127,6 +129,7 @@ async fn opening_creates_the_reference_tables_in_wal_mode_and_keeps_data() {
             "floor_sign_in_failures",
             "floor_sscc_blocks",
             "floor_unit_labels",
+            "floor_warehouse_roll",
             "installation_dataset_epochs",
             "outbox",
             "pallet_assembly_members",
@@ -1042,6 +1045,7 @@ fn without_0016(rows: Vec<Value>, before: &[Value]) -> Vec<Value> {
         .filter(|row| row["tbl_name"] != "installation_dataset_epochs")
         .filter(|row| row["tbl_name"] != "floor_shift_participation")
         .filter(|row| row["tbl_name"] != "floor_set_marks")
+        .filter(|row| !matches!(row["tbl_name"].as_str(),Some("floor_pool_early"|"floor_pool_labels"|"floor_warehouse_roll")))
         .filter(|row| row["name"] != "floor_pallets_digit_insert" && row["name"] != "floor_pallets_digit_update")
         .map(|mut row| {
             // Undo only the four DDL differences introduced by 0027 for this
@@ -2044,12 +2048,15 @@ async fn every_table_has_a_forget_class() {
             "floor_exceptions",
             "floor_pallet_exceptions",
             "floor_pallets",
+            "floor_pool_early",
+            "floor_pool_labels",
             "floor_print_jobs",
             "floor_scans",
             "floor_set_marks",
             "floor_shifts",
             "floor_sscc_blocks",
             "floor_unit_labels",
+            "floor_warehouse_roll",
             "outbox",
             "pallet_assembly_members",
             "pallet_assembly_outbox",
@@ -3423,6 +3430,14 @@ async fn the_floors_repeating_reads_search_an_index() {
         (
             "DELETE FROM floor_boxes WHERE host_id = ? AND device_id = ? AND shift_id = ?",
             "floor_boxes_shift (host_id=? AND device_id=? AND shift_id=?",
+        ),
+        (
+            "DELETE FROM floor_pool_early WHERE host_id = ? AND device_id = ? AND shift_id = ?",
+            "sqlite_autoindex_floor_pool_early_1 (host_id=? AND device_id=? AND shift_id=?",
+        ),
+        (
+            "DELETE FROM floor_pool_labels WHERE host_id = ? AND device_id = ? AND shift_id = ?",
+            "sqlite_autoindex_floor_pool_labels_2 (host_id=? AND device_id=? AND shift_id=?",
         ),
         (
             "DELETE FROM floor_set_marks WHERE host_id = ? AND device_id = ? AND shift_id = ?",

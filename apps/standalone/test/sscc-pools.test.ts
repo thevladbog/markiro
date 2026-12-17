@@ -83,6 +83,11 @@ describe("Preprinted rolls", () => {
     expect(await activeGrant(scope, "box")).toEqual(grant);
     await local.transaction([consumeGrant(grant.block.id)]);
     expect(await unresolvedLabel(scope)).toBeNull();
+    const otherScope = { ...scope, shiftId: "new-shift" };
+    await expect(claimPoolLabel(otherScope, "box", grant.sscc, claim)).rejects.toThrow(
+      "pool.taken",
+    );
+    expect(claim).toHaveBeenCalledTimes(3);
     expect((await cacheStock(scope, { boxes: 1, pallets: 0, assigned: [grant] })).boxes).toBe(0);
     await expect(claimPoolLabel(scope, "box", grant.sscc, null)).rejects.toThrow();
     expect(await activeGrant(scope, "box")).toBeNull();

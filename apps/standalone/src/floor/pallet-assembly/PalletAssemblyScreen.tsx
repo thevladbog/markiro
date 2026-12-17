@@ -207,6 +207,7 @@ export function PalletAssemblyScreen({
 
   const change = useCallback(
     (next: Panel) => {
+      if (next.kind === "assembly" && latest.current.panel.kind === "assembly") return;
       epoch.current += 1;
       latest.current.panel = next;
       source.clearPendingInput();
@@ -434,6 +435,12 @@ export function PalletAssemblyScreen({
       const finish =
         (await earlyLevels(scope, { pallet: p?.boxes.length ?? 0 })).has("pallet") ||
         !!(p && p.product.capacity !== null && p.boxes.length >= p.product.capacity);
+      if (active && finish && p) {
+        const state = latest.current.load;
+        if (state.kind === "ready") await closePallet(p, state.data.settings);
+        showFeedback({ title: all("pool.scanAgain"), sscc, tone: "warn" }, "duplicate");
+        return;
+      }
       if (!active && (mode === "first" || finish)) {
         try {
           const grant = await claimPoolLabel(

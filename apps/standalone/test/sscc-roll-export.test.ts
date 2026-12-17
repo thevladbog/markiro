@@ -44,15 +44,13 @@ describe("SSCC labels from the final aggregation", () => {
       freeBoxes: 1,
       freePallets: 0,
       used: 0,
-      items: rows.boxes
-        .slice(0, 2)
-        .map((b, i) => ({
-          kind: "box",
-          status: i ? "free" : "held",
-          position: i + 1,
-          sscc: b.sscc,
-          deviceId: null,
-        })),
+      items: rows.boxes.slice(0, 2).map((b, i) => ({
+        kind: "box",
+        status: i ? "free" : "held",
+        position: i + 1,
+        sscc: b.sscc,
+        deviceId: null,
+      })),
     });
     await saveRoll(files, pool, "csv");
     const text = new TextDecoder().decode(files.save.mock.calls[0]?.[1][0]?.bytes);

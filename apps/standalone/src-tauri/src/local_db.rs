@@ -103,7 +103,6 @@ pub const TABLE_CLASSES: &[(&str, TableClass)] = &[
     ("floor_exceptions", TableClass::DeviceData),
     ("floor_pallet_exceptions", TableClass::DeviceData),
     ("floor_pallets", TableClass::DeviceData),
-    ("floor_warehouse_roll", TableClass::DeviceData),
     ("floor_pool_early", TableClass::DeviceData),
     ("floor_pool_labels", TableClass::DeviceData),
     ("floor_print_jobs", TableClass::DeviceData),
@@ -118,6 +117,7 @@ pub const TABLE_CLASSES: &[(&str, TableClass)] = &[
     ("floor_sscc_blocks", TableClass::DeviceData),
     // The unit label jobs (plan РЕЖ part B, migration `0015`): this device's records.
     ("floor_unit_labels", TableClass::DeviceData),
+    ("floor_warehouse_roll", TableClass::DeviceData),
     ("installation_dataset_epochs", TableClass::Installation),
     ("outbox", TableClass::DeviceData),
     ("pallet_assembly_members", TableClass::DeviceData),

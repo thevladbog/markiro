@@ -1382,6 +1382,7 @@ export function WorkScreen(props: WorkScreenProps) {
         const next = await poolProgress(now);
         if (next?.step !== "close") {
           if (alive.current) setProgress(next);
+          if (stopRef.current?.kind === "close") setStop(null);
           return;
         }
         full = false;
@@ -2189,13 +2190,19 @@ export function WorkScreen(props: WorkScreenProps) {
             const progress = await poolProgress(now);
             if (
               pending &&
-              (pending.state === "pending" || (!progress?.hasBoxes && !progress?.hasMarks))
+              (pending.state === "pending" ||
+                (progress?.box && !progress.hasMarks) ||
+                (!progress?.hasBoxes && !progress?.hasMarks))
             ) {
               setStop(null);
               show(
                 "error",
                 now.t(pending.state === "pending" ? "pool.retry" : "pool.finish"),
-                formatSsccHri(pending.sscc),
+                formatSsccHri(
+                  pending.state === "pending"
+                    ? pending.sscc
+                    : (progress?.box?.sscc ?? pending.sscc),
+                ),
               );
               return;
             }
