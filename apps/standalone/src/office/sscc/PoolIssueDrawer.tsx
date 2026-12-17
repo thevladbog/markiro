@@ -7,7 +7,6 @@ import type { PoolIssue, PoolDetail } from "../../host/pools.js";
 import type { OfficeShift } from "../../host/protocol.js";
 import { EntityDrawer } from "../EntityDrawer.js";
 import { LoadError } from "../page-state.js";
-import { FormDialog } from "../FormDialog.js";
 import { officeKeys, useOfficeMutation, useOfficeQuery } from "../office-query.js";
 import {
   fieldNumber,
@@ -152,176 +151,186 @@ function IssueFields({
         .filter((r) => r.count > 0)
         .map((r) => ({ ...r, description: r.from + "…" + (r.from + r.count - 1), mono: true }))
     : [];
-  return (
-    <>
+  if (review)
+    return (
       <EntityDrawer
-        title={title}
         dirty={false}
-        submitLabel={t("office.pools.preview")}
-        submitDisabled={problems.length > 0}
-        onSubmit={reviewIssue}
-        onClose={onClose}
+        cancelLabel={t("office.pools.backToFields")}
+        title={t("office.pools.confirm", { count: review.boxes + review.pallets })}
+        submitLabel={t("office.pools.issue", { count: review.boxes + review.pallets })}
+        onClose={() => setReview(null)}
+        onSubmit={submit}
+        submitDisabled={error !== null && error !== "office.pools.issueUnknown"}
       >
-        {shift ? (
-          <strong>
-            {ownerName(registry, owner?.counterpartyId ?? null)} · {shift.number}
-          </strong>
-        ) : (
-          <Select
-            label={t("office.pools.owner")}
-            options={[
-              { value: "", label: registry.orgName },
-              ...customers.map((c) => ({ value: c.id, label: c.name })),
-            ]}
-            value={chosen}
-            onValueChange={setChosen}
-          />
-        )}
-        {owner && (
-          <div className="pool-line">
-            <span>{t("office.pools.prefix", { prefix: owner.issuerPrefix })}</span>
-            {!palletOnly && (
-              <span>{t("office.pools.boxDigit", { digit: owner.boxExtension })}</span>
-            )}
-            {!boxOnly && (
-              <span>{t("office.pools.palletDigit", { digit: owner.palletExtension })}</span>
-            )}
-          </div>
-        )}
-        {palletsAllowed ? (
-          <RadioGroup
-            className="pool-options"
-            label={t("office.pools.layout")}
-            options={["kits", "boxesOnly", "palletsOnly"].map((value) => ({
-              value,
-              label: t("office.pools." + value),
-            }))}
-            value={layout}
-            onValueChange={setLayout}
-          />
-        ) : (
-          !shift && <p className="office-note">{t("office.pools.palletsLicense")}</p>
-        )}
-        <div className="pool-fields">
-          {boxOnly ? (
-            <Input
-              label={t("office.pools.boxCount")}
-              inputMode="numeric"
-              mono
-              value={boxText}
-              onChange={(e) => setBoxText(e.target.value)}
-            />
-          ) : (
-            <>
-              <Input
-                label={t("office.pools.palletCount")}
-                inputMode="numeric"
-                mono
-                value={palletText}
-                onChange={(e) => setPalletText(e.target.value)}
-              />
-              {!palletOnly && (
-                <Input
-                  label={t("office.pools.capacity")}
-                  inputMode="numeric"
-                  mono
-                  disabled={!!shift}
-                  value={capacityText}
-                  onChange={(e) => setCapacityText(e.target.value)}
-                />
-              )}
-              <Input
-                label={t("office.pools.copies")}
-                inputMode="numeric"
-                mono
-                value={copyText}
-                onChange={(e) => setCopyText(e.target.value)}
-              />
-            </>
+        <strong>
+          {ownerName(registry, review.counterpartyId)} ·{" "}
+          {shift ? shift.number : t("office.pools.general")}
+        </strong>
+        <div className="pool-line">
+          <span>{t("office.pools.prefix", { prefix: review.issuerPrefix })}</span>
+          {review.boxes > 0 && (
+            <span>{t("office.pools.boxDigit", { digit: review.boxExtension })}</span>
+          )}
+          {review.pallets > 0 && (
+            <span>{t("office.pools.palletDigit", { digit: review.palletExtension })}</span>
           )}
         </div>
-        {valid && (
+        <div className="pool-stats">
+          <strong>{t("office.pools.different", { count: review.boxes + review.pallets })}</strong>
+          <strong>{t("office.pools.labels", { count: physicalCount(review) })}</strong>
+        </div>
+        <DefinitionGrid layout="rows" items={ranges} />
+        <Alert tone="warn">{t("office.pools.reserve")}</Alert>
+        {error && (
+          <Alert
+            tone="error"
+            action={
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setReview(null);
+                  onReload();
+                }}
+              >
+                {t("office.pools.reload")}
+              </Button>
+            }
+          >
+            {t(error)}
+          </Alert>
+        )}
+      </EntityDrawer>
+    );
+  return (
+    <EntityDrawer
+      title={title}
+      dirty={false}
+      submitLabel={t("office.pools.preview")}
+      submitDisabled={problems.length > 0}
+      onSubmit={reviewIssue}
+      onClose={onClose}
+    >
+      {shift ? (
+        <strong>
+          {ownerName(registry, owner?.counterpartyId ?? null)} · {shift.number}
+        </strong>
+      ) : (
+        <Select
+          label={t("office.pools.owner")}
+          options={[
+            { value: "", label: registry.orgName },
+            ...customers.map((c) => ({ value: c.id, label: c.name })),
+          ]}
+          value={chosen}
+          onValueChange={setChosen}
+        />
+      )}
+      {owner && (
+        <div className="pool-line">
+          <span>{t("office.pools.prefix", { prefix: owner.issuerPrefix })}</span>
+          {!palletOnly && <span>{t("office.pools.boxDigit", { digit: owner.boxExtension })}</span>}
+          {!boxOnly && (
+            <span>{t("office.pools.palletDigit", { digit: owner.palletExtension })}</span>
+          )}
+        </div>
+      )}
+      {palletsAllowed ? (
+        <RadioGroup
+          className="pool-options"
+          label={t("office.pools.layout")}
+          options={["kits", "boxesOnly", "palletsOnly"].map((value) => ({
+            value,
+            label: t("office.pools." + value),
+          }))}
+          value={layout}
+          onValueChange={setLayout}
+        />
+      ) : (
+        !shift && <p className="office-note">{t("office.pools.palletsLicense")}</p>
+      )}
+      <div className="pool-fields">
+        {boxOnly ? (
+          <Input
+            label={t("office.pools.boxCount")}
+            inputMode="numeric"
+            mono
+            value={boxText}
+            onChange={(e) => setBoxText(e.target.value)}
+          />
+        ) : (
           <>
-            <div className="pool-stats" aria-live="polite">
-              <strong>{t("office.pools.different", { count: unique })}</strong>
-              <strong>{t("office.pools.labels", { count: labels })}</strong>
-            </div>
-            <div>
-              <strong>{t("office.pools.order")}</strong>
-              <p className="office-note">
-                {t(
-                  boxOnly
-                    ? "office.pools.boxLayout"
-                    : palletOnly
-                      ? "office.pools.copiesHint"
-                      : "office.pools.composition",
-                  { copies, boxes: capacityText },
-                )}
-              </p>
-              {!palletOnly &&
-                !boxOnly &&
-                [1, pallets]
-                  .filter((n, i) => i === 0 || n > 1)
-                  .map((n) => (
-                    <div key={n} className="pool-line">
-                      <code>
-                        {(n - 1) * (labels / pallets) + 1}…{n * (labels / pallets)}
-                      </code>
-                      <span>
-                        {t("pool.pallet")} {n} × {copies} → {t("office.pools.boxes")} ×{" "}
-                        {capacityText}
-                      </span>
-                    </div>
-                  ))}
-            </div>
+            <Input
+              label={t("office.pools.palletCount")}
+              inputMode="numeric"
+              mono
+              value={palletText}
+              onChange={(e) => setPalletText(e.target.value)}
+            />
+            {!palletOnly && (
+              <Input
+                label={t("office.pools.capacity")}
+                inputMode="numeric"
+                mono
+                disabled={!!shift}
+                value={capacityText}
+                onChange={(e) => setCapacityText(e.target.value)}
+              />
+            )}
+            <Input
+              label={t("office.pools.copies")}
+              inputMode="numeric"
+              mono
+              value={copyText}
+              onChange={(e) => setCopyText(e.target.value)}
+            />
           </>
         )}
-        {problems.map((reason) => (
-          <Alert key={reason} tone="error">
-            {reason}
-          </Alert>
-        ))}
-        <Alert tone="info">
-          {shift
-            ? t("office.pools.dedicatedOnly", { number: shift.number })
-            : t("office.pools.scopeHint")}
-        </Alert>
-      </EntityDrawer>
-      {review && (
-        <FormDialog
-          title={t("office.pools.confirm", { count: review.boxes + review.pallets })}
-          submitLabel={t("office.pools.issue", { count: review.boxes + review.pallets })}
-          onClose={() => setReview(null)}
-          onSubmit={submit}
-          submitDisabled={error !== null && error !== "office.pools.issueUnknown"}
-        >
-          <strong>
-            {ownerName(registry, review.counterpartyId)} ·{" "}
-            {shift ? shift.number : t("office.pools.general")}
-          </strong>
-          <span>{t("office.pools.prefix", { prefix: review.issuerPrefix })}</span>
-          <DefinitionGrid layout="rows" items={ranges} />
-          <Alert tone="warn">{t("office.pools.reserve")}</Alert>
-          {error && (
-            <Alert
-              tone="error"
-              action={
-                <Button
-                  variant="secondary"
-                  onClick={() => {
-                    setReview(null);
-                    onReload();
-                  }}
-                >
-                  {t("office.pools.reload")}
-                </Button>
-              }
-            >
-              {t(error)}
-            </Alert>
-          )}
-        </FormDialog>
+      </div>
+      {valid && (
+        <>
+          <div className="pool-stats" aria-live="polite">
+            <strong>{t("office.pools.different", { count: unique })}</strong>
+            <strong>{t("office.pools.labels", { count: labels })}</strong>
+          </div>
+          <div>
+            <strong>{t("office.pools.order")}</strong>
+            <p className="office-note">
+              {t(
+                boxOnly
+                  ? "office.pools.boxLayout"
+                  : palletOnly
+                    ? "office.pools.copiesHint"
+                    : "office.pools.composition",
+                { copies, boxes: capacityText },
+              )}
+            </p>
+            {!palletOnly &&
+              !boxOnly &&
+              [1, pallets]
+                .filter((n, i) => i === 0 || n > 1)
+                .map((n) => (
+                  <div key={n} className="pool-line">
+                    <code>
+                      {(n - 1) * (labels / pallets) + 1}…{n * (labels / pallets)}
+                    </code>
+                    <span>
+                      {t("pool.pallet")} {n} × {copies} → {t("office.pools.boxes")} × {capacityText}
+                    </span>
+                  </div>
+                ))}
+          </div>
+        </>
       )}
-    </>
+      {problems.map((reason) => (
+        <Alert key={reason} tone="error">
+          {reason}
+        </Alert>
+      ))}
+      <Alert tone="info">
+        {shift
+          ? t("office.pools.dedicatedOnly", { number: shift.number })
+          : t("office.pools.scopeHint")}
+      </Alert>
+    </EntityDrawer>
   );
 }

@@ -133,6 +133,13 @@ describe("office preprinted SSCC", () => {
     change("Копий на палету", "2");
     change("Палет", "3");
     await press("Проверить выпуск");
+    const confirmation = screen.getByRole("dialog", { name: "Выпустить 3 SSCC?" });
+    expect(confirmation.classList.contains("mk-side-panel")).toBe(true);
+    expect(screen.queryByRole("button", { name: "Проверить выпуск" })).toBeNull();
+    expect(session.api.issuePool).not.toHaveBeenCalled();
+    await press("К параметрам");
+    expect(screen.getByLabelText("Палет")).toHaveProperty("value", "3");
+    await press("Проверить выпуск");
     await press("Выпустить 3 SSCC");
     await waitFor(() =>
       expect(session.api.issuePool).toHaveBeenCalledWith(
@@ -295,7 +302,13 @@ describe("office preprinted SSCC", () => {
     expect(await screen.findByLabelText("Количество коробов")).toHaveProperty("value", "120");
     expect(screen.queryByLabelText("Копий на палету")).toBeNull();
     await press("Проверить выпуск");
+    const confirmation = screen.getByRole("dialog", { name: "Выпустить 120 SSCC?" });
+    expect(confirmation.classList.contains("mk-side-panel")).toBe(true);
+    expect(screen.queryByRole("button", { name: "Проверить выпуск" })).toBeNull();
     expect(session.api.issuePool).not.toHaveBeenCalled();
+    await press("К параметрам");
+    expect(screen.getByLabelText("Количество коробов")).toHaveProperty("value", "120");
+    await press("Проверить выпуск");
     await press("Выпустить 120 SSCC");
     await screen.findByText(/Проверьте историю/);
     await press("Выпустить 120 SSCC");
@@ -316,7 +329,7 @@ describe("office preprinted SSCC", () => {
     renderOffice(session, { initialPath: "/shifts?shift=" + shift.id + "&tab=pools" });
     expect(await screen.findByRole("link", { name: "Общие пулы" })).toHaveProperty(
       "href",
-      expect.stringContaining("/sscc?tab=pools"),
+      expect.stringContaining("/shifts/pools"),
     );
     expect(screen.queryByRole("button", { name: "Создать пул смены" })).toBeNull();
     expect(await screen.findByRole("button", { name: /Открыть пул/ })).toBeTruthy();
@@ -344,8 +357,11 @@ describe("office preprinted SSCC", () => {
         details: {},
       }),
     );
-    renderOffice(session, { initialPath: "/sscc" });
-    fireEvent.click(await screen.findByRole("tab", { name: "Пулы этикеток" }));
+    renderOffice(session, { initialPath: "/shifts" });
+    expect(screen.queryByRole("link", { name: "Облачная история" })).toBeNull();
+    expect(await screen.findByRole("link", { name: "Список смен", current: "page" })).toBeTruthy();
+    fireEvent.click(await screen.findByRole("link", { name: "Пулы SSCC" }));
+    expect(await screen.findByRole("link", { name: "Пулы SSCC", current: "page" })).toBeTruthy();
     await press("Создать общий пул");
     await screen.findByLabelText("Палет");
     chooseValueOn(

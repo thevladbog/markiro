@@ -37,16 +37,28 @@ function UnsupportedTimeZone() {
 
 const cloudDate = (date: string | null) => (date === null ? "—" : civilDateLabel(date));
 
-export function ShiftSourceLinks({ cloud = false }: { cloud?: boolean }) {
+export function ShiftSourceLinks({
+  cloud = false,
+  pools = false,
+}: {
+  cloud?: boolean;
+  pools?: boolean;
+}) {
   const { t } = useTranslation();
   return (
     <nav aria-label={t("office.cloudShifts.source")} className="office-source-nav">
-      <Link aria-current={!cloud ? "page" : undefined} to="/shifts">
+      <Link aria-current={!cloud && !pools ? "page" : undefined} to="/shifts">
         {t("office.cloudShifts.native")}
       </Link>
-      <Link aria-current={cloud ? "page" : undefined} to="/cloud-shifts">
-        {t("office.cloudShifts.cloud")}
-      </Link>
+      {cloud ? (
+        <Link aria-current="page" to="/cloud-shifts">
+          {t("office.cloudShifts.cloud")}
+        </Link>
+      ) : (
+        <Link aria-current={pools ? "page" : undefined} to="/shifts/pools">
+          {t("office.pools.nav")}
+        </Link>
+      )}
     </nav>
   );
 }

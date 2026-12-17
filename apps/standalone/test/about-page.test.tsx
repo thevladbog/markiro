@@ -92,12 +92,22 @@ beforeEach(() => {
 });
 
 describe("Информация", () => {
-  it("ignores an anchor it cannot decode instead of failing the page", async () => {
-    renderAbout(fakeAbout(), fakeOfficeFiles(), ONLINE, "/about#%E0");
-    expect(await screen.findByRole("heading", { name: "Информация", level: 1 })).toBeTruthy();
-    await waitFor(() =>
-      expect(screen.getByRole("heading", { name: "Лицензия", level: 2 })).toBeTruthy(),
-    );
+  it.each(["/about", "/about#%E0", "/about#missing", "/about#%70rogram"])(
+    "shows only the program at %s",
+    async (path) => {
+      renderAbout(fakeAbout(), fakeOfficeFiles(), ONLINE, path);
+      await screen.findByRole("heading", { name: "О программе", level: 2 });
+      expect(screen.queryByRole("heading", { name: "Лицензия", level: 2 })).toBeNull();
+      expect(
+        screen.getAllByRole("link", { current: "location" }).map((link) => link.textContent),
+      ).toEqual(["О программе"]);
+    },
+  );
+  it("opens only the update section from its deep link", async () => {
+    renderAbout(fakeAbout(), fakeOfficeFiles(), ONLINE, "/about#update");
+    expect(await screen.findByRole("heading", { name: "Обновление", level: 2 })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "О программе", level: 2 })).toBeNull();
+    expect(document.activeElement).toBe(document.getElementById("update"));
   });
 
   it("shows the program, the host, the protocol, the role and the system", async () => {
@@ -151,7 +161,7 @@ describe("Информация", () => {
   });
 
   it("shows the license the host computed in its section, no longer a placeholder", async () => {
-    const { session } = renderAbout(fakeAbout());
+    const { session } = renderAbout(fakeAbout(), fakeOfficeFiles(), ONLINE, "/about#license");
     const license = card("Лицензия");
     expect(await within(license).findByText("Действует")).toBeTruthy();
     expect(within(license).queryByText("Лицензирование ещё не подключено")).toBeNull();
@@ -161,7 +171,7 @@ describe("Информация", () => {
 
   it("shows exactly the two support addresses and nothing else, and opens mail through the shell", async () => {
     const about = fakeAbout();
-    renderAbout(about);
+    renderAbout(about, fakeOfficeFiles(), ONLINE, "/about#contacts");
     const contacts = card("Контакты и поддержка");
     expect(described(contacts, "Почта поддержки")).toBe("hello@v-b.tech");
     expect(described(contacts, "Запасной адрес")).toBe("vladislav.bogatyrev@gmail.com");
@@ -188,7 +198,7 @@ describe("Информация", () => {
         throw new ExternalLinkError("launch", "x");
       }),
     });
-    renderAbout(about);
+    renderAbout(about, fakeOfficeFiles(), ONLINE, "/about#contacts");
     fireEvent.click(screen.getByRole("button", { name: "Написать на hello@v-b.tech" }));
     expect(
       await screen.findByText(
@@ -199,7 +209,7 @@ describe("Информация", () => {
 
   it("builds the support text from the allowlist, copies it and shows it", async () => {
     const about = fakeAbout();
-    const { session } = renderAbout(about);
+    const { session } = renderAbout(about, fakeOfficeFiles(), ONLINE, "/about#support");
     session.api.getUsageStats.mockResolvedValue(
       usageStatsSchema.parse(
         JSON.parse(readFileSync(join(__dirname, "../proto/fixtures/usage-stats.json"), "utf8")),
@@ -238,7 +248,7 @@ describe("Информация", () => {
 
   it("keeps the text on screen to copy by hand when the clipboard refuses", async () => {
     writeText.mockRejectedValue(new Error("denied"));
-    renderAbout(fakeAbout());
+    renderAbout(fakeAbout(), fakeOfficeFiles(), ONLINE, "/about#support");
     fireEvent.click(await screen.findByRole("button", { name: "Сформировать и скопировать" }));
     await screen.findByText(/Не удалось скопировать в буфер обмена/);
     expect(screen.getByRole("textbox", { name: "Сведения для поддержки" })).toBeTruthy();
@@ -246,7 +256,7 @@ describe("Информация", () => {
 
   it("saves the text into a file through the office's files and shows the folder", async () => {
     const files = fakeOfficeFiles();
-    renderAbout(fakeAbout(), files);
+    renderAbout(fakeAbout(), files, ONLINE, "/about#support");
     fireEvent.click(await screen.findByRole("button", { name: "Сформировать и скопировать" }));
     fireEvent.click(await screen.findByRole("button", { name: "Сохранить в файл" }));
     await screen.findByText(/Файл сохранён: /);
@@ -264,7 +274,7 @@ describe("Информация", () => {
   it("says when the file could not be saved", async () => {
     const files = fakeOfficeFiles();
     files.save.mockRejectedValue(new Error("disk full"));
-    renderAbout(fakeAbout(), files);
+    renderAbout(fakeAbout(), files, ONLINE, "/about#support");
     fireEvent.click(await screen.findByRole("button", { name: "Сформировать и скопировать" }));
     fireEvent.click(await screen.findByRole("button", { name: "Сохранить в файл" }));
     await screen.findByText(/Не удалось сохранить файл/);
@@ -272,7 +282,7 @@ describe("Информация", () => {
 
   it("opens a letter with no body for «Написать в поддержку»: the text is never in the link", async () => {
     const about = fakeAbout();
-    renderAbout(about);
+    renderAbout(about, fakeOfficeFiles(), ONLINE, "/about#support");
     fireEvent.click(await screen.findByRole("button", { name: "Сформировать и скопировать" }));
     await screen.findByText("Сведения скопированы в буфер обмена.");
     fireEvent.click(screen.getByRole("button", { name: "Написать в поддержку" }));
@@ -329,7 +339,10 @@ describe("Информация", () => {
     await waitFor(() => expect(program.getAttribute("aria-current")).toBe("location"));
     expect(license.hasAttribute("aria-current")).toBe(false);
     expect(document.activeElement).toBe(document.getElementById("program"));
-    expect(screen.getByRole("heading", { name: "Обновление", level: 2 })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Лицензия", level: 2 })).toBeNull();
+    expect(screen.getByRole("heading", { name: "О программе", level: 2 })).toBeTruthy();
+    fireEvent.click(within(toc).getByRole("link", { name: "Обновление" }));
+    expect(await screen.findByRole("heading", { name: "Обновление", level: 2 })).toBeTruthy();
   });
 
   it("is a page of the office's «Сервис» for both roles, and works without the shell", async () => {
@@ -342,7 +355,11 @@ describe("Информация", () => {
       await screen.findByRole("heading", { name: "Информация", level: 1 });
       // No Tauri here: every part falls back to «неизвестно» and the page still stands.
       await screen.findByText("хост не отвечает");
-      expect(screen.getByRole("heading", { name: "Контакты и поддержка", level: 2 })).toBeTruthy();
+      expect(screen.queryByRole("heading", { name: "Контакты и поддержка", level: 2 })).toBeNull();
+      fireEvent.click(screen.getByRole("link", { name: "Контакты и поддержка" }));
+      expect(
+        await screen.findByRole("heading", { name: "Контакты и поддержка", level: 2 }),
+      ).toBeTruthy();
       unmount();
     }
   });

@@ -1,6 +1,7 @@
 import type { TFunction } from "i18next";
 
-import type { ShiftPeriod } from "../../host/api.js";
+import type { CloudShiftCard } from "../../host/cloud-history-read.js";
+import type { HostApi, ShiftPeriod } from "../../host/api.js";
 import type {
   CounterpartyRecord,
   LabelTemplateSummary,
@@ -12,6 +13,39 @@ import type {
 import { civilDaysBetween, isCivilDate } from "../../lib/civil-date.js";
 import { shiftProductTitle } from "../../lib/shift-product.js";
 import { templateFitsSlot } from "../../lib/template-eligibility.js";
+
+// A snapshot is never a writable OfficeShift, even if its UUID matches a local one.
+export type ImportedShift = CloudShiftCard["shift"] & {
+  cloud: CloudShiftCard;
+  status: "closed";
+  lotNumber?: never;
+};
+export type ShiftRow = OfficeShift | ImportedShift;
+
+export async function importedShifts(
+  api: HostApi,
+  token: string,
+  period: ShiftPeriod | null,
+): Promise<ImportedShift[]> {
+  const rows: ImportedShift[] = [];
+  const production = period?.from && period.to ? { from: period.from, to: period.to } : {};
+  // A local page, search and sort must operate on the whole imported window.
+  for (let page = 1; ; page++) {
+    const result = await api.listCloudShifts(token, { ...production, page });
+    if (result.page !== page) throw new Error("Unexpected cloud history page");
+    for (const cloud of result.items) {
+      const date = cloud.shift.plannedDate;
+      if (
+        period?.plannedFrom &&
+        period.plannedTo &&
+        (!date || date < period.plannedFrom || date > period.plannedTo)
+      )
+        continue;
+      rows.push({ ...cloud.shift, status: "closed", cloud });
+    }
+    if (page >= result.pageCount) return rows;
+  }
+}
 
 /** What the status filter keeps. */
 export type ShiftStatusFilter = "all" | ShiftStatus;
@@ -121,11 +155,11 @@ export interface ShiftFilters {
  * `productName` is the product's own name for the search: not the start of
  * its id or a mark that the list shows when the name is missing or archived.
  */
-export function findShifts(
-  shifts: readonly OfficeShift[],
+export function findShifts<T extends ShiftRow>(
+  shifts: readonly T[],
   filters: ShiftFilters,
-  productName: (shift: OfficeShift) => string,
-): OfficeShift[] {
+  productName: (shift: T) => string,
+): T[] {
   const text = filters.search.trim().toLocaleLowerCase("ru");
   return shifts.filter(
     (shift) =>
@@ -185,23 +219,26 @@ export function shiftUnits(shift: Pick<OfficeShift, "mode" | "totals">): number 
  * `names` gives the line's and the product's own names; numbers compare as numbers
  * («OCT26-010» after «OCT26-004»), a missing plan sorts last in both directions.
  */
-export function sortShifts(
-  shifts: readonly OfficeShift[],
+export function sortShifts<T extends ShiftRow>(
+  shifts: readonly T[],
   key: ShiftSortKey,
   dir: ShiftSortDir,
-  names: { line: (shift: OfficeShift) => string; product: (shift: OfficeShift) => string },
-): OfficeShift[] {
+  names: { line: (shift: T) => string; product: (shift: T) => string },
+): T[] {
   const sign = dir === "asc" ? 1 : -1;
   const text = (a: string, b: string) => a.localeCompare(b, "ru", { numeric: true });
   const number = (a: number, b: number) => a - b;
-  const compare = (a: OfficeShift, b: OfficeShift): number => {
+  const date = (a: string | null, b: string | null) =>
+    a === null || b === null ? (a === b ? 0 : a === null ? 1 : -1) : sign * text(a, b);
+  const units = (row: ShiftRow) => ("cloud" in row ? row.cloud.codeCount : shiftUnits(row));
+  const compare = (a: T, b: T): number => {
     switch (key) {
       case "number":
         return sign * text(a.number, b.number);
       case "productionDate":
-        return sign * text(a.productionDate, b.productionDate);
+        return date(a.productionDate, b.productionDate);
       case "plannedDate":
-        return sign * text(a.plannedDate, b.plannedDate);
+        return date(a.plannedDate, b.plannedDate);
       case "line":
         return sign * text(names.line(a), names.line(b));
       case "product":
@@ -209,7 +246,7 @@ export function sortShifts(
       case "status":
         return sign * number(STATUS_ORDER[a.status], STATUS_ORDER[b.status]);
       case "output":
-        return sign * number(shiftUnits(a), shiftUnits(b));
+        return sign * number(units(a), units(b));
       case "plannedQty": {
         // A shift without a plan goes last whichever way the column runs.
         if (a.plannedQty === null || b.plannedQty === null) {

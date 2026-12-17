@@ -1,3 +1,6 @@
+import fixture from "../proto/fixtures/cloud-history-read.json";
+import { cloudHistoryImportRequestSchema } from "../src/host/cloud-history.js";
+import { shiftsSession, PLANNED } from "./support/shifts.js";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -24,9 +27,9 @@ describe("imported shift list", () => {
     setup();
     await screen.findByText("Облачных смен нет");
     const navigation = screen.getByRole("navigation", { name: "Источник смен" });
-    expect(
-      within(navigation).getByRole("link", { name: "Местные смены" }).getAttribute("href"),
-    ).toBe("/shifts");
+    expect(within(navigation).getByRole("link", { name: "Список смен" }).getAttribute("href")).toBe(
+      "/shifts",
+    );
     expect(
       within(navigation)
         .getByRole("link", { name: "Облачная история", current: "page" })
@@ -53,4 +56,61 @@ describe("imported shift list", () => {
     );
     expect(await screen.findByText("Облачных смен нет")).toBeTruthy();
   });
+});
+
+it("merges imported pages into the shift list, keeping identity, search and actions separate", async () => {
+  const session = shiftsSession([PLANNED]);
+  const source = cloudHistoryImportRequestSchema.parse(fixture.request).part.payload.shifts[0];
+  if (!source) throw new Error("Missing cloud shift");
+  const card = {
+    shift: {
+      ...source,
+      id: PLANNED.id,
+      number: "CLOUD-005",
+      lineName: "Старая линия",
+      productName: "Молоко из архива",
+      plannedDate: null,
+    },
+    codeCount: 7,
+    boxCount: 2,
+    palletCount: 1,
+    lateDataAt: null,
+    sourceTimeZone: "UTC",
+  };
+  session.api.listCloudShifts.mockImplementation(async (_token, { page = 1 } = {}) => ({
+    page,
+    total: 2,
+    pageCount: 2,
+    items: [
+      page === 1 ? { ...card, shift: { ...card.shift, id: source.id, number: "CLOUD-003" } } : card,
+    ],
+  }));
+  renderOffice(session, { initialPath: "/shifts" });
+  const link = await screen.findByRole("link", { name: /CLOUD-005/ });
+  expect(link.getAttribute("href")).toBe("/cloud-shifts/" + PLANNED.id);
+  const row = link.closest("tr");
+  if (!row) throw new Error("Expected shift row");
+  expect(within(row).getByText("Из облака")).toBeTruthy();
+  expect(screen.getByText(/Вся импортированная история/)).toBeTruthy();
+  expect(screen.getByText(/Из облака · 2/)).toBeTruthy();
+  expect(within(row).queryAllByRole("button")).toHaveLength(0);
+  expect(screen.getByText(PLANNED.number)).toBeTruthy();
+  expect(screen.getByText("CLOUD-003")).toBeTruthy();
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "из архива" } });
+  expect(screen.queryByText(PLANNED.number)).toBeNull();
+  expect(screen.getByText("CLOUD-005")).toBeTruthy();
+});
+
+it("keeps local work available and retries a failed archive read separately", async () => {
+  const session = shiftsSession([PLANNED]);
+  session.api.listCloudShifts.mockRejectedValueOnce(new Error("offline"));
+  renderOffice(session, { initialPath: "/shifts" });
+  expect(await screen.findByText(/Не удалось загрузить импортированные смены/)).toBeTruthy();
+  expect(await screen.findByText(PLANNED.number)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Повторить" }));
+  await waitFor(() =>
+    expect(screen.queryByText(/Не удалось загрузить импортированные смены/)).toBeNull(),
+  );
+  expect(session.api.listCloudShifts).toHaveBeenCalledTimes(2);
+  expect(session.api.listShifts).toHaveBeenCalledTimes(1);
 });

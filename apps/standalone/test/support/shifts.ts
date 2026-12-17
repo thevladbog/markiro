@@ -369,6 +369,7 @@ export function shiftsSession(
 ): FakeOfficeSession {
   const session = fakeOfficeSession(user === undefined ? {} : { user });
   session.api.listShifts.mockResolvedValue(shifts);
+  session.api.listCloudShifts.mockResolvedValue({ items: [], page: 1, pageCount: 1, total: 0 });
   session.api.listProducts.mockResolvedValue([MILK, WATER, KEFIR_DRAFT, AYRAN_ARCHIVED]);
   session.api.listLines.mockResolvedValue([LINE_10, LINE_2, OLD_LINE]);
   session.api.listCounterparties.mockResolvedValue([NORTH, SOUTH_ARCHIVED]);

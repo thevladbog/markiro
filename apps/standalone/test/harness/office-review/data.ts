@@ -155,6 +155,8 @@ const responses: Record<string, unknown> = {
   "/v1/office/templates": [templateFixture],
   "/v1/office/counterparties": [counterpartyFixture],
   "/v1/office/shifts": shifts,
+  "/v1/office/cloud-shifts": { items: [], page: 1, pageCount: 1, total: 0 },
+  "/v1/office/sscc/pools": { pools: [], devices: [] },
   "/v1/office/devices": [
     {
       ...deviceFixture,

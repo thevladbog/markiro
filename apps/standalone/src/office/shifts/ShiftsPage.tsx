@@ -2,7 +2,7 @@ import { isShiftCloseReasonCode } from "@markiro/domain";
 import { useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useSearchParams } from "react-router";
+import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
 
 import {
   Alert,
@@ -42,6 +42,8 @@ import {
   beyondPeriod,
   civilDateLabel,
   findShifts,
+  importedShifts,
+  type ShiftRow,
   openBlocker,
   periodState,
   recordLabel,
@@ -60,6 +62,7 @@ import { DeleteShiftDialog } from "./DeleteShiftDialog.js";
 import { ShiftCreateDrawer } from "./ShiftEditor.js";
 import { ShiftPlanDialog } from "./ShiftPlanDialog.js";
 import { ShiftTotalsDialog } from "./ShiftTotalsDialog.js";
+import { Pools } from "../sscc/Pools.js";
 import { ShiftSourceLinks } from "./CloudShifts.js";
 import { ShiftMarks } from "./ShiftMarks.js";
 import { isSharedShift } from "./participation.js";
@@ -102,6 +105,19 @@ type ShiftsDialog =
   | { kind: "sets_form"; shift: OfficeShift; timeZone: string }
   | { kind: "export"; shift: OfficeShift };
 
+export function ShiftPoolsPage() {
+  const { t } = useTranslation();
+  const canPlan = useCan("planShifts");
+  if (!canPlan) return <Navigate to="/shifts" replace />;
+  return (
+    <>
+      <PageHeader title={t("office.shifts.title")} description={t("office.pools.intro")} />
+      <ShiftSourceLinks pools />
+      <Pools />
+    </>
+  );
+}
+
 /**
  * Shifts (stage 2a spec §5.6), in the section «Производство». The host sends
  * the planned and active shifts and the closed ones of the last 31 days, or
@@ -118,6 +134,7 @@ export function ShiftsPage() {
   const [params, setParams] = useSearchParams();
   // The shift whose drawer is open is the link's `?shift=`, so a card can be linked to and the
   // list behind it keeps its filters, its sort and its page.
+  const navigate = useNavigate();
   const openShiftId = params.get("shift");
   const [sort, setSort] = useState<{ key: ShiftSortKey; dir: ShiftSortDir } | null>(null);
   const [dialog, setDialog] = useState<ShiftsDialog | null>(null);
@@ -161,6 +178,11 @@ export function ShiftsPage() {
   const shifts = useOfficeQuery(officeKeys.shiftList(asked), (api, token) =>
     asked === null ? api.listShifts(token) : api.listShifts(token, asked),
   );
+  const history = useOfficeQuery([...officeKeys.cloudShifts, "combined", asked], (api, token) =>
+    importedShifts(api, token, asked),
+  );
+  const imported = history.isSuccess ? history.data : [];
+  const allRows: ShiftRow[] = shifts.isSuccess ? [...shifts.data, ...imported] : [];
   if (shifts.isSuccess && !filtersShown) setFiltersShown(true);
   const products = useOfficeQuery(officeKeys.products, (api, token) => api.listProducts(token));
   const lines = useOfficeQuery(officeKeys.lines, (api, token) => api.listLines(token));
@@ -211,7 +233,8 @@ export function ShiftsPage() {
   };
   // What the search reads: the product's own names (full and print), not the id-start or the archive mark the list
   // shows in its place.
-  const searchName = (shift: OfficeShift) => {
+  const searchName = (shift: ShiftRow) => {
+    if ("cloud" in shift) return shift.productName ?? shift.gtin14;
     const product = products.data?.find((each) => each.id === shift.productId);
     return product === undefined ? "" : `${product.name}\n${shiftProductTitle(product)}`;
   };
@@ -242,19 +265,29 @@ export function ShiftsPage() {
   const plannedPeriodError = periodMessage(plannedPeriod);
   // The shifts the filters keep, in the host's order; none while the list is not loaded.
   const filtered = shifts.isSuccess
-    ? findShifts(shifts.data, { status, lineId, search }, searchName)
+    ? findShifts(allRows, { status, lineId, search }, searchName)
     : [];
   const found =
-    sort === null
+    sort === null && !imported.length
       ? filtered
-      : sortShifts(filtered, sort.key, sort.dir, {
-          line: (shift) => lines.data?.find((each) => each.id === shift.lineId)?.name ?? "",
-          // The column sorts by what it shows: the print name, else the name.
+      : sortShifts(filtered, sort?.key ?? "productionDate", sort?.dir ?? "desc", {
+          line: (shift) =>
+            "cloud" in shift
+              ? (shift.lineName ?? "")
+              : (lines.data?.find((each) => each.id === shift.lineId)?.name ?? ""),
           product: (shift) =>
-            shiftProductTitle(products.data?.find((each) => each.id === shift.productId)),
+            "cloud" in shift
+              ? (shift.productName ?? shift.gtin14)
+              : shiftProductTitle(products.data?.find((each) => each.id === shift.productId)),
         });
+  const archivedLines = new Map<string, string>();
+  for (const shift of imported) {
+    if (shift.lineId && shift.lineName && !lines.data?.some((l) => l.id === shift.lineId))
+      archivedLines.set(shift.lineId, shift.lineName);
+  }
   const chzBatches = new Map<string, string[]>();
-  const checkable = found.filter(
+  const local = filtered.filter((row): row is OfficeShift => !("cloud" in row));
+  const checkable = local.filter(
     (shift) => shift.status === "closed" && !isDemoShift(shift, products.data),
   );
   for (let start = 0; start < checkable.length; start += CHZ_SUMMARY_BATCH_SIZE) {
@@ -264,8 +297,8 @@ export function ShiftsPage() {
   // The host adds every shift owing a close reason whatever the period (spec §12.9): it is listed
   // and filtered like any, but the totals stay the period's and a note says why it is there.
   const hostToday = civilToday("UTC");
-  const beyond = filtered.filter((shift) => beyondPeriod(shift, asked, hostToday));
-  const totals = totalShifts(filtered.filter((shift) => !beyond.includes(shift)));
+  const beyond = local.filter((shift) => beyondPeriod(shift, asked, hostToday));
+  const totals = totalShifts(local.filter((shift) => !beyond.includes(shift)));
   const onSort = (key: string) => {
     setSort((previous) => ({
       key: key as ShiftSortKey,
@@ -294,7 +327,7 @@ export function ShiftsPage() {
     />
   );
 
-  const columns: TableColumn<OfficeShift>[] = [
+  const columns: TableColumn<ShiftRow>[] = [
     {
       key: "number",
       sortable: true,
@@ -305,7 +338,7 @@ export function ShiftsPage() {
       render: (shift) => (
         <span className="shift-cell">
           <Link
-            to={shiftCardPath(shift.id)}
+            to={"cloud" in shift ? `/cloud-shifts/${shift.id}` : shiftCardPath(shift.id)}
             aria-label={t("office.shifts.cardNamed", { number: shift.number })}
           >
             {shift.number}
@@ -315,7 +348,11 @@ export function ShiftsPage() {
               {t("office.shifts.lot", { number: shift.lotNumber })}
             </span>
           )}
-          {isDemoShift(shift, products.data) && <DemoBadge />}
+          {"cloud" in shift ? (
+            <Badge tone="info">{t("office.cloudShifts.imported")}</Badge>
+          ) : (
+            isDemoShift(shift, products.data) && <DemoBadge />
+          )}
         </span>
       ),
     },
@@ -327,6 +364,17 @@ export function ShiftsPage() {
       wrap: true,
       minWidth: 220,
       render: (shift) => {
+        if ("cloud" in shift)
+          return (
+            <span className="shift-cell">
+              <span className="shift-cell__name">{shift.productName ?? shift.gtin14}</span>
+              {shift.counterpartyName && (
+                <span className="shift-cell__quiet">
+                  {t("office.shifts.forCounterparty", { name: shift.counterpartyName })}
+                </span>
+              )}
+            </span>
+          );
         const print = printTitle(shift);
         return (
           <span className="shift-cell">
@@ -363,7 +411,10 @@ export function ShiftsPage() {
       title: t("office.shifts.table.line"),
       wrap: true,
       minWidth: 110,
-      render: (shift) => recordLabel("line", lines.data, shift.lineId, t),
+      render: (shift) =>
+        "cloud" in shift
+          ? (shift.lineName ?? t("office.common.none"))
+          : recordLabel("line", lines.data, shift.lineId, t),
     },
     {
       // Both dates, one over the other: the production date and the shift's own (beta 3).
@@ -390,11 +441,11 @@ export function ShiftsPage() {
         <span className="shift-cell">
           <span>
             <span className="shift-cell__quiet">{t("office.shifts.dateTags.production")} </span>
-            {civilDateLabel(shift.productionDate)}
+            {shift.productionDate ? civilDateLabel(shift.productionDate) : t("office.common.none")}
           </span>
           <span>
             <span className="shift-cell__quiet">{t("office.shifts.dateTags.shift")} </span>
-            {civilDateLabel(shift.plannedDate)}
+            {shift.plannedDate ? civilDateLabel(shift.plannedDate) : t("office.common.none")}
           </span>
         </span>
       ),
@@ -406,6 +457,16 @@ export function ShiftsPage() {
       wrap: true,
       minWidth: 200,
       render: (shift) => {
+        if ("cloud" in shift)
+          return (
+            <span className="shift-cell">
+              <StatusChip phase="done" label={t("office.shifts.statuses.closed")} />
+              <Badge tone={MODE_TONE[shift.mode]}>{t(`office.shifts.modes.${shift.mode}`)}</Badge>
+              {shift.cloud.lateDataAt && (
+                <StatusChip phase="attention" label={t("office.shifts.lateData")} />
+              )}
+            </span>
+          );
         const blocker = openBlocker(shift, products.data, templates.data);
         return (
           <span className="shift-cell">
@@ -473,7 +534,11 @@ export function ShiftsPage() {
       minWidth: 130,
       render: (shift) => (
         <span className="shift-cell shift-cell--end">
-          <span>{shiftOutput(shift, t)}</span>
+          <span>
+            {"cloud" in shift
+              ? t("office.cloudShifts.countCodes", { count: shift.cloud.codeCount })
+              : shiftOutput(shift, t)}
+          </span>
           <span className="shift-cell__quiet">
             {t("office.shifts.planLine", {
               plan:
@@ -491,6 +556,8 @@ export function ShiftsPage() {
       stickyEnd: true,
       title: t("office.shifts.table.actions"),
       render: (shift) => {
+        if ("cloud" in shift)
+          return <Link to={`/cloud-shifts/${shift.id}`}>{t("office.cloudShifts.view")}</Link>;
         const named = { number: shift.number };
         const items: RowMenuItem[] = [];
         if (canPlan && shift.status === "active") {
@@ -573,9 +640,9 @@ export function ShiftsPage() {
   ];
 
   const view = listViewState({
-    pending: shifts.isPending,
+    pending: shifts.isPending || (shifts.isSuccess && !shifts.data.length && history.isPending),
     failed: shifts.isError,
-    total: shifts.data?.length ?? 0,
+    total: allRows.length,
     found: found.length,
   });
   const state =
@@ -640,7 +707,7 @@ export function ShiftsPage() {
           label={t("office.shifts.filters")}
           resultSummary={
             shifts.isSuccess
-              ? t("office.shifts.found", { shown: found.length, total: shifts.data.length })
+              ? t("office.shifts.found", { shown: found.length, total: allRows.length })
               : ""
           }
           onReset={filtersOn ? resetFilters : undefined}
@@ -672,6 +739,10 @@ export function ShiftsPage() {
                 label: line.archived
                   ? t("office.common.archivedName", { name: line.name })
                   : line.name,
+              })),
+              ...Array.from(archivedLines, ([value, name]) => ({
+                value,
+                label: name + " · " + t("office.cloudShifts.imported"),
               })),
             ]}
             value={lineId}
@@ -705,7 +776,17 @@ export function ShiftsPage() {
         <div className="office-list-notes">
           <p className="office-list-note" aria-live="polite">
             {periodNote}
+            {history.isPending
+              ? " " + t("office.cloudShifts.reading")
+              : asked === null && imported.length > 0
+                ? " " + t("office.cloudShifts.window")
+                : null}
           </p>
+          {filtered.length > local.length && (
+            <p className="office-list-note">
+              {t("office.cloudShifts.separate", { count: filtered.length - local.length })}
+            </p>
+          )}
           {beyond.length > 0 && (
             <p className="office-list-note" aria-live="polite">
               {t("office.shifts.period.reasonMissingBeyond", { number: beyond.length })}
@@ -732,9 +813,13 @@ export function ShiftsPage() {
         sortKey={sort?.key ?? ""}
         sortDir={sort?.dir ?? "asc"}
         onSort={onSort}
-        onRowClick={(shift) => setParams({ shift: shift.id })}
+        onRowClick={(shift) =>
+          "cloud" in shift
+            ? void navigate(`/cloud-shifts/${shift.id}`)
+            : setParams({ shift: shift.id })
+        }
         rows={found}
-        getRowKey={(shift) => shift.id}
+        getRowKey={(shift) => ("cloud" in shift ? `cloud:${shift.id}` : shift.id)}
         empty={state}
         scrollLabel={t("office.shifts.title")}
       />
@@ -753,6 +838,18 @@ export function ShiftsPage() {
         }
       />
       <ShiftSourceLinks />
+      {history.isError && (
+        <Alert
+          tone="warn"
+          action={
+            <Button variant="secondary" onClick={() => void history.refetch()}>
+              {t("office.common.retry")}
+            </Button>
+          }
+        >
+          {t("office.cloudShifts.unavailable")}
+        </Alert>
+      )}
       {notice && (
         <Alert tone="ok" id={noticeId} tabIndex={-1}>
           {notice}

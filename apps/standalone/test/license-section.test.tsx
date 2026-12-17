@@ -96,6 +96,7 @@ async function openLicense(
   renderOffice(session, { files });
   const nav = await screen.findByRole("navigation", { name: "Разделы офиса" });
   fireEvent.click(within(nav).getByRole("link", { name: "Информация" }));
+  fireEvent.click(await screen.findByRole("link", { name: "Лицензия" }));
   return licenseCard();
 }
 
@@ -359,7 +360,7 @@ describe("«Лицензия» on «Информация»", () => {
     const session = sessionWith(RESTRICTED);
     session.api.previewLicense.mockResolvedValue(upgradePreview());
     const files = fakeOfficeFiles();
-    const view = renderOffice(session, { files, hostRevision: 1, initialPath: "/about" });
+    const view = renderOffice(session, { files, hostRevision: 1, initialPath: "/about#license" });
     const card = await licenseCard();
     pick(card, new File([FILE_TEXT], "site.mklic"));
     await within(card).findByRole("region", { name: "Было → станет" });
@@ -377,7 +378,7 @@ describe("«Лицензия» on «Информация»", () => {
           labels={quietLabelRendering()}
           files={files}
           hostRevision={2}
-          initialPath="/about"
+          initialPath="/about#license"
         />
       </ThemeProvider>,
     );
@@ -396,7 +397,13 @@ describe("«Лицензия» on «Информация»", () => {
       new HostError({ kind: "transport", code: "unreachable", message: "down" }),
     );
     const card = await openLicense(session);
-    expect(screen.getByRole("heading", { name: "Контакты и поддержка", level: 2 })).toBeTruthy();
+    fireEvent.click(screen.getByRole("link", { name: "Контакты и поддержка" }));
+    expect(
+      await screen.findByRole("heading", { name: "Контакты и поддержка", level: 2 }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Лицензия", level: 2 })).toBeNull();
+    fireEvent.click(screen.getByRole("link", { name: "Лицензия" }));
+    expect(await licenseCard()).toBe(card);
     session.api.getLicense.mockResolvedValue(ACTIVE_LICENSE);
     fireEvent.click(within(card).getByRole("button", { name: "Повторить" }));
     expect(await within(card).findByText("Действует")).toBeTruthy();

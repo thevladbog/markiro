@@ -1127,8 +1127,8 @@
   outline-offset: -2px;
 }
 
-.office-about-section {
-  scroll-margin-block: var(--sp-4);
+.office-about-section[hidden] {
+  display: none;
 }
 
 /* The license section (plan ЛЦ-3): its parts one under another, each feature as its name and a word. */

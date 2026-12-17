@@ -116,6 +116,7 @@ const licensedState = (title, steps) => officeState(title, steps, { licensed: tr
 /** «Информация», scrolled to «Лицензия». */
 async function licenseSection(page) {
   await section(page, "Информация");
+  await page.getByRole("link", { name: "Лицензия", exact: true }).click();
   await scrollToHeading(page, "Лицензия");
 }
 
@@ -235,10 +236,12 @@ export const INSTALL_STATES = {
   }),
   "ins12/update": officeState("Офис: обновление из файла", async (page) => {
     await section(page, "Информация");
+    await page.getByRole("link", { name: "Обновление", exact: true }).click();
     await scrollToHeading(page, "Обновление");
   }),
   "ins12/update-online": officeState("Офис: обновление через интернет", async (page) => {
     await section(page, "Информация");
+    await page.getByRole("link", { name: "Обновление", exact: true }).click();
     const hideTrial = page.getByRole("button", { name: "Скрыть до конца сеанса" });
     if (await hideTrial.isVisible()) await hideTrial.click();
     await scrollToHeading(page, "Обновление через интернет");
