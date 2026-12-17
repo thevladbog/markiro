@@ -8,6 +8,7 @@ import {
 } from "../src/host/chz-aggregation.js";
 import { saveChzConnection } from "../src/office/chz/connection.js";
 import { renderOffice } from "./support/office.js";
+import { WITHOUT_CHZ } from "./support/license.js";
 import { CLOSED, freezeToday, openShifts, shiftRow, shiftsSession } from "./support/shifts.js";
 
 const connection = {
@@ -20,6 +21,22 @@ afterEach(() => {
   cleanup();
   localStorage.clear();
   vi.useRealTimers();
+});
+
+it("keeps a saved connection idle without the CHZ license and hides manual checks", async () => {
+  freezeToday();
+  const session = shiftsSession([CLOSED]);
+  session.api.getLicense.mockResolvedValue(WITHOUT_CHZ);
+  saveChzConnection("markiro.standalone.chz.local." + session.user.id, connection);
+  await openShifts(session);
+  const badge = await within(shiftRow(CLOSED.number)).findByRole("button", {
+    name: "ЧЗ · не проверено",
+  });
+  fireEvent.mouseEnter(badge);
+  const popover = await screen.findByRole("dialog", { name: "Проверка кодов в Честном знаке" });
+  expect(session.api.getLicense).toHaveBeenCalled();
+  expect(session.api.runChzCodeCheck).not.toHaveBeenCalled();
+  expect(within(popover).queryByRole("button", { name: "Запустить проверку" })).toBeNull();
 });
 
 it("starts from the configured office and lists only the problem codes of the selected shift", async () => {

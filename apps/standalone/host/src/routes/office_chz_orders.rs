@@ -395,6 +395,7 @@ pub async fn reserve(
         return Ok(Json(view(&mut tx, existing, &site).await?));
     }
     site.require_writable(&mut tx).await?;
+    crate::license::gate::require_chz(&state, &mut tx).await?;
     let profile = profile(&mut tx, request.product_id).await?;
     check_options_compatibility(&headers, &profile.options)?;
     validate_request(&request, &profile.options)?;
@@ -545,6 +546,15 @@ pub async fn transition(
     let id = id.to_string();
     let (mut order, restored) = read(&mut tx, &id, &site).await?;
     check_order_schema(&headers, order.payment_type.is_some())?;
+    if matches!(
+        event,
+        Event::BeginSend { .. }
+            | Event::BeginReceive { .. }
+            | Event::RecordStatus { .. }
+            | Event::LinkOrder { .. }
+    ) {
+        crate::license::gate::require_chz(&state, &mut tx).await?;
+    }
     let now = state.clock.now();
     let change = apply(&mut tx, &site, &id, &order, restored, event, now).await?;
     if let Some((event, outcome, details)) = change.audit {

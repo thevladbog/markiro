@@ -9,6 +9,7 @@ import { Badge, Button } from "@markiro/ui";
 import type { OfficeShift } from "../../host/protocol.js";
 import { useOfficeMutation } from "../office-query.js";
 import { Contour } from "./Contour.js";
+import { useChzAccess } from "./access.js";
 import { useOfficeSession } from "../office-session.js";
 import { chzErrorCode, readChzConnection, useChzConnectionKey } from "./connection.js";
 import { chzProblemsHref, codeCheckQueryKey, useChzCodeCheckSummaries } from "./code-checks.js";
@@ -45,7 +46,7 @@ export function ChzCodeCheckBadge({
   const state = summary?.state ?? "unchecked";
   const label = t(`office.chz.codeCheck.state.${state}`);
   const tone = state === "passed" ? "ok" : state === "problems" ? "error" : "neutral";
-  const canRun = user.role === "admin";
+  const canRun = useChzAccess().allowed && user.role === "admin";
   const open = position !== null;
   const clearHide = () => {
     if (hideTimer.current !== null) clearTimeout(hideTimer.current);

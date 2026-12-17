@@ -15,6 +15,7 @@ import {
   type ProductGroup,
 } from "../src/host/protocol.js";
 import { saveChzConnection } from "../src/office/chz/connection.js";
+import { ACTIVE_LICENSE, WITHOUT_CHZ } from "./support/license.js";
 import {
   fakeOfficeSession,
   renderOffice,
@@ -92,6 +93,28 @@ async function openSession(
 async function open(...args: Parameters<typeof openSession>) {
   return (await openSession(...args)).api;
 }
+
+it("stops catalog lookups on a license change and reuses the saved connection after renewal", async () => {
+  const { api, session, view } = await openSession();
+  api.runChzCodeCheck.mockResolvedValue(false);
+  const revision = (hostRevision: number) =>
+    view.rerender(
+      <ThemeProvider defaultTheme="dark">
+        <Office session={session} labels={quietLabelRendering()} hostRevision={hostRevision} />
+      </ThemeProvider>,
+    );
+  api.getLicense.mockResolvedValue(WITHOUT_CHZ);
+  revision(1);
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Импорт из ЧЗ" })).toBeNull());
+  click("Добавить товар");
+  enter("GTIN", gtin);
+  expect(screen.queryByRole("button", { name: "Загрузить из ЧЗ" })).toBeNull();
+  expect(invoke).not.toHaveBeenCalled();
+  api.getLicense.mockResolvedValue(ACTIVE_LICENSE);
+  revision(2);
+  expect(await screen.findByRole("button", { name: "Загрузить из ЧЗ" })).toBeTruthy();
+  expect(screen.getByLabelText("GTIN")).toHaveProperty("value", gtin);
+});
 
 it("waits for the local product groups before enabling bulk import", async () => {
   let load: (groups: ProductGroup[]) => void = () => undefined;

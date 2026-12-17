@@ -7260,6 +7260,12 @@ its record).
   turned on in a plan) and `labelEditor` (a new template, a new name or
   layout; not the A4 pallet sheets, not the cloud import). Nothing that runs
   is disconnected, even over the limit.
+- `chzIntegration` covers direct exchange with True API, СУЗ and the National
+  Catalog in both environments. The office reads the host license before
+  contacting these services, including automatic checks. The host checks
+  the feature again on the writer transaction for new exchange operations.
+  Keep local history, file exports, printing of stored codes, cancellation
+  and acknowledgements of already authorized sends available.
 - The trial's mark outside the database: `HKLM\SOFTWARE\Markiro\Standalone\Trial`
   (`StartedAt`, `HostId`, `Inn`) through `reg.exe … /reg:64`
   (`license/trial_mark.rs`), read once at the service's start within 5 s

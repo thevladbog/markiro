@@ -12,6 +12,7 @@ import { suzConnectionSchema } from "../../host/chz-documents.js";
 import "./chz.css";
 import { officeKeys, useOfficeQuery } from "../office-query.js";
 import { useOfficeSession } from "../office-session.js";
+import { useChzAccess } from "./access.js";
 import {
   chzErrorCode,
   orderErrorText,
@@ -24,6 +25,7 @@ import {
 
 export function ChzSettingsPage() {
   const { t } = useTranslation();
+  const access = useChzAccess();
   const session = useOfficeSession();
   const settingsKey = useChzConnectionKey();
   const [values, setValues] = useState<ChzConnection>(
@@ -46,7 +48,9 @@ export function ChzSettingsPage() {
   const [busy, setBusy] = useState<"certificates" | "check" | "checkSuz">();
   const [feedback, setFeedback] = useState<{ tone: "ok" | "error"; text: string }>();
   const inFlight = useRef(false);
-  const organization = useOfficeQuery(officeKeys.org, (api, token) => api.getOrg(token));
+  const organization = useOfficeQuery(officeKeys.org, (api, token) => api.getOrg(token), {
+    enabled: access.allowed,
+  });
   const parsed = chzConnectionSchema.safeParse(values);
   const options = (certificates ?? []).map((cert) => ({
     value: cert.thumbprint,
@@ -107,12 +111,22 @@ export function ChzSettingsPage() {
     }
   }
 
+  const header = (
+    <PageHeader
+      title={t("office.chz.settingsTitle")}
+      description={t("office.chz.settingsSummary")}
+    />
+  );
+  if (!access.allowed)
+    return (
+      <>
+        {header}
+        {access.notice}
+      </>
+    );
   return (
     <>
-      <PageHeader
-        title={t("office.chz.settingsTitle")}
-        description={t("office.chz.settingsSummary")}
-      />
+      {header}
       <Card title={t("office.chz.connectionTitle")} titleAs="h2" className="chz-settings">
         <form
           className="standalone-form"

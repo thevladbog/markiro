@@ -19,6 +19,7 @@ import { saveChzConnection } from "../src/office/chz/connection.js";
 import { createOfficeQueryClient } from "../src/office/office-query.js";
 import { OfficeSessionProvider } from "../src/office/office-session.js";
 import { fakeHostApi, fakeOfficeSession, ORG_PROFILE } from "./support/office.js";
+import { WITHOUT_CHZ } from "./support/license.js";
 import { chooseText, openSelect, selectTrigger } from "./support/select.js";
 import { ACTIVE } from "./support/shifts.js";
 
@@ -95,6 +96,18 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it("blocks certificate and connection commands even with saved settings when CHZ is disabled", async () => {
+  const api = fakeHostApi({
+    getLicense: vi.fn(async () => WITHOUT_CHZ),
+  });
+  mount(<ChzSettingsPage />, api, "sandbox");
+  expect(await screen.findByText(/Обмен с Честным знаком не входит в лицензию/u)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Обновить список сертификатов" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Проверить подключение" })).toBeNull();
+  expect(api.chzCertificates).not.toHaveBeenCalled();
+  expect(api.chzCheckConnection).not.toHaveBeenCalled();
+});
+
 it("saves the connection in office settings and checks it without any shift", async () => {
   const api = fakeHostApi({
     getOrg: vi.fn(async () => ORG_PROFILE),
@@ -110,7 +123,7 @@ it("saves the connection in office settings and checks it without any shift", as
     chzCheckConnection: vi.fn(async () => null),
   });
   const first = mount(<ChzSettingsPage />, api);
-  fireEvent.click(screen.getByRole("button", { name: "Обновить список сертификатов" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Обновить список сертификатов" }));
   await waitFor(() =>
     expect(selectTrigger("Сертификат УКЭП")).not.toHaveProperty("disabled", true),
   );
@@ -131,7 +144,9 @@ it("saves the connection in office settings and checks it without any shift", as
   await screen.findByText("Изменения сохранены.");
   first.unmount();
   mount(<ChzSettingsPage />, api);
-  expect(selectTrigger("Контур Честного знака").textContent).toContain("Рабочий");
+  await waitFor(() =>
+    expect(selectTrigger("Контур Честного знака").textContent).toContain("Рабочий"),
+  );
   expect(selectTrigger("Сертификат УКЭП").textContent).toContain(thumbprint.slice(-8));
 });
 
@@ -315,7 +330,7 @@ it("keeps the production and sandbox OMS identifiers separate", async () => {
   const productionId = "6502a58e-f245-44f7-8c3d-8018c98c5be7";
   const productionConnection = "0e1a66ab-09ae-4a07-9cd6-546f578a01da";
   mount(<ChzSettingsPage />, api, "sandbox");
-  const oms = screen.getByRole("textbox", { name: "OMS ID" });
+  const oms = await screen.findByRole("textbox", { name: "OMS ID" });
   const connection = screen.getByRole("textbox", { name: "Идентификатор соединения" });
   const save = screen.getByRole("button", { name: "Сохранить" });
 

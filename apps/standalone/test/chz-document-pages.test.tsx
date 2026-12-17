@@ -16,6 +16,7 @@ import { saveChzConnection } from "../src/office/chz/connection.js";
 import { createOfficeQueryClient } from "../src/office/office-query.js";
 import { OfficeSessionProvider } from "../src/office/office-session.js";
 import { fakeHostApi, fakeOfficeSession } from "./support/office.js";
+import { WITHOUT_CHZ } from "./support/license.js";
 
 const id = "77777777-7777-4777-8777-777777777777";
 const productId = "22222222-2222-4222-8222-222222222222";
@@ -92,6 +93,29 @@ afterEach(() => {
   localStorage.clear();
 });
 
+it("keeps the document registry readable without offering sync or a new order when unlicensed", async () => {
+  const api = fakeHostApi({
+    getLicense: vi.fn(async () => WITHOUT_CHZ),
+    listChzDocuments: vi.fn(async () => ({ rows: [row], total: 1, page: 1, pageCount: 1 })),
+  });
+  mount(api, "/chz-documents");
+  expect(await screen.findByRole("link", { name: /Заказ кодов ЗК-77777777/u })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Загрузить из ЧЗ" })).toBeNull();
+  expect(screen.queryByText("Заказать коды")).toBeNull();
+  expect(await screen.findByText(/Обмен с Честным знаком не входит в лицензию/u)).toBeTruthy();
+});
+
+it("blocks a direct link to new orders until a CHZ license is available", async () => {
+  saveTestConnection();
+  const api = fakeHostApi({
+    getLicense: vi.fn(async () => WITHOUT_CHZ),
+  });
+  mount(api, "/chz-documents/new");
+  expect(await screen.findByText(/Обмен с Честным знаком не входит в лицензию/u)).toBeTruthy();
+  expect(screen.queryByRole("combobox", { name: "Товар из каталога" })).toBeNull();
+  expect(api.listProducts).not.toHaveBeenCalled();
+});
+
 it("tags both environments in the document registry", async () => {
   const api = fakeHostApi({
     listChzDocuments: vi.fn(async () => ({
@@ -132,6 +156,26 @@ it("restores server registry filters and table position when returning from an o
     query: "04600682000013",
     page: 2,
   });
+});
+
+it("keeps local exports but blocks a new code request when CHZ is withdrawn", async () => {
+  saveTestConnection();
+  const api = fakeHostApi({
+    getLicense: vi.fn(async () => WITHOUT_CHZ),
+    getChzOrder: vi.fn(async (): Promise<ChzOrder> => ({
+      ...receivedOrder,
+      status: "submitted",
+      receivedCount: 3,
+      bufferStatus: "ACTIVE",
+      availableCount: 15,
+    })),
+    getChzOrderHistory: vi.fn(async () => []),
+  });
+  mount(api, `/chz-documents/orders/${id}`);
+  expect(await screen.findByText(/Обмен с Честным знаком не входит в лицензию/u)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Получить коды" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Выгрузить коды" })).toHaveProperty("disabled", false);
+  expect(api.receiveChzOrder).not.toHaveBeenCalled();
 });
 
 it("lets operators choose a file format and saves stored codes without consulting СУЗ", async () => {
@@ -327,7 +371,7 @@ it.each([
       }),
     });
     mount(api, "/chz-documents/new");
-    fireEvent.click(screen.getByRole("combobox", { name: "Товар из каталога" }));
+    fireEvent.click(await screen.findByRole("combobox", { name: "Товар из каталога" }));
     fireEvent.click(await screen.findByRole("option", { name: /Товар для проверки/u }));
     fireEvent.change(screen.getByRole("textbox", { name: "Количество кодов" }), {
       target: { value: "10" },
@@ -383,7 +427,7 @@ it.each([
       getChzOrderHistory: vi.fn(async () => []),
     });
     mount(api, "/chz-documents/new");
-    fireEvent.click(screen.getByRole("combobox", { name: "Товар из каталога" }));
+    fireEvent.click(await screen.findByRole("combobox", { name: "Товар из каталога" }));
     await screen.findByRole("option", { name: /Молоко 3,2%/u });
     fireEvent.change(screen.getByRole("searchbox", { name: "Название или GTIN" }), {
       target: { value: product.gtin14 },
@@ -464,7 +508,7 @@ it("uses the chosen format's serial length and omits the payment choice for a fi
     }),
   });
   mount(api, "/chz-documents/new");
-  fireEvent.click(screen.getByRole("combobox", { name: "Товар из каталога" }));
+  fireEvent.click(await screen.findByRole("combobox", { name: "Товар из каталога" }));
   fireEvent.click(await screen.findByRole("option", { name: /Полуфабрикат/u }));
   const format = await screen.findByRole("combobox", { name: "Формат кода" });
   expect(screen.queryByRole("combobox", { name: "Оплата" })).toBeNull();

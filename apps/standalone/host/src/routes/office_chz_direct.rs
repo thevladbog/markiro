@@ -285,6 +285,7 @@ pub async fn reserve(
     }
     let mut tx = begin_write(&state.pool).await.map_err(ApiError::internal)?;
     context.require_admin_in(&mut tx).await?;
+    crate::license::gate::require_chz(&state, &mut tx).await?;
     let source = read_source(&mut tx, request.source_kind, request.source_id).await?;
     if restore_required(
         &mut tx,
@@ -411,6 +412,12 @@ pub async fn update(
     context.require_admin()?;
     let mut tx = begin_write(&state.pool).await.map_err(ApiError::internal)?;
     context.require_admin_in(&mut tx).await?;
+    if matches!(
+        update,
+        Update::BeginPost {} | Update::Observed { .. } | Update::Recovered { .. }
+    ) {
+        crate::license::gate::require_chz(&state, &mut tx).await?;
+    }
     let attempt = read_attempt(&mut tx, id).await?;
     let (post_started, sender_device_id): (bool, Option<String>) =
         sqlx::query_as("SELECT post_started,sender_device_id FROM chz_direct_attempts WHERE id=?")

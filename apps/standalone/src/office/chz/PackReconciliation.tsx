@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import { chzCommand } from "../../host/chz-aggregation.js";
 import { useOfficeSession } from "../office-session.js";
+import { useChzAccess } from "./access.js";
 import { orderErrorText, readChzConnection, useChzConnectionKey } from "./connection.js";
 import { ChzDirectDialog } from "./documents/ChzDirectDocument.js";
 import type { ChzDirectKind, ChzSource } from "../../host/chz-direct.js";
@@ -40,7 +41,8 @@ export function PackReconciliation({
       );
     },
   });
-  if (connection === null || session.user.role !== "admin") return null;
+  const { allowed } = useChzAccess();
+  if (!allowed || connection === null || session.user.role !== "admin") return null;
   const difference =
     check.data == null || !complete ? null : comparePackContents(codes, check.data);
   const same =

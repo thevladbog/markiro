@@ -15,6 +15,7 @@ import type { OfficeProduct, ProductGroup } from "../../host/protocol.js";
 import { CatalogStatus, catalogState, useCatalogPreview } from "../chz/CatalogStatus.js";
 import { catalogErrorText } from "../chz/connection.js";
 import { Contour } from "../chz/Contour.js";
+import { useChzAccess } from "../chz/access.js";
 import { useOfficeSession } from "../office-session.js";
 import { proposal, recipeLabel, type Proposal, type CatalogChange } from "./catalog-import.js";
 import { encodePhoto } from "./photo-encode.js";
@@ -229,6 +230,10 @@ function Compare({
 // The parent keys lookup by the normalized GTIN. A late reply cannot reach
 // the form after its barcode changes, even when the previous call succeeds.
 export function CatalogLookup(fields: LookupProps) {
+  return useChzAccess().allowed ? <LicensedLookup {...fields} /> : null;
+}
+
+function LicensedLookup(fields: LookupProps) {
   const { t } = useTranslation();
   const session = useOfficeSession();
   const { connection, remember } = useCatalogPreview(fields.gtin);

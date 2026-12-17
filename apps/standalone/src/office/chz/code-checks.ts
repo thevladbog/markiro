@@ -2,8 +2,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 
 import type { ChzEnvironment } from "../../host/chz-aggregation.js";
-import { useOfficeQuery } from "../office-query.js";
+import { officeKeys, useOfficeQuery } from "../office-query.js";
 import { useOfficeSession } from "../office-session.js";
+import { useChzAccess } from "./access.js";
 import { chzErrorCode, readChzConnection, useChzConnectionKey } from "./connection.js";
 
 export const codeCheckQueryKey = ["office", "chz-code-checks"] as const;
@@ -18,11 +19,12 @@ export function useChzCodeCheckSummaries(ids: readonly string[], environment: Ch
 
 export function useChzCodeCheckWorker() {
   const { api, call, user } = useOfficeSession();
+  const { allowed } = useChzAccess();
   const key = useChzConnectionKey();
   const queries = useQueryClient();
 
   useEffect(() => {
-    if (user.role !== "admin") return;
+    if (user.role !== "admin" || !allowed) return;
     let active = true;
     let busy = false;
     const run = async () => {
@@ -33,7 +35,10 @@ export function useChzCodeCheckWorker() {
         const ran = await call((token) => api.runChzCodeCheck(token, connection, null));
         if (ran && active) await queries.invalidateQueries({ queryKey: codeCheckQueryKey });
       } catch (error) {
-        if (chzErrorCode(error) === "windows_required") {
+        const code = chzErrorCode(error);
+        if (code === "feature_disabled" && active) {
+          await queries.invalidateQueries({ queryKey: officeKeys.license });
+        } else if (code === "windows_required") {
           clearInterval(timer);
         } else if (active) {
           await queries.invalidateQueries({ queryKey: codeCheckQueryKey });
@@ -48,7 +53,7 @@ export function useChzCodeCheckWorker() {
       active = false;
       clearInterval(timer);
     };
-  }, [api, call, key, queries, user.role]);
+  }, [allowed, api, call, key, queries, user.role]);
 }
 
 export function chzProblemsHref(id: string, number: string, environment: ChzEnvironment): string {

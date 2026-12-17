@@ -100,6 +100,68 @@ async fn assert_post(admin: &Admin, path: &str, event: Value, expected: StatusCo
 }
 
 #[tokio::test]
+async fn chz_license_is_rechecked_before_post_but_does_not_prevent_release() {
+    let admin = admin().await;
+    let shift = closed_shift(&admin, true).await;
+    let path = route(&shift, "sandbox", "boxes");
+    let source = preview(&admin, &path).await;
+    let id = Uuid::new_v4();
+    assert_post(&admin, &path, reserve(id, &source), StatusCode::OK).await;
+    let direct = "/v1/office/chz-direct";
+    let box_path = format!("{direct}/box/{}", box_id(1));
+    let (_, review) = admin
+        .call("GET", &format!("{box_path}/preview"), None)
+        .await;
+    let document = json!({
+        "id":id, "environment":"sandbox", "sourceKind":"box", "sourceId":box_id(1),
+        "kind":"add_members", "digest":review["digest"], "count":1, "payloadDigest":"a".repeat(64)
+    });
+    assert_post(&admin, direct, document.clone(), StatusCode::OK).await;
+    let file = support::license::file(&admin.app.state.host_id, |terms| {
+        terms["features"]["chzIntegration"] = json!(false);
+    });
+    support::license::load_ok(&admin, &file).await;
+    let direct_path = format!("{direct}/{id}");
+    for (url, body) in [
+        (path.as_str(), json!({"event":"begin_post","attemptId":id})),
+        (direct_path.as_str(), json!({"state":"begin_post"})),
+    ] {
+        let denied = assert_post(&admin, url, body, StatusCode::CONFLICT).await;
+        assert_eq!(
+            denied["error"]["details"],
+            json!({"constraint":"feature_disabled","feature":"chzIntegration"})
+        );
+    }
+    assert_post(
+        &admin,
+        &path,
+        json!({"event":"release","attemptId":id}),
+        StatusCode::OK,
+    )
+    .await;
+    assert_post(
+        &admin,
+        &direct_path,
+        json!({"state":"abort_unsent"}),
+        StatusCode::OK,
+    )
+    .await;
+    let mut next = document;
+    next["id"] = json!(Uuid::new_v4());
+    let mut legacy = reserve(Uuid::new_v4(), &source);
+    legacy["event"] = json!("claim");
+    legacy["aggregateCount"] = json!(1);
+    for (url, body) in [
+        (path.as_str(), reserve(Uuid::new_v4(), &source)),
+        (path.as_str(), legacy),
+        (direct, next),
+    ] {
+        let denied = assert_post(&admin, url, body, StatusCode::CONFLICT).await;
+        assert_eq!(denied["error"]["details"]["constraint"], "feature_disabled");
+    }
+}
+
+#[tokio::test]
 async fn coordinates_offices_and_releases_only_before_permission_to_post() {
     let admin = admin().await;
     let shift = closed_shift(&admin, true).await;
@@ -897,6 +959,59 @@ async fn accepted_application(admin: &Admin) -> (String, Value) {
     )
     .await;
     (path, payload)
+}
+
+#[tokio::test]
+async fn chz_license_blocks_status_sync_without_losing_the_original_submission() {
+    let admin = admin().await;
+    let (direct, application) = accepted_application(&admin).await;
+    let shift = application["sourceId"].as_str().unwrap();
+    let path = route(shift, "sandbox", "boxes");
+    let source = preview(&admin, &path).await;
+    let id = Uuid::new_v4();
+    assert_post(&admin, &path, reserve(id, &source), StatusCode::OK).await;
+    assert_post(
+        &admin,
+        &path,
+        json!({"event":"begin_post","attemptId":id}),
+        StatusCode::OK,
+    )
+    .await;
+    let file = support::license::file(&admin.app.state.host_id, |terms| {
+        terms["features"]["chzIntegration"] = json!(false);
+    });
+    support::license::load_ok(&admin, &file).await;
+    assert_post(
+        &admin,
+        &path,
+        json!({"event":"sent","attemptId":id,"documentId":"CHZ_123"}),
+        StatusCode::OK,
+    )
+    .await;
+    for (url, body) in [
+        (
+            &direct,
+            json!({"state":"observed","status":"SUCCESS","errors":[]}),
+        ),
+        (
+            &path,
+            json!({"event":"status","attemptId":id,"documentId":"CHZ_123","status":"CHECKED_OK"}),
+        ),
+    ] {
+        let denied = assert_post(&admin, url, body, StatusCode::CONFLICT).await;
+        assert_eq!(
+            denied["error"]["details"],
+            json!({"constraint":"feature_disabled","feature":"chzIntegration"})
+        );
+    }
+    assert_eq!(
+        admin.call("GET", &path, None).await.1["report"]["documentId"],
+        "CHZ_123"
+    );
+    assert_eq!(
+        admin.call("GET", &direct, None).await.1["status"],
+        "submitted"
+    );
 }
 
 #[tokio::test]

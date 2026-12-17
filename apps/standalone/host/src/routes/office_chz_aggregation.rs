@@ -349,6 +349,16 @@ pub async fn record(
     context.require_admin()?;
     let mut tx = begin_write(&state.pool).await.map_err(ApiError::internal)?;
     context.require_admin_in(&mut tx).await?;
+    if matches!(
+        event,
+        Event::Reserve { .. }
+            | Event::Claim { .. }
+            | Event::BeginPost { .. }
+            | Event::VerifyDocument { .. }
+            | Event::Status { .. }
+    ) {
+        crate::license::gate::require_chz(&state, &mut tx).await?;
+    }
 
     let current = read_shift(&mut tx, key).await?;
     let at = format_timestamp(state.clock.now());

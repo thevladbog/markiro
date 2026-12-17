@@ -63,6 +63,10 @@ export function licenseOf(patch: Partial<OfficeLicense>): OfficeLicense {
   return { ...ACTIVE_LICENSE, ...patch };
 }
 
+export const WITHOUT_CHZ = licenseOf({
+  features: { ...ACTIVE_LICENSE.features, chzIntegration: false },
+});
+
 const TRIAL_PERIOD = {
   startedAt: "2026-10-10T09:00:00Z",
   endsAt: "2026-10-24T09:00:00Z",

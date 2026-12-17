@@ -1,17 +1,31 @@
 use markiro_proto::{
     chz_aggregation::valid_inn,
     chz_orders::{BufferStatus, Event, OrderStatus, Transition, MAX_BLOCK_CODES},
-    OfficeRole, OfficeUser, OrgProfile,
+    OrgProfile,
 };
 use reqwest::header::HeaderValue;
 use signer_core::{signer::Signer, signer_capi::CapiSigner, SignerError};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
+
+use crate::chz_aggregation::{
+    windows::{require_chz, require_chz_admin},
+    Error as ChzError,
+};
 
 use super::{
     api::{missing_blocks, Buffer, Client, Codes, IssueError, Session, Submission},
     journal::{Ledger, Outcome, Pending},
     *,
 };
+
+impl From<ChzError> for Error {
+    fn from(error: ChzError) -> Self {
+        match error {
+            ChzError::Local { code } => code.into(),
+            ChzError::Host { host } => Self::Host { host },
+        }
+    }
+}
 
 pub(crate) struct Suz {
     client: Client,
@@ -116,10 +130,7 @@ pub(super) async fn check_connection(
     token: &str,
     connection: &Connection,
 ) -> Result<(), Error> {
-    let user: OfficeUser = request(device, token, "GET", "/v1/office/me", None).await?;
-    if user.role != OfficeRole::Admin {
-        return Err("forbidden".into());
-    }
+    require_chz_admin(device, token).await?;
     let org: OrgProfile = request(device, token, "GET", "/v1/office/org", None).await?;
     let inn = org
         .inn
@@ -168,6 +179,13 @@ fn signing_error(error: SignerError) -> &'static str {
 }
 
 impl Office<'_> {
+    // The local journal can still acknowledge an earlier request. Gate only
+    // the connection to СУЗ, after replay and before signing or fetching.
+    async fn connect(&self, connection: &Connection, order: &Order) -> Result<Suz, Error> {
+        require_chz(self.device, self.token).await?;
+        Suz::for_order(connection, order).await
+    }
+
     async fn event(&self, event: &Event) -> Result<Transition, Error> {
         let body = serde_json::to_value(event).map_err(|_| "invalid_request")?;
         request(self.device, self.token, "POST", &self.route, Some(&body)).await
@@ -217,7 +235,7 @@ impl Office<'_> {
             _ => return Err("chz_order_not_sendable".into()),
         }
 
-        let suz = Suz::for_order(connection, &order).await?;
+        let suz = self.connect(connection, &order).await?;
         suz.client.ping(&suz.session).await?;
         let body = super::payload::order_payload(&order)?;
         let thumbprint = connection.thumbprint.clone();
@@ -320,7 +338,7 @@ impl Office<'_> {
             .or(candidate)
             .filter(|id| !id.is_nil())
             .ok_or("chz_order_id_required")?;
-        let suz = Suz::for_order(connection, &order).await?;
+        let suz = self.connect(connection, &order).await?;
         let buffer = suz.status(&order, order_id).await?;
         if order.order_id.is_none() {
             let production_order_id = buffer
@@ -409,7 +427,7 @@ impl Office<'_> {
             return Ok(order);
         }
         let order_id = order.order_id.ok_or("chz_order_id_required")?;
-        let suz = Suz::for_order(connection, &order).await?;
+        let suz = self.connect(connection, &order).await?;
         if recovering {
             return self.recover_receive(&suz, order, order_id).await;
         }

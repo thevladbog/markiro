@@ -270,6 +270,7 @@ pub async fn claim(
     context.require_admin()?;
     let mut tx = begin_write(&state.pool).await.map_err(ApiError::internal)?;
     context.require_admin_in(&mut tx).await?;
+    crate::license::gate::require_chz(&state, &mut tx).await?;
     let selected = input.shift_id.map(|id| id.to_string());
     if let Some(id) = &selected {
         let eligible: bool = sqlx::query_scalar(

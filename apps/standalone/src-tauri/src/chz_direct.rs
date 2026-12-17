@@ -147,7 +147,7 @@ mod windows {
     use crate::{
         chz_aggregation::{
             api::{ChzClient, Submission},
-            windows::{authenticated_client, office_get, post, signing_error},
+            windows::{authenticated_client, office_get, post, require_chz, signing_error},
         },
         chz_orders::{windows::Suz, DirectReceipt, Ledger},
     };
@@ -481,6 +481,7 @@ mod windows {
                 })
                 .ok_or("chz_order_connection_mismatch")?;
             let report = Uuid::parse_str(number).map_err(|_| "invalid_document_id")?;
+            require_chz(device, office_token).await?;
             let suz = connect_suz(connection, &attempt.participant_inn).await?;
             if let Some(digest) = digest {
                 suz.verify_application_receipt(report, &attempt.participant_inn, digest)

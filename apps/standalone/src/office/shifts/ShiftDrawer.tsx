@@ -40,6 +40,7 @@ import { taskFormInputs } from "../forms/task-inputs.js";
 import { DemoBadge } from "../demo/DemoBadge.js";
 import { isDemoShift } from "../demo/demo.js";
 import { ChzCodeCheckBadge } from "../chz/ChzCodeCheckBadge.js";
+import { useChzAccess } from "../chz/access.js";
 import { officeKeys, useOfficeQuery } from "../office-query.js";
 import { PagedTable } from "../paging/PagedTable.js";
 import { LoadError, PageLoading } from "../page-state.js";
@@ -187,6 +188,7 @@ export function ShiftDrawer({ id, onClose }: ShiftDrawerProps) {
   const { t } = useTranslation();
   const canPlan = useCan("planShifts");
   const { user } = useOfficeSession();
+  const { allowed: chzAllowed } = useChzAccess();
   const queryClient = useQueryClient();
   const [params, setParams] = useSearchParams();
   const location = useLocation();
@@ -286,7 +288,7 @@ export function ShiftDrawer({ id, onClose }: ShiftDrawerProps) {
         title={title}
         closeLabel={t("office.shiftCard.close")}
         onClose={requestClose}
-        busy={dialog === "chz" || (editing && editStatus.sending)}
+        busy={(chzAllowed && dialog === "chz") || (editing && editStatus.sending)}
         footer={footer}
         headerActions={headerActions}
         titleExtra={titleExtra}
@@ -440,7 +442,8 @@ export function ShiftDrawer({ id, onClose }: ShiftDrawerProps) {
           {t("office.shifts.export")}
         </Button>
       )}
-      {user.role === "admin" &&
+      {chzAllowed &&
+        user.role === "admin" &&
         current.status === "closed" &&
         current.mode === "aggregation" &&
         !demo &&
@@ -449,9 +452,11 @@ export function ShiftDrawer({ id, onClose }: ShiftDrawerProps) {
             {t("office.chz.action")}
           </Button>
         )}
-      {user.role === "admin" && current.status === "closed" && !demo && !setAssembly && (
-        <ChzProductionButton shiftId={id} />
-      )}
+      {chzAllowed &&
+        user.role === "admin" &&
+        current.status === "closed" &&
+        !demo &&
+        !setAssembly && <ChzProductionButton shiftId={id} />}
       {user.role === "admin" && current.status === "closed" && !demo && (
         <Link {...chzDocumentsFromShift(navigationState, id)}>
           {t("office.chz.documentsFromShift")}
@@ -555,7 +560,7 @@ export function ShiftDrawer({ id, onClose }: ShiftDrawerProps) {
           onClose={() => setForm(null)}
         />
       )}
-      {dialog === "chz" && (
+      {chzAllowed && dialog === "chz" && (
         <Suspense fallback={null}>
           <ChzAggregationDialog shift={current} onClose={() => setDialog(null)} />
         </Suspense>

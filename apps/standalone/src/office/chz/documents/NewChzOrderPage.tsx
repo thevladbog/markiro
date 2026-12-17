@@ -27,6 +27,7 @@ import { LoadError } from "../../page-state.js";
 import { groupLabel } from "../../products/product-list.js";
 import { activeFirstByName } from "../../records.js";
 import { CatalogStatus } from "../CatalogStatus.js";
+import { useChzAccess } from "../access.js";
 import {
   chzErrorCode,
   orderErrorText,
@@ -65,6 +66,18 @@ interface ReviewedOrder {
 }
 
 export function NewChzOrderPage() {
+  const access = useChzAccess();
+  if (!access.allowed)
+    return (
+      <div className="chz-documents">
+        <RegistryBack />
+        {access.notice}
+      </div>
+    );
+  return <NewChzOrderForm />;
+}
+
+function NewChzOrderForm() {
   const { t } = useTranslation();
   const serialHintId = useId();
   const session = useOfficeSession();

@@ -46,6 +46,15 @@ pub async fn require_new_shifts(
     })))
 }
 
+/// Check each new exchange on its writer transaction. Local history, exports
+/// and recording the outcome of an already authorized send stay available.
+pub(crate) async fn require_chz(
+    app: &AppState,
+    conn: &mut SqliteConnection,
+) -> Result<(), ApiError> {
+    super::seats::require_feature(app, conn, super::seats::Feature::ChzIntegration).await
+}
+
 /// Whether the license allows the organization's own logo on forms and
 /// labels (the feature `customLogo`; the trial and a host with no file allow
 /// it). Read on the same connection as the write it decorates.
@@ -327,6 +336,25 @@ pub const NEVER: &[(&str, &str)] = &[
 /// §4.7, `license/seats.rs`), with the seat or the feature they ask. They
 /// never disconnect what runs, and each is in [`GATED`] or [`NEVER`] too.
 pub const LIMITED: &[(&str, &str, &str)] = &[
+    ("POST", "/v1/office/chz-code-checks/claim", "chzIntegration"),
+    ("POST", "/v1/office/chz-documents/remote", "chzIntegration"),
+    ("POST", "/v1/office/chz-direct", "chzIntegration"),
+    (
+        "POST",
+        "/v1/office/chz-direct/{id}",
+        "chzIntegration: begin post or sync document status",
+    ),
+    (
+        "POST",
+        "/v1/office/shifts/{id}/chz-aggregation/{environment}/{level}",
+        "chzIntegration: reserve, claim, begin post or sync document status",
+    ),
+    ("POST", "/v1/office/chz-orders", "chzIntegration: new order"),
+    (
+        "POST",
+        "/v1/office/chz-orders/{id}",
+        "chzIntegration: begin send, receive or sync order status",
+    ),
     (
         "POST",
         "/v1/office/warehouse-pallets",

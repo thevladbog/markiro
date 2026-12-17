@@ -554,6 +554,7 @@ pub async fn import_remote(
     }
     let mut tx = begin_write(&state.pool).await.map_err(ApiError::internal)?;
     context.require_admin_in(&mut tx).await?;
+    crate::license::gate::require_chz(&state, &mut tx).await?;
     let inn: Option<String> = sqlx::query_scalar("SELECT inn FROM org_profile WHERE id=1")
         .fetch_one(&mut *tx)
         .await
