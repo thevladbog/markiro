@@ -40,7 +40,7 @@ pub(crate) async fn chz_certificates(
 ) -> Result<Vec<CertificateSummary>, Error> {
     #[cfg(windows)]
     {
-        windows::require_office_admin(&state, &office_token).await?;
+        windows::require_chz_admin(&state, &office_token).await?;
         tauri::async_runtime::spawn_blocking(windows::certificates)
             .await
             .map_err(|_| "signing_failed")?
@@ -244,7 +244,7 @@ pub(crate) async fn chz_catalog_photo(
 ) -> Result<serde_json::Value, Error> {
     #[cfg(windows)]
     {
-        windows::require_office_admin(&state, &office_token).await?;
+        windows::require_chz_admin(&state, &office_token).await?;
         Ok(api::catalog_import::photo(&url).await?)
     }
     #[cfg(not(windows))]
@@ -509,6 +509,16 @@ pub(crate) async fn chz_sync_documents(
 pub(crate) mod api;
 
 #[cfg(any(test, windows))]
+fn check_chz_license(body: serde_json::Value) -> Result<(), &'static str> {
+    let license: markiro_proto::license::OfficeLicense =
+        serde_json::from_value(body).map_err(|_| "invalid_response")?;
+    if !license.features.chz_integration {
+        return Err("feature_disabled");
+    }
+    Ok(())
+}
+
+#[cfg(any(test, windows))]
 fn document_requires_body(view: &markiro_proto::chz_aggregation::ShiftAggregation) -> bool {
     view.restore_check_required
         || view
@@ -522,6 +532,18 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn chz_license_requires_explicit_permission_from_the_host() {
+        let mut wire: serde_json::Value =
+            serde_json::from_str(include_str!("../../proto/fixtures/office-license.json")).unwrap();
+        assert_eq!(check_chz_license(wire.clone()), Ok(()));
+        wire["features"]["chzIntegration"] = json!(false);
+        assert_eq!(check_chz_license(wire.clone()), Err("feature_disabled"));
+        wire["features"]["chzIntegration"] = json!("true");
+        assert_eq!(check_chz_license(wire.clone()), Err("invalid_response"));
+        assert_eq!(check_chz_license(json!({})), Err("invalid_response"));
+    }
 
     #[test]
     fn refresh_reads_the_linked_document_body_when_restored() {
@@ -581,6 +603,7 @@ pub(crate) mod windows {
         let Ok(_check) = CHECK.try_lock() else {
             return Ok(false);
         };
+        require_chz(device, office_token).await?;
         let started = post(
             device,
             office_token,
@@ -684,15 +707,19 @@ pub(crate) mod windows {
             .map_err(|_| "invalid_response".into())
     }
 
-    pub(super) async fn require_office_admin(
-        device: &DeviceState,
-        token: &str,
-    ) -> Result<(), Error> {
+    // The office contacts True API and СУЗ directly. Re-read the paired host's
+    // license before external I/O, even when the webview has saved settings.
+    pub(crate) async fn require_chz(device: &DeviceState, token: &str) -> Result<(), Error> {
+        let body = office_get(device, token, "/v1/office/license").await?;
+        Ok(check_chz_license(body)?)
+    }
+
+    pub(crate) async fn require_chz_admin(device: &DeviceState, token: &str) -> Result<(), Error> {
         let user: markiro_proto::OfficeUser = office_get(device, token, "/v1/office/me").await?;
         if user.role != markiro_proto::OfficeRole::Admin {
             return Err("forbidden".into());
         }
-        Ok(())
+        require_chz(device, token).await
     }
 
     pub(crate) async fn authenticated_client(
@@ -703,7 +730,7 @@ pub(crate) mod windows {
         use_power_of_attorney: bool,
         silent: bool,
     ) -> Result<(ChzClient, String, String), Error> {
-        require_office_admin(device, office_token).await?;
+        require_chz_admin(device, office_token).await?;
         let org: markiro_proto::OrgProfile =
             office_get(device, office_token, "/v1/office/org").await?;
         let inn = org.inn.filter(|inn| valid_inn(inn)).ok_or("invalid_inn")?;
@@ -722,7 +749,7 @@ pub(crate) mod windows {
         thumbprint: &str,
         use_power_of_attorney: bool,
     ) -> Result<(), Error> {
-        require_office_admin(device, token).await?;
+        require_chz_admin(device, token).await?;
         let org: markiro_proto::OrgProfile = office_get(device, token, "/v1/office/org").await?;
         let inn = org.inn.filter(|inn| valid_inn(inn)).ok_or("invalid_inn")?;
         check_certificate(thumbprint).await?;
@@ -834,6 +861,7 @@ pub(crate) mod windows {
 
             let bytes = serde_json::to_vec(&document).map_err(|_| "invalid_report")?;
             let digest = document.digest().map_err(|_| "invalid_report")?;
+            require_chz(self.device, self.token).await?;
             let client = ChzClient::new(self.environment).map_err(|_| "chz_unreachable")?;
             check_certificate(&thumbprint).await?;
             let token = client
@@ -932,6 +960,7 @@ pub(crate) mod windows {
             if !valid_inn(inn) || group.is_empty() {
                 return Err("invalid_report".into());
             }
+            require_chz(self.device, self.token).await?;
             let client = ChzClient::new(self.environment).map_err(|_| "chz_unreachable")?;
             let token = client
                 .authenticate(inn, use_power_of_attorney, &thumbprint)

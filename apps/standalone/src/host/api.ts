@@ -587,6 +587,7 @@ export interface HostApi extends ReturnType<typeof poolApi> {
   getChzOrderHistory: (token: string, id: string) => Promise<ChzDocumentHistory>;
   checkChzOrderConnection: (token: string, connection: ChzOrderConnection) => Promise<null>;
   submitChzOrder: (token: string, id: string, connection: ChzOrderConnection) => Promise<ChzOrder>;
+  replayChzOrder: (token: string, id: string) => Promise<ChzOrder>;
   refreshChzOrder: (
     token: string,
     id: string,
@@ -1603,6 +1604,7 @@ export function createHostApi(client: HostClient): HostApi {
       }),
     checkChzOrderConnection: chzOrders.checkConnection,
     submitChzOrder: chzOrders.submit,
+    replayChzOrder: chzOrders.replay,
     refreshChzOrder: chzOrders.refresh,
     receiveChzOrder: chzOrders.receive,
     exportChzOrder: chzOrders.export,

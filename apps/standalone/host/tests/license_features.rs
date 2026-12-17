@@ -13,7 +13,7 @@ use support::app::{
     pair_device, pallet_closed, pallet_id, pallet_shift_body, pallet_template, plan_shift,
     receipts, record_id, request, sheet_spec, shift_body, shift_setup, with_device, Admin,
 };
-use support::license::{claim_device, file, load_ok, pairing_code};
+use support::license::{claim_device, file, license_id, load_ok, pairing_code};
 
 const REQUEST: &str = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
 const OTHER_REQUEST: &str = "1b2c3d4e-5f60-4718-8293-a4b5c6d7e8f9";
@@ -76,6 +76,56 @@ async fn code_row(admin: &Admin, code: &Value) -> (Option<String>, i64) {
         .fetch_one(&admin.app.state.pool)
         .await
         .unwrap()
+}
+
+#[tokio::test]
+async fn chz_license_blocks_remote_import_and_automatic_checks_without_writing() {
+    let admin = admin().await;
+    load_ok(&admin, &without(&admin.app.state.host_id, "chzIntegration")).await;
+    let before = marks(&admin).await;
+    let requests = [
+        (
+            "/v1/office/chz-documents/remote",
+            json!({
+                "environment":"sandbox", "participantInn":"7707083893", "productGroup":"milk",
+                "direction":"outgoing", "documents":[{
+                    "number":"test-document.xml", "type":"LP_INTRODUCE_GOODS", "status":"CHECKED_OK",
+                    "docDate":"2026-12-09T01:00:00Z", "receivedAt":"2026-12-09T01:00:01Z",
+                    "senderInn":"7707083893", "errors":[]
+                }]
+            }),
+        ),
+        (
+            "/v1/office/chz-code-checks/claim",
+            json!({"environment":"production","shiftId":null}),
+        ),
+    ];
+    for (path, body) in &requests {
+        assert_eq!(
+            refused(admin.call("POST", path, Some(body.clone())).await),
+            disabled("chzIntegration"),
+            "{path}"
+        );
+    }
+    assert_eq!(marks(&admin).await, before);
+    let (status, list) = admin.call("GET", "/v1/office/chz-documents", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list["total"], 0);
+
+    // Load the replacement through the normal signed-file route, without a restart.
+    let granted = file(&admin.app.state.host_id, |terms| {
+        terms["licenseId"] = json!(license_id(2));
+        terms["sequence"] = json!(2);
+        terms["replaces"] = json!(license_id(1));
+        terms["features"]["chzIntegration"] = json!(true);
+    });
+    load_ok(&admin, &granted).await;
+    for (path, body) in requests {
+        let (status, reply) = admin.call("POST", path, Some(body)).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {reply}");
+    }
+    let (_, list) = admin.call("GET", "/v1/office/chz-documents", None).await;
+    assert_eq!(list["total"], 1);
 }
 
 #[tokio::test]

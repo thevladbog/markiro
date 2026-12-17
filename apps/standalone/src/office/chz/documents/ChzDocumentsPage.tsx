@@ -17,6 +17,7 @@ import { OfficeIcon } from "../../OfficeIcon.js";
 import { DateRange, ListCard } from "../../list/ListCard.js";
 import { ListEmpty, ListError, ListNothing, ListSkeleton } from "../../list/ListStates.js";
 import { ChzSyncButton } from "./ChzRemoteDocuments.js";
+import { useChzAccess } from "../access.js";
 import { useOfficeQuery } from "../../office-query.js";
 import {
   codeDeadline,
@@ -56,6 +57,7 @@ function rowAnchor(id: string): string {
 
 export function ChzDocumentsPage() {
   const { t } = useTranslation();
+  const access = useChzAccess();
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();
@@ -281,14 +283,17 @@ export function ChzDocumentsPage() {
       <PageHeader
         title={tableLabel}
         actions={
-          <>
-            <ChzSyncButton />
-            <NewOrderLink to={`${DOCUMENTS_PATH}/new`} state={{ chzRegistry: previous }}>
-              {t("office.chzDocuments.newOrder")}
-            </NewOrderLink>
-          </>
+          access.allowed && (
+            <>
+              <ChzSyncButton />
+              <NewOrderLink to={`${DOCUMENTS_PATH}/new`} state={{ chzRegistry: previous }}>
+                {t("office.chzDocuments.newOrder")}
+              </NewOrderLink>
+            </>
+          )
         }
       />
+      {access.notice}
       <DataTabs
         label={tableLabel}
         items={TABS.map((id) => ({ id, label: t(`office.chzDocuments.tabs.${id}`), panelId }))}

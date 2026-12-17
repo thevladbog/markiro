@@ -222,6 +222,65 @@ async fn send(admin: &Admin, path: &str, order: &Value) {
 }
 
 #[tokio::test]
+async fn chz_license_stops_new_orders_and_exchange_but_keeps_an_in_flight_receipt() {
+    let admin = admin().await;
+    let (path, order) = seed(&admin).await;
+    let product = order["productId"].as_str().unwrap();
+    let reserved_id = Uuid::new_v4();
+    let mut reserved = draft(reserved_id, product);
+    reserved["environment"] = json!("production");
+    post(&admin, COLLECTION, reserved.clone(), StatusCode::OK).await;
+    let attempt = Uuid::new_v4();
+    let begin = json!({"kind":"beginSend","epoch":order["epoch"],"attemptId":attempt});
+    post(&admin, &path, begin.clone(), StatusCode::OK).await;
+    let file = support::license::file(&admin.app.state.host_id, |terms| {
+        terms["features"]["chzIntegration"] = json!(false);
+    });
+    support::license::load_ok(&admin, &file).await;
+    post(
+        &admin,
+        &path,
+        json!({
+            "kind":"sendAccepted","epoch":order["epoch"],"attemptId":attempt,"orderId":EXTERNAL
+        }),
+        StatusCode::OK,
+    )
+    .await;
+    let reserved_path = format!("{COLLECTION}/{reserved_id}");
+    for (url, body) in [
+        (COLLECTION, draft(Uuid::new_v4(), product)),
+        (reserved_path.as_str(), begin),
+        (
+            path.as_str(),
+            json!({"kind":"recordStatus", "epoch":order["epoch"], "orderId":EXTERNAL,
+                "bufferStatus":"ACTIVE", "availableCount":2}),
+        ),
+        (
+            path.as_str(),
+            json!({"kind":"beginReceive","epoch":order["epoch"],
+            "attemptId":Uuid::new_v4(),"orderId":EXTERNAL,"quantity":1}),
+        ),
+    ] {
+        let denied = post(&admin, url, body, StatusCode::CONFLICT).await;
+        assert_eq!(
+            denied["error"]["details"],
+            json!({"constraint":"feature_disabled","feature":"chzIntegration"})
+        );
+    }
+    assert_eq!(get(&admin, &path).await["orderId"], EXTERNAL);
+    assert_eq!(
+        post(&admin, COLLECTION, reserved, StatusCode::OK).await["id"],
+        json!(reserved_id)
+    );
+    assert_eq!(
+        current_office(&admin, "DELETE", &reserved_path, None)
+            .await
+            .0,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
 async fn product_rules_come_from_live_catalog_and_reservation_retries_freeze_them() {
     let admin = admin().await;
     let product = shift_setup(&admin).await.product;

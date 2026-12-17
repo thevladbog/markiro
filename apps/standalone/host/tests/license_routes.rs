@@ -234,6 +234,16 @@ fn the_limited_routes_are_the_additions_tasks_10_and_11_close() {
             ("PUT", "/v1/office/shifts/{id}"),
             ("POST", "/v1/office/templates"),
             ("PUT", "/v1/office/templates/{id}"),
+            ("POST", "/v1/office/chz-code-checks/claim"),
+            ("POST", "/v1/office/chz-documents/remote"),
+            ("POST", "/v1/office/chz-direct"),
+            ("POST", "/v1/office/chz-direct/{id}"),
+            (
+                "POST",
+                "/v1/office/shifts/{id}/chz-aggregation/{environment}/{level}"
+            ),
+            ("POST", "/v1/office/chz-orders"),
+            ("POST", "/v1/office/chz-orders/{id}"),
         ])
     );
 }

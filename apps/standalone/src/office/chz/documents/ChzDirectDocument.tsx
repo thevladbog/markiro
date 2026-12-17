@@ -35,6 +35,7 @@ import {
   useChzConnectionKey,
 } from "../connection.js";
 import { Contour, DOCUMENTS_PATH, DOCUMENTS_QUERY, RegistryBack, formatUpdated } from "./shared.js";
+import { useChzAccess } from "../access.js";
 
 const CERTIFICATES = [
   "CONFORMITY_DECLARATION",
@@ -323,7 +324,8 @@ export function ChzDirectDocumentPage() {
   const session = useOfficeSession();
   const client = useQueryClient();
   const settingsKey = useChzConnectionKey();
-  const connection = readChzConnection(settingsKey);
+  const access = useChzAccess();
+  const connection = access.allowed ? readChzConnection(settingsKey) : null;
   const [refreshing, setRefreshing] = useState(false);
   const [confirmAbsent, setConfirmAbsent] = useState(false);
   const [senderStopped, setSenderStopped] = useState(false);
@@ -401,6 +403,7 @@ export function ChzDirectDocumentPage() {
       <div className="chz-documents__meta">
         <Contour environment={doc.environment} />
       </div>
+      {access.notice}
       {(uncertain || error !== undefined) && (
         <Alert tone={uncertain ? "warn" : "error"}>
           {error ?? t("office.chzDirect.uncertain")}

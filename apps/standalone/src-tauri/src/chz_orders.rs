@@ -154,6 +154,26 @@ pub(crate) async fn chz_order_submit(
 }
 
 #[tauri::command]
+pub(crate) async fn chz_order_replay(
+    state: tauri::State<'_, DeviceState>,
+    journal: tauri::State<'_, Journal>,
+    office_token: String,
+    order_id: Uuid,
+) -> Result<Order, Error> {
+    #[cfg(windows)]
+    {
+        Office::new(&state, &office_token, order_id)
+            .replay_pending(&journal)
+            .await
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (state, journal, office_token, order_id);
+        Err("windows_required".into())
+    }
+}
+
+#[tauri::command]
 pub(crate) async fn chz_order_refresh(
     state: tauri::State<'_, DeviceState>,
     journal: tauri::State<'_, Journal>,

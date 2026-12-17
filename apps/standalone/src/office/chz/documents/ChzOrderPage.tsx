@@ -32,6 +32,7 @@ import { useOfficeQuery } from "../../office-query.js";
 import { useOfficeSession } from "../../office-session.js";
 import { LoadError, PageLoading } from "../../page-state.js";
 import { orderErrorText, readChzOrderConnection, useChzConnectionKey } from "../connection.js";
+import { useChzAccess } from "../access.js";
 import { ChzOrderPrintForm, printHistoryKey } from "./ChzOrderPrintForm.js";
 import {
   ChzOrderPrintHistory,
@@ -54,7 +55,7 @@ import {
   formatUpdated,
 } from "./shared.js";
 
-type Operation = "submit" | "refresh" | "receive" | "recoverReceipt";
+type Operation = "submit" | "refresh" | "receive" | "recoverReceipt" | "replay";
 type OrderNotice = { tone: "error" | "ok"; text: string };
 
 function useOrderClock(expiresAt: string | null): Date {
@@ -264,7 +265,10 @@ function OrderDetails({ order, navigation }: { order: ChzOrder; navigation: Orde
   const session = useOfficeSession();
   const client = useQueryClient();
   const settingsKey = useChzConnectionKey();
-  const candidateConnection = readChzOrderConnection(settingsKey, order.environment);
+  const access = useChzAccess();
+  const candidateConnection = access.allowed
+    ? readChzOrderConnection(settingsKey, order.environment)
+    : null;
   const connection = candidateConnection?.omsId === order.omsId ? candidateConnection : null;
   const [operation, setOperation] = useState<Operation>();
   const [notice, setNotice] = useState<OrderNotice | undefined>(() =>
@@ -307,10 +311,12 @@ function OrderDetails({ order, navigation }: { order: ChzOrder; navigation: Orde
     (order.status === "sending" || order.status === "unknown") && order.orderId === null;
   const settledRemoteId = z.uuid().safeParse(remoteId.trim()).data;
   const canRefresh =
+    access.allowed &&
     orderState !== "rejected" &&
     (order.status === "submitted" ||
       ((order.status === "sending" || order.status === "unknown") && !needsRemoteId));
   const canReceive =
+    access.allowed &&
     order.status === "submitted" &&
     order.bufferStatus === "ACTIVE" &&
     order.availableCount !== 0 &&
@@ -319,15 +325,19 @@ function OrderDetails({ order, navigation }: { order: ChzOrder; navigation: Orde
     !needsReceiptRecovery(order);
 
   const needsRecovery = needsReceiptRecovery(order);
-  const canRecover = needsRecovery && order.orderId !== null;
+  const canRecover = access.allowed && needsRecovery && order.orderId !== null;
+  const canReplay =
+    needsRemoteId && !access.pending && !connection && session.user.role === "admin";
 
   async function run(next: Operation) {
-    if (inFlight.current || connection === null) return;
+    if (inFlight.current || (next === "replay" ? !canReplay : connection === null)) return;
     inFlight.current = true;
     setOperation(next);
     setNotice(undefined);
     try {
       const updated = await session.call((token) => {
+        if (next === "replay") return session.api.replayChzOrder(token, order.id);
+        if (connection === null) throw new ChzError("feature_disabled");
         if (next === "submit") return session.api.submitChzOrder(token, order.id, connection);
 
         if (next === "receive") return session.api.receiveChzOrder(token, order.id, connection);
@@ -341,6 +351,9 @@ function OrderDetails({ order, navigation }: { order: ChzOrder; navigation: Orde
         );
       });
       client.setQueryData(codeOrderKey(order.id), updated);
+      if (next === "replay") {
+        setNotice({ tone: "ok", text: t("office.chzDocuments.detail.replayed") });
+      }
       if (
         next === "recoverReceipt" &&
         updated.receivedCount === order.receivedCount &&
@@ -392,6 +405,7 @@ function OrderDetails({ order, navigation }: { order: ChzOrder; navigation: Orde
   const hasHeaderActions =
     canRefresh || order.status === "reserved" || canReceive || order.receivedCount > 0;
   const noConnection =
+    access.allowed &&
     !connection &&
     (canReceive || canRecover || canRefresh || needsRemoteId || order.status === "reserved");
   const productLabel = order.productName || order.gtin;
@@ -508,13 +522,15 @@ function OrderDetails({ order, navigation }: { order: ChzOrder; navigation: Orde
                   >
                     {t("office.chzDocuments.detail.cancelDraft")}
                   </Button>
-                  <Button
-                    onClick={() => void run("submit")}
-                    loading={operation === "submit"}
-                    disabled={busy || !connection}
-                  >
-                    {t("office.chzDocuments.form.submit")}
-                  </Button>
+                  {access.allowed && (
+                    <Button
+                      onClick={() => void run("submit")}
+                      loading={operation === "submit"}
+                      disabled={busy || !connection}
+                    >
+                      {t("office.chzDocuments.form.submit")}
+                    </Button>
+                  )}
                 </>
               )}
               {canReceive && (
@@ -596,6 +612,7 @@ function OrderDetails({ order, navigation }: { order: ChzOrder; navigation: Orde
           {rejectionReason}
         </Alert>
       )}
+      {access.notice}
       {noConnection && (
         <Alert tone="warn">
           {t("office.chzDocuments.detail.connectionForOrder")}{" "}
@@ -622,7 +639,30 @@ function OrderDetails({ order, navigation }: { order: ChzOrder; navigation: Orde
           {t("office.chzDocuments.detail.receiveReconcile")}
         </Alert>
       )}
-      {needsRemoteId && (
+      {canReplay && (
+        <Alert
+          tone="warn"
+          title={t("office.chzDocuments.detail.reconcileTitle")}
+          action={
+            <Button
+              variant="secondary"
+              disabled={busy}
+              loading={operation === "replay"}
+              onClick={() => void run("replay")}
+            >
+              {t("office.chzDocuments.detail.replay")}
+            </Button>
+          }
+        >
+          {t("office.chzDocuments.detail.replayHint")}
+          {remoteId && (
+            <div>
+              {t("office.chzDocuments.detail.orderId")} {remoteId}
+            </div>
+          )}
+        </Alert>
+      )}
+      {needsRemoteId && access.allowed && connection && (
         <Alert tone="warn" title={t("office.chzDocuments.detail.reconcileTitle")}>
           <div className="chz-documents__form-block">
             <span>{t("office.chzDocuments.detail.reconcileHint")}</span>
@@ -747,7 +787,7 @@ function OrderDetails({ order, navigation }: { order: ChzOrder; navigation: Orde
                 ) : (
                   <History entries={history.data} />
                 )}
-                {(orderState === "rejected" || orderState === "cancelled") && (
+                {access.allowed && (orderState === "rejected" || orderState === "cancelled") && (
                   <div className="chz-documents__history-action">
                     <NewOrderLink
                       to={`${DOCUMENTS_PATH}/new`}

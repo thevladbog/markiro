@@ -207,6 +207,8 @@ export const chzOrders = {
     chzCommand("chz_order_check_connection", { officeToken, connection }, z.null()),
   submit: (officeToken: string, orderId: string, connection: ChzOrderConnection) =>
     chzCommand("chz_order_submit", { officeToken, orderId, connection }, chzOrderSchema),
+  replay: (officeToken: string, orderId: string) =>
+    chzCommand("chz_order_replay", { officeToken, orderId }, chzOrderSchema),
   refresh: (
     officeToken: string,
     orderId: string,

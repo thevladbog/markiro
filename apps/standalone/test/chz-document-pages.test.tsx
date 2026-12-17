@@ -7,15 +7,16 @@ import productFixture from "../proto/fixtures/office-product.json";
 import { HostError } from "../src/host/client.js";
 import { ChzError } from "../src/host/chz-aggregation.js";
 import { officeProductSchema } from "../src/host/protocol.js";
-import type { ChzDocumentRow, ChzOrder } from "../src/host/chz-documents.js";
+import { chzOrders, type ChzDocumentRow, type ChzOrder } from "../src/host/chz-documents.js";
 import { ChzDocumentsPage } from "../src/office/chz/documents/ChzDocumentsPage.js";
 import { ChzOrderPage } from "../src/office/chz/documents/ChzOrderPage.js";
 import { ChzOrderPrintForm } from "../src/office/chz/documents/ChzOrderPrintForm.js";
 import { NewChzOrderPage } from "../src/office/chz/documents/NewChzOrderPage.js";
 import { saveChzConnection } from "../src/office/chz/connection.js";
-import { createOfficeQueryClient } from "../src/office/office-query.js";
+import { createOfficeQueryClient, officeKeys } from "../src/office/office-query.js";
 import { OfficeSessionProvider } from "../src/office/office-session.js";
 import { fakeHostApi, fakeOfficeSession } from "./support/office.js";
+import { WITHOUT_CHZ } from "./support/license.js";
 
 const id = "77777777-7777-4777-8777-777777777777";
 const productId = "22222222-2222-4222-8222-222222222222";
@@ -72,10 +73,14 @@ const receivedOrder: ChzOrder = {
   updatedAt: createdAt,
 };
 
-function mount(api: ReturnType<typeof fakeHostApi>, url: string) {
+function mount(
+  api: ReturnType<typeof fakeHostApi>,
+  url: string,
+  client = createOfficeQueryClient(),
+) {
   return render(
     <MemoryRouter initialEntries={[url]}>
-      <QueryClientProvider client={createOfficeQueryClient()}>
+      <QueryClientProvider client={client}>
         <OfficeSessionProvider value={fakeOfficeSession({ api })}>
           <Routes>
             <Route path="/chz-documents" element={<ChzDocumentsPage />} />
@@ -90,6 +95,30 @@ function mount(api: ReturnType<typeof fakeHostApi>, url: string) {
 
 afterEach(() => {
   localStorage.clear();
+  vi.unstubAllGlobals();
+});
+
+it("keeps the document registry readable without offering sync or a new order when unlicensed", async () => {
+  const api = fakeHostApi({
+    getLicense: vi.fn(async () => WITHOUT_CHZ),
+    listChzDocuments: vi.fn(async () => ({ rows: [row], total: 1, page: 1, pageCount: 1 })),
+  });
+  mount(api, "/chz-documents");
+  expect(await screen.findByRole("link", { name: /Заказ кодов ЗК-77777777/u })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Загрузить из ЧЗ" })).toBeNull();
+  expect(screen.queryByText("Заказать коды")).toBeNull();
+  expect(await screen.findByText(/Обмен с Честным знаком не входит в лицензию/u)).toBeTruthy();
+});
+
+it("blocks a direct link to new orders until a CHZ license is available", async () => {
+  saveTestConnection();
+  const api = fakeHostApi({
+    getLicense: vi.fn(async () => WITHOUT_CHZ),
+  });
+  mount(api, "/chz-documents/new");
+  expect(await screen.findByText(/Обмен с Честным знаком не входит в лицензию/u)).toBeTruthy();
+  expect(screen.queryByRole("combobox", { name: "Товар из каталога" })).toBeNull();
+  expect(api.listProducts).not.toHaveBeenCalled();
 });
 
 it("tags both environments in the document registry", async () => {
@@ -132,6 +161,26 @@ it("restores server registry filters and table position when returning from an o
     query: "04600682000013",
     page: 2,
   });
+});
+
+it("keeps local exports but blocks a new code request when CHZ is withdrawn", async () => {
+  saveTestConnection();
+  const api = fakeHostApi({
+    getLicense: vi.fn(async () => WITHOUT_CHZ),
+    getChzOrder: vi.fn(async (): Promise<ChzOrder> => ({
+      ...receivedOrder,
+      status: "submitted",
+      receivedCount: 3,
+      bufferStatus: "ACTIVE",
+      availableCount: 15,
+    })),
+    getChzOrderHistory: vi.fn(async () => []),
+  });
+  mount(api, `/chz-documents/orders/${id}`);
+  expect(await screen.findByText(/Обмен с Честным знаком не входит в лицензию/u)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Получить коды" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Выгрузить коды" })).toHaveProperty("disabled", false);
+  expect(api.receiveChzOrder).not.toHaveBeenCalled();
 });
 
 it("lets operators choose a file format and saves stored codes without consulting СУЗ", async () => {
@@ -237,6 +286,35 @@ it("restores a pending receipt through the saved order without requesting a new 
   );
 });
 
+it("replays an accepted order from this PC without a license, settings or a new SUZ request", async () => {
+  const invoke = vi.fn(async () => ({ ...receivedOrder, status: "submitted", receivedCount: 0 }));
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+  const api = fakeHostApi({
+    getLicense: vi.fn(async () => WITHOUT_CHZ),
+    getChzOrder: vi.fn(async (): Promise<ChzOrder> => ({
+      ...receivedOrder,
+      status: "sending",
+      orderId: null,
+      receivedCount: 0,
+      bufferStatus: null,
+    })),
+    replayChzOrder: vi.fn(chzOrders.replay),
+  });
+  mount(api, `/chz-documents/orders/${id}`);
+  fireEvent.click(await screen.findByRole("button", { name: "Записать сохранённый ответ" }));
+  await screen.findByText("Ответ с этого компьютера записан на хосте.");
+  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(invoke).toHaveBeenCalledWith(
+    "chz_order_replay",
+    { officeToken: expect.any(String), orderId: id },
+    undefined,
+  );
+  expect(api.refreshChzOrder).not.toHaveBeenCalled();
+  expect(api.submitChzOrder).not.toHaveBeenCalled();
+  expect(api.receiveChzOrder).not.toHaveBeenCalled();
+  expect(screen.queryByRole("button", { name: "Записать сохранённый ответ" })).toBeNull();
+});
+
 it("keeps the accepted SUZ order ID when a background refresh loses the host", async () => {
   saveTestConnection();
   const reserved: ChzOrder = {
@@ -327,7 +405,7 @@ it.each([
       }),
     });
     mount(api, "/chz-documents/new");
-    fireEvent.click(screen.getByRole("combobox", { name: "Товар из каталога" }));
+    fireEvent.click(await screen.findByRole("combobox", { name: "Товар из каталога" }));
     fireEvent.click(await screen.findByRole("option", { name: /Товар для проверки/u }));
     fireEvent.change(screen.getByRole("textbox", { name: "Количество кодов" }), {
       target: { value: "10" },
@@ -383,7 +461,7 @@ it.each([
       getChzOrderHistory: vi.fn(async () => []),
     });
     mount(api, "/chz-documents/new");
-    fireEvent.click(screen.getByRole("combobox", { name: "Товар из каталога" }));
+    fireEvent.click(await screen.findByRole("combobox", { name: "Товар из каталога" }));
     await screen.findByRole("option", { name: /Молоко 3,2%/u });
     fireEvent.change(screen.getByRole("searchbox", { name: "Название или GTIN" }), {
       target: { value: product.gtin14 },
@@ -430,6 +508,59 @@ it.each([
   },
 );
 
+it("preserves the reviewed draft but blocks submission during a license read failure", async () => {
+  saveTestConnection();
+  const product = officeProductSchema.parse({
+    ...productFixture,
+    id: productId,
+    name: "Кефир",
+    chzProductGroupCode: 8,
+  });
+  const api = fakeHostApi({
+    listProducts: vi.fn(async () => [product]),
+    listProductGroups: vi.fn(async () => []),
+    getChzOrderOptions: vi.fn(async () => ({
+      productId,
+      gtin: product.gtin14,
+      productGroup: "milk",
+      participantInn: receivedOrder.participantInn,
+      formats: [{ templateId: 20, name: "Молочная продукция" }],
+      serialLength: 5,
+    })),
+  });
+  const client = createOfficeQueryClient();
+  mount(api, "/chz-documents/new", client);
+  fireEvent.click(await screen.findByRole("combobox", { name: "Товар из каталога" }));
+  fireEvent.click(await screen.findByRole("option", { name: /Кефир/u }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Количество кодов" }), {
+    target: { value: "1" },
+  });
+  fireEvent.click(screen.getByRole("combobox", { name: "Серийные номера" }));
+  fireEvent.click(await screen.findByRole("option", { name: /Собственные/u }));
+  const serials = screen.getByRole("textbox", { name: "Собственные серийные номера" });
+  fireEvent.change(serials, { target: { value: "ABC12" } });
+  const review = screen.getByRole("button", { name: "Проверить заказ" });
+  await waitFor(() => expect(review).toHaveProperty("disabled", false));
+  fireEvent.click(review);
+  const dialog = await screen.findByRole("dialog", { name: "Подтвердите параметры заказа" });
+  api.getLicense.mockRejectedValueOnce(new Error("offline"));
+  await act(() => client.invalidateQueries({ queryKey: officeKeys.license }));
+  const retry = await within(dialog).findByRole("button", { name: "Повторить" });
+  const send = within(dialog).getByRole("button", { name: "Подписать и отправить" });
+  expect(send).toHaveProperty("disabled", true);
+  fireEvent.click(send);
+  expect(api.createChzOrder).not.toHaveBeenCalled();
+  fireEvent.click(retry);
+  await waitFor(() => expect(send).toHaveProperty("disabled", false));
+  expect(screen.getByRole("dialog")).toBe(dialog);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Отмена" }));
+  expect(screen.getByRole("textbox", { name: "Собственные серийные номера" })).toHaveProperty(
+    "value",
+    "ABC12",
+  );
+  expect(screen.getByRole("textbox", { name: "Количество кодов" })).toHaveProperty("value", "1");
+});
+
 it("uses the chosen format's serial length and omits the payment choice for a fixed group", async () => {
   saveTestConnection();
   const product = officeProductSchema.parse({
@@ -464,7 +595,7 @@ it("uses the chosen format's serial length and omits the payment choice for a fi
     }),
   });
   mount(api, "/chz-documents/new");
-  fireEvent.click(screen.getByRole("combobox", { name: "Товар из каталога" }));
+  fireEvent.click(await screen.findByRole("combobox", { name: "Товар из каталога" }));
   fireEvent.click(await screen.findByRole("option", { name: /Полуфабрикат/u }));
   const format = await screen.findByRole("combobox", { name: "Формат кода" });
   expect(screen.queryByRole("combobox", { name: "Оплата" })).toBeNull();

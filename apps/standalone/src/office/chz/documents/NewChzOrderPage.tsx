@@ -27,6 +27,7 @@ import { LoadError } from "../../page-state.js";
 import { groupLabel } from "../../products/product-list.js";
 import { activeFirstByName } from "../../records.js";
 import { CatalogStatus } from "../CatalogStatus.js";
+import { useChzAccess } from "../access.js";
 import {
   chzErrorCode,
   orderErrorText,
@@ -65,6 +66,22 @@ interface ReviewedOrder {
 }
 
 export function NewChzOrderPage() {
+  const access = useChzAccess();
+  // Only the first successful license read opens the form. A later host
+  // revision can suspend exchange without discarding the draft or its review.
+  const [opened, setOpened] = useState(access.allowed);
+  if (access.allowed && !opened) setOpened(true);
+  if (!opened && !access.allowed)
+    return (
+      <div className="chz-documents">
+        <RegistryBack />
+        {access.notice}
+      </div>
+    );
+  return <NewChzOrderForm access={access} />;
+}
+
+function NewChzOrderForm({ access }: { access: ReturnType<typeof useChzAccess> }) {
   const { t } = useTranslation();
   const serialHintId = useId();
   const session = useOfficeSession();
@@ -119,6 +136,7 @@ export function NewChzOrderPage() {
   const missingInn =
     optionsError?.field === "participantInn" || (rules !== undefined && !participantInn);
   const orderReady =
+    access.allowed &&
     connection !== null &&
     product !== undefined &&
     rules !== undefined &&
@@ -161,7 +179,7 @@ export function NewChzOrderPage() {
   }
 
   async function sendOrder() {
-    if (review === undefined || connection === null) return;
+    if (!access.allowed || review === undefined || connection === null) return;
     setSaveError(undefined);
     let order: ChzOrder;
     try {
@@ -226,6 +244,7 @@ export function NewChzOrderPage() {
     <div className="chz-documents">
       <RegistryBack />
       <PageHeader title={t("office.chzDocuments.form.title")} />
+      {review === undefined && access.notice}
       <form
         className="chz-documents"
         onSubmit={(event) => {
@@ -267,7 +286,7 @@ export function NewChzOrderPage() {
                   )}
                 </div>
               )}
-              {product !== undefined && connection !== null && (
+              {access.allowed && product !== undefined && connection !== null && (
                 <CatalogStatus
                   key={product.gtin14}
                   gtin={product.gtin14}
@@ -480,8 +499,12 @@ export function NewChzOrderPage() {
             setSaveError(undefined);
           }}
           onSubmit={sendOrder}
+          submitDisabled={!access.allowed}
           submitLabel={t("office.chzDocuments.form.submit")}
-          alert={saveError === undefined ? undefined : <Alert tone="error">{saveError}</Alert>}
+          alert={
+            access.notice ??
+            (saveError === undefined ? undefined : <Alert tone="error">{saveError}</Alert>)
+          }
         >
           <DefinitionGrid
             layout="rows"

@@ -15,6 +15,7 @@ import type { OfficeProduct, ProductGroup } from "../../host/protocol.js";
 import { CatalogStatus, catalogState, useCatalogPreview } from "../chz/CatalogStatus.js";
 import { catalogErrorText } from "../chz/connection.js";
 import { Contour } from "../chz/Contour.js";
+import { useChzAccess } from "../chz/access.js";
 import { useOfficeSession } from "../office-session.js";
 import { proposal, recipeLabel, type Proposal, type CatalogChange } from "./catalog-import.js";
 import { encodePhoto } from "./photo-encode.js";
@@ -229,6 +230,13 @@ function Compare({
 // The parent keys lookup by the normalized GTIN. A late reply cannot reach
 // the form after its barcode changes, even when the previous call succeeds.
 export function CatalogLookup(fields: LookupProps) {
+  const access = useChzAccess();
+  const session = useOfficeSession();
+  if (session.user.role !== "admin" || fields.product?.demo || access.pending) return null;
+  return access.allowed ? <LicensedLookup {...fields} /> : access.notice;
+}
+
+function LicensedLookup(fields: LookupProps) {
   const { t } = useTranslation();
   const session = useOfficeSession();
   const { connection, remember } = useCatalogPreview(fields.gtin);
@@ -236,7 +244,6 @@ export function CatalogLookup(fields: LookupProps) {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
   const [applied, setApplied] = useState(false);
-  if (session.user.role !== "admin" || fields.product?.demo) return null;
   if (!connection)
     return fields.product ? (
       <CatalogStatus gtin={fields.gtin} />

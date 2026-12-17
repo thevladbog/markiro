@@ -17,6 +17,7 @@ import type { OfficeProduct } from "../../host/protocol.js";
 import { useCan } from "../access.js";
 import { useOfficeSession } from "../office-session.js";
 import { CatalogImportDrawer } from "./CatalogImportDrawer.js";
+import { useChzAccess } from "../chz/access.js";
 import { DemoBadge } from "../demo/DemoBadge.js";
 import { useProductGroups } from "../catalog-queries.js";
 import { officeKeys, useOfficeQuery } from "../office-query.js";
@@ -67,7 +68,9 @@ type ProductsDialog =
 export function ProductsPage() {
   const { t } = useTranslation();
   const canEdit = useCan("editCatalog");
-  const canImport = useOfficeSession().user.role === "admin" && canEdit;
+  const chz = useChzAccess();
+  const canManageCatalog = useOfficeSession().user.role === "admin" && canEdit;
+  const canImport = canManageCatalog && chz.allowed;
   const products = useOfficeQuery(officeKeys.products, (api, token) => api.listProducts(token));
   const groups = useProductGroups();
   const store = useStoreRecord<OfficeProduct>(officeKeys.products);
@@ -350,6 +353,7 @@ export function ProductsPage() {
           ) : null
         }
       />
+      {canManageCatalog && !chz.pending && chz.notice}
       {notice && <Alert tone={notice.tone}>{notice.text}</Alert>}
       {/* About the list's group column: with no list on screen the products' error stands alone. */}
       {groups.isError && products.isSuccess && (
