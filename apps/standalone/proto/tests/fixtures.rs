@@ -90,7 +90,7 @@ fn error_fixtures_round_trip() {
 #[test]
 fn hello_ignores_fields_added_by_newer_hosts() {
     let hello: Hello = serde_json::from_value(fixture("hello-future.json")).unwrap();
-    assert_eq!(hello.protocol, 10);
+    assert_eq!(hello.protocol, 11);
     assert!(hello.initialized);
 }
 
@@ -122,6 +122,14 @@ fn envelope_decides_compatibility_before_the_rest() {
     assert_eq!(compatibility(&future), Compatibility::Compatible);
     let current: HelloEnvelope = serde_json::from_value(fixture("hello.json")).unwrap();
     assert_eq!(compatibility(&current), Compatibility::Compatible);
+    assert_eq!(compatibility_for(9, &current), Compatibility::Compatible);
+}
+
+#[test]
+fn office_with_chz_production_dates_rejects_a_protocol_9_host_at_hello() {
+    let mut previous: HelloEnvelope = serde_json::from_value(fixture("hello.json")).unwrap();
+    previous.protocol = 9;
+    assert_eq!(compatibility(&previous), Compatibility::HostTooOld);
 }
 
 #[test]
@@ -2019,8 +2027,8 @@ fn the_usage_statistics_hold_counts_by_month_and_nothing_else() {
 }
 
 #[test]
-fn this_build_speaks_protocol_nine_and_the_current_hello_fixtures_say_so() {
-    assert_eq!(PROTOCOL_VERSION, 9);
+fn this_build_speaks_protocol_ten_and_the_current_hello_fixtures_say_so() {
+    assert_eq!(PROTOCOL_VERSION, 10);
     assert_eq!(MIN_PROTOCOL_VERSION, 1);
     for name in ["hello.json", "hello-restored.json", "hello-replaced.json"] {
         let hello: Hello = serde_json::from_value(fixture(name)).unwrap();

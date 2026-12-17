@@ -11,9 +11,10 @@ import { PAIRING_CODE_ALPHABET, PAIRING_CODE_LENGTH } from "./pairing-code.js";
  * plan РЕЖ part A (the shift modes), 5 since its part B (the duplicate print),
  * 6 since plan ТСД (the handheld on the host: pallet events, the box registry,
  * `handheld-host-v1`), 7 since plan 2b (several devices in one shift), 8
- * since handheld warehouse-pallet disassembly, and 9 since marked set assembly.
+ * since handheld warehouse-pallet disassembly, 9 since marked set assembly,
+ * 10 for CHZ production dates and product document fields.
  */
-export const PROTOCOL_VERSION = 9;
+export const PROTOCOL_VERSION = 10;
 /** Mirrors `markiro_proto::DEFAULT_PORT`. */
 export const DEFAULT_HOST_PORT = 45710;
 /** The host on this computer, when the app runs next to the service. */

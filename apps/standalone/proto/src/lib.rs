@@ -13,7 +13,9 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-/// Protocol version this build speaks: 8 came with the pallet event
+/// Protocol 10 adds the CHZ production date on shift reservations and the
+/// certificate and production fields on product writes. Protocol 9 hosts reject
+/// these fields. Version 9 added marked set assembly, 8 the pallet event
 /// `warehouse_pallet_disassembled` (a handheld takes a closed warehouse pallet
 /// apart, [`WarehousePalletDisassembledData`]); a handheld sends it only to a
 /// host whose `hello` says 8 or more. 7 came with plan 2b (several devices
@@ -36,7 +38,7 @@ use sha2::{Digest, Sha256};
 /// box's `palletId`). A new fact kind, a new field of a fact's `data` or a
 /// new meaning of one raises it, because an older host refuses such a record
 /// for good.
-pub const PROTOCOL_VERSION: u32 = 9;
+pub const PROTOCOL_VERSION: u32 = 10;
 /// Protocol that introduced durable assembly facts for marked sets.
 pub const SET_ASSEMBLY_PROTOCOL_VERSION: u32 = 9;
 pub const MAX_SET_ITEMS: u32 = 1000;
