@@ -34,7 +34,27 @@ async function chooseProduct(page, name = "мол") {
   await page.waitForTimeout(150);
 }
 
+async function choosePool(page, source, order) {
+  await chooseProduct(page);
+  const fields = page.locator(".pool-policy").getByRole("combobox");
+  await fields.first().click();
+  await page.getByRole("option", { name: source, exact: true }).click();
+  await fields.nth(1).click();
+  await page.getByRole("option", { name: order, exact: true }).click();
+  await fields.nth(1).getByText(order, { exact: true }).waitFor();
+}
+
 const CASES = [
+  {
+    name: "newshift-sscc-pallets",
+    query: "view=newshift&pallets=1",
+    steps: (page) => choosePool(page, "Общие пулы", "Коды → Палета → Короб"),
+  },
+  {
+    name: "newshift-sscc-boxes",
+    query: "view=newshift&pallets=0",
+    steps: (page) => choosePool(page, "Пул смены", "Коды → Короб"),
+  },
   {
     name: "newshift-aggregation-pallets",
     query: "view=newshift&pallets=1",

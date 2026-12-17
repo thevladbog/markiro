@@ -118,6 +118,7 @@ const local: LocalExecutor = {
           gtin14: "04680089900017",
           name: long ? "Сидр полусухой «Дикий крест» яблочный 0,45 л стекло" : "Молоко 3,2% 0,9 л",
           print_name: null,
+          set_items: null,
           chz_group_code: 5,
           box_capacity: 12,
           default_box_template_id: TEMPLATE,
