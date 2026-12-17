@@ -8,6 +8,7 @@ import {
   Post,
   Put,
   Req,
+  Res,
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
@@ -19,6 +20,7 @@ import {
   publicationCommitRequestSchema,
   publicationIntentRequestSchema,
 } from "@markiro/platform-contracts";
+import type { Response } from "express";
 import { ApiZodBody, ApiZodResponse } from "../../lib/openapi";
 import { CatalogPublisherRoute, type RequestWithPublisher } from "./catalog-publisher.guard";
 import { CatalogService, type CatalogCaller } from "./catalog-service";
@@ -93,15 +95,18 @@ export class CatalogPublisherController {
   @CatalogPublisherRoute()
   @ApiOperation({ summary: "Read accepted immutable bindings for a later protected promotion" })
   @ApiZodResponse({ status: 200, schema: catalogPublicationResultSchema.nullable() })
-  publication(
+  async publication(
     @Req() req: RequestWithPublisher,
     @Param("product") product: string,
     @Param("channel") channel: string,
     @Param("version") version: string,
+    @Res() response: Response,
   ) {
-    return this.call(req, (service, caller) =>
+    const publication = await this.call(req, (service, caller) =>
       service.getPublication(caller, { product, channel, version }),
     );
+    // Nest sends an empty body for null. Publishers require a JSON value even on first lookup.
+    response.json(publication);
   }
   @Get("channels/:product/:channel")
   @CatalogPublisherRoute()
