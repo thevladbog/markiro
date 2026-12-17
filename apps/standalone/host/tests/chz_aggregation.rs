@@ -945,11 +945,18 @@ async fn accepted_application(admin: &Admin) -> (String, Value) {
     let id = Uuid::new_v4();
     let payload = json!({
         "id":id, "environment":"sandbox", "sourceKind":"shift", "sourceId":shift,
-        "kind":"application", "digest":preview["digest"], "count":1,
+        "kind":"application", "digest":preview["digest"], "count":1,"productionDate":"2024-02-29",
         "omsId":Uuid::new_v4(), "payloadDigest":"a".repeat(64)
     });
     assert_post(admin, base, payload.clone(), StatusCode::OK).await;
+    let (_, review) = admin
+        .call("GET", &format!("{base}/shift/{shift}/preview"), None)
+        .await;
+    assert_eq!(review["documents"][0]["productionDate"], "2024-02-29");
+    assert_eq!(review["digest"], preview["digest"]);
     let path = format!("{base}/{id}");
+    let (_, saved) = admin.call("GET", &path, None).await;
+    assert_eq!(saved["productionDate"], "2024-02-29");
     assert_post(admin, &path, json!({"state":"begin_post"}), StatusCode::OK).await;
     assert_post(
         admin,
@@ -1481,4 +1488,111 @@ async fn backup_reconciliation_holds_an_unseen_source_until_each_contour_is_revi
     entry["environment"] = json!("production");
     let (status, error) = admin.call("POST", route, Some(entry)).await;
     assert_eq!(status, StatusCode::CONFLICT, "{error}");
+}
+
+#[tokio::test]
+async fn beer_production_accepts_only_the_combined_suz_application() {
+    let a = admin().await;
+    let shift = closed_shift(&a, true).await;
+    sqlx::query("UPDATE shifts SET snapshot=json_set(snapshot,'$.product.chzProductGroupCode',15) WHERE id=?")
+        .bind(&shift).execute(&a.app.state.pool).await.unwrap();
+    let route = "/v1/office/chz-direct";
+    let (status, preview) = a
+        .call("GET", &format!("{route}/shift/{shift}/preview"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["group"], "beer");
+    let mut body = json!({"id":Uuid::new_v4(),"environment":"sandbox","sourceKind":"shift","sourceId":shift,
+        "kind":"introduction","digest":preview["digest"],"count":1,"payloadDigest":"a".repeat(64)});
+    assert!(a
+        .call("POST", route, Some(body.clone()))
+        .await
+        .0
+        .is_client_error());
+    body["kind"] = json!("application");
+    body["omsId"] = json!(Uuid::new_v4());
+    assert_post(&a, route, body, StatusCode::OK).await;
+}
+
+#[tokio::test]
+async fn shift_registry_filters_direct_reports_by_number_and_exact_identity() {
+    let a = admin().await;
+    let (_, payload) = accepted_application(&a).await;
+    let id = payload["sourceId"].as_str().unwrap();
+    let route = "/v1/office/chz-documents";
+    let (_, all) = a.call("GET", route, None).await;
+    let number = all["rows"][0]["shiftNumber"].as_str().unwrap();
+    let (status, list) = a
+        .call("GET", &format!("{route}?shiftId={id}&query={number}"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list["total"], 1);
+    let (_, other) = a
+        .call(
+            "GET",
+            &format!("{route}?shiftId={}&query={number}", Uuid::new_v4()),
+            None,
+        )
+        .await;
+    assert_eq!(other["total"], 0);
+    let (_, preview) = a
+        .call(
+            "GET",
+            &format!("/v1/office/chz-direct/shift/{id}/preview"),
+            None,
+        )
+        .await;
+    assert_eq!(preview["documents"][0]["id"], payload["id"]);
+    assert_eq!(preview["documents"][0]["matchesSource"], true);
+    assert_eq!(preview["documents"][0]["environment"], "sandbox");
+    assert!(preview.get("codes").is_none());
+}
+
+#[tokio::test]
+async fn production_preview_uses_matching_live_defaults_without_changing_the_shift_digest() {
+    let a = admin().await;
+    let shift = closed_shift(&a, true).await;
+    let route = format!("/v1/office/chz-direct/shift/{shift}");
+    let cert = json!({"kind":"CONFORMITY_DECLARATION","number":"D-17","date":"2024-02-29"});
+    let (_, before) = a.call("GET", &format!("{route}/preview"), None).await;
+    assert_eq!(before["group"], "milk");
+    assert_eq!(before["flow"], "separate");
+    assert!(a
+        .call("GET", &format!("{route}/source"), None)
+        .await
+        .0
+        .is_client_error());
+    assert_eq!(
+        a.call("GET", &format!("{route}/source?production=2"), None)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    sqlx::query(
+        "UPDATE products SET chz_certificate=?,chz_production=?,shelf_life_days=17 WHERE id=(SELECT product_id FROM shifts WHERE id=?)",
+    )
+    .bind(cert.to_string())
+    .bind(json!({"tnved":"0401201100"}).to_string())
+    .bind(&shift)
+    .execute(&a.app.state.pool)
+    .await
+    .unwrap();
+    let (_, after) = a.call("GET", &format!("{route}/preview"), None).await;
+    assert_eq!(after["defaults"]["tnved"], "0401201100");
+    // The labels for this shift already used the 10 days frozen when it opened.
+    assert_eq!(after["shelfLifeDays"], 10);
+    assert_eq!(after["certificate"], cert);
+    assert_eq!(after["digest"], before["digest"]);
+    sqlx::query(
+        "UPDATE products SET chz_group_code=35 WHERE id=(SELECT product_id FROM shifts WHERE id=?)",
+    )
+    .bind(&shift)
+    .execute(&a.app.state.pool)
+    .await
+    .unwrap();
+    let (_, different) = a.call("GET", &format!("{route}/preview"), None).await;
+    assert_eq!(different["group"], "milk");
+    assert!(different.get("defaults").is_none());
+    assert_eq!(different["shelfLifeDays"], 10);
+    assert!(different.get("certificate").is_none());
 }

@@ -17,7 +17,9 @@ import { chzProblemsHref, codeCheckQueryKey, useChzCodeCheckSummaries } from "./
 export function ChzCodeCheckBadge({
   shift,
   batch,
+  inline = false,
 }: {
+  inline?: boolean;
   shift: Pick<OfficeShift, "id" | "number">;
   batch?: readonly string[] | undefined;
 }) {
@@ -112,6 +114,73 @@ export function ChzCodeCheckBadge({
     summary?.finishedAt === null || summary?.finishedAt === undefined
       ? null
       : new Date(summary.finishedAt);
+  const details = (
+    <>
+      <div>
+        <div className="chz-check-heading">
+          <strong>
+            {t(inline ? "office.chz.codeCheck.shortTitle" : "office.chz.codeCheck.title")}
+          </strong>
+          {inline && <Badge tone={tone}>{label}</Badge>}
+          <Contour environment={environment} />
+        </div>
+        <div className="chz-check-details" aria-live="polite">
+          <span>{t("office.chz.codeCheck.scope")}</span>
+          <span>
+            {t(`office.chz.codeCheck.detail.${isError ? "unavailable" : state}`, {
+              total: summary?.total ?? 0,
+              problems: summary?.problems ?? 0,
+              unverified: summary?.unverified ?? 0,
+            })}
+          </span>
+          {finished !== null && Number.isFinite(finished.getTime()) && (
+            <span>
+              {t("office.chz.codeCheck.updated", {
+                time: new Intl.DateTimeFormat("ru", {
+                  dateStyle: "short",
+                  timeStyle: "short",
+                }).format(finished),
+              })}
+            </span>
+          )}
+          {failure !== null && failure !== undefined && (
+            <span>
+              {t(`office.chz.codeCheck.failure.${failure}`, {
+                defaultValue: t(`office.chz.errors.${failure}`, {
+                  defaultValue: t("office.chz.codeCheck.failure.generic"),
+                }),
+              })}
+            </span>
+          )}
+          {run.isSuccess && !run.data && state !== "running" && (
+            <span>{t("office.chz.codeCheck.noClaim")}</span>
+          )}
+        </div>
+      </div>
+      <div className="shift-chz__actions">
+        {state === "problems" && (
+          <Link to={chzProblemsHref(shift.id, shift.number, environment)}>
+            {t("office.chz.codeCheck.filter")}
+          </Link>
+        )}
+        {canRun &&
+          (connection === null ? (
+            <Link to="/chz">{t("office.chz.codeCheck.configure")}</Link>
+          ) : (
+            <Button
+              variant="secondary"
+              size="compact"
+              disabled={run.isPending || state === "running"}
+              onClick={() => run.mutate(connection)}
+            >
+              {t("office.chz.codeCheck.run")}
+            </Button>
+          ))}
+        {inline && user.role !== "admin" && <span>{t("office.chz.codeCheck.admin")}</span>}
+      </div>
+    </>
+  );
+  if (inline) return <div className="shift-chz__check">{details}</div>;
   return (
     <>
       <Button
@@ -156,58 +225,8 @@ export function ChzCodeCheckBadge({
               }
             }}
           >
-            <strong>{t("office.chz.codeCheck.title")}</strong>
-            <div className="chz-check-details" aria-live="polite">
-              <Contour environment={environment} />
-              <span>
-                {t(`office.chz.codeCheck.detail.${isError ? "unavailable" : state}`, {
-                  total: summary?.total ?? 0,
-                  problems: summary?.problems ?? 0,
-                  unverified: summary?.unverified ?? 0,
-                })}
-              </span>
-              {finished !== null && Number.isFinite(finished.getTime()) && (
-                <span>
-                  {t("office.chz.codeCheck.updated", {
-                    time: new Intl.DateTimeFormat("ru", {
-                      dateStyle: "short",
-                      timeStyle: "short",
-                    }).format(finished),
-                  })}
-                </span>
-              )}
-              {failure !== null && failure !== undefined && (
-                <span>
-                  {t(`office.chz.codeCheck.failure.${failure}`, {
-                    defaultValue: t(`office.chz.errors.${failure}`, {
-                      defaultValue: t("office.chz.codeCheck.failure.generic"),
-                    }),
-                  })}
-                </span>
-              )}
-              {run.isSuccess && !run.data && state !== "running" && (
-                <span>{t("office.chz.codeCheck.noClaim")}</span>
-              )}
-            </div>
-            {state === "problems" && (
-              <Link to={chzProblemsHref(shift.id, shift.number, environment)}>
-                {t("office.chz.codeCheck.filter")}
-              </Link>
-            )}
+            {details}
             {user.role === "admin" && !access.pending && access.notice}
-            {canRun &&
-              (connection === null ? (
-                <Link to="/chz">{t("office.chz.codeCheck.configure")}</Link>
-              ) : (
-                <Button
-                  variant="secondary"
-                  size="compact"
-                  disabled={run.isPending || state === "running"}
-                  onClick={() => run.mutate(connection)}
-                >
-                  {t("office.chz.codeCheck.run")}
-                </Button>
-              ))}
           </div>,
           trigger.current?.closest("[aria-modal='true']") ?? document.body,
         )}

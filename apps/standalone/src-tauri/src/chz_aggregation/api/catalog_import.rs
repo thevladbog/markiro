@@ -95,24 +95,21 @@ impl ChzClient {
                 }
             }
         }
-        self.complete_groups(token, &mut results).await;
+        self.complete_products(token, &mut results).await;
         Ok(results)
     }
 
-    // True API §5.6.1 returns the group for a specific GTIN, but only for
+    // True API §5.6.1 returns the group, TN VED and permits for a specific GTIN, only for
     // goods ready for both marking and turnover. A failure of this optional
     // lookup must not discard the National Catalogue cards already found.
-    async fn complete_groups(&self, token: &str, results: &mut [Value]) {
+    async fn complete_products(&self, token: &str, results: &mut [Value]) {
         let mut pending = HashMap::new();
         let mut gtins = Vec::new();
         for row in results {
             let Some(card) = row.get("card") else {
                 continue;
             };
-            if !card["group"].is_null()
-                || card["canIssue"] == false
-                || card["canIntroduce"] == false
-            {
+            if card["canIssue"] == false || card["canIntroduce"] == false {
                 continue;
             }
             let Some(gtin) = row["gtin"].as_str() else {
@@ -128,7 +125,7 @@ impl ChzClient {
             .http
             .post(format!("{}/api/v4/true-api/product/info", self.origin))
             .bearer_auth(token)
-            .json(&json!({"gtins":gtins}))
+            .json(&json!({"gtins":gtins,"rdInfo":true}))
             .send()
             .await
         else {
@@ -165,7 +162,36 @@ impl ChzClient {
                 .as_u64()
                 .filter(|id| (1..=u32::MAX as u64).contains(id))
             {
+                if !row["card"]["group"].is_null() && row["card"]["group"] != id {
+                    continue;
+                }
                 row["card"]["group"] = json!(id);
+            } else if !product["productGroupId"].is_null() {
+                continue;
+            }
+            if let Some(code) = product["tnVedCode10"]
+                .as_str()
+                .filter(|v| v.len() == 10 && v.bytes().all(|b| b.is_ascii_digit()))
+            {
+                row["card"]["tnved"] = json!(code);
+            }
+            // An empty list explicitly prevents falling back to an inactive permit in good_attrs.
+            if !product["certDocList"].is_null() {
+                let permits: Vec<_> = items(product, "certDocList")
+                    .iter()
+                    .filter_map(|doc| {
+                        if doc["active"] != true
+                            || (!doc["dateTo"].is_null() && !doc["dateTo"].is_string())
+                        {
+                            return None;
+                        }
+                        Some(
+                            json!({"kind":doc["type"].as_str()?,"number":doc["number"].as_str()?,
+                       "date":doc["date"].as_str()?,"dateTo":doc["dateTo"].as_str()}),
+                        )
+                    })
+                    .collect();
+                row["card"]["permits"] = Value::Array(permits);
             }
         }
     }
@@ -313,13 +339,16 @@ fn project(row: &Value, gtin: &str, groups: &GroupIndex) -> Value {
     let attributes: Vec<_> = items(row, "good_attrs")
         .iter()
         .filter_map(|attr| {
+            if !attr["gtin"].is_null() && !same_gtin(&attr["gtin"], gtin) {
+                return None;
+            }
             let name = attr["attr_name"].as_str()?;
             let value = match &attr["attr_value"] {
                 Value::String(s) => s.clone(),
                 Value::Number(_) | Value::Bool(_) => attr["attr_value"].to_string(),
                 _ => return None,
             };
-            Some(json!({"name":name,"value":value}))
+            Some(json!({"name":name,"value":value,"id":attr["attr_id"].as_u64(),"unit":attr["attr_value_type"].as_str()}))
         })
         .take(100)
         .collect();
@@ -359,6 +388,7 @@ fn project(row: &Value, gtin: &str, groups: &GroupIndex) -> Value {
         "group":group(row,groups),"categories":categories,
         "brand":row["brand_name"].as_str(),"producer":row["producer_name"].as_str(),
         "inn":row["producer_inn"].as_str(),"attributes":attributes,
+        "attributesTruncated":items(row,"good_attrs").len()>100,
         "photo":photo.map(|url|url.to_string()),
         "isSet":row["is_set"]==true || !composition.is_empty(), "isKit":row["is_kit"]==true,
         "composition":composition
@@ -466,13 +496,18 @@ mod tests {
             .and(path("/api/v4/true-api/product/info"))
             .and(header("Authorization", "Bearer synthetic"))
             .and(body_json(
-                json!({"gtins":[gtins[0],gtins[3],gtins[4],gtins[6]]}),
+                json!({"gtins":[gtins[0],gtins[1],gtins[2],gtins[3],gtins[4],gtins[6]],"rdInfo":true}),
             ))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({"results":[
                 {"gtin":gtins[4],"productGroupId":13},
                 {"gtin":gtins[0],"productGroupId":15,"name":"Другое название"},
                 {"gtin":gtins[4],"productGroupId":8},
-                {"gtin":"00000000000099","productGroupId":35}
+                {"gtin":"00000000000099","productGroupId":35},
+                {"gtin":gtins[1],"productGroupId":15,"tnVedCode10":"2203000000"},
+                {"gtin":gtins[2],"productGroupId":8,"tnVedCode10":"0401201100","certDocList":[
+                    {"type":"CONFORMITY_DECLARATION","number":"D-17","date":"2024-02-29","dateTo":"2034-01-01","active":true,"other":"not for the office"},
+                    {"type":"CONFORMITY_CERTIFICATE","number":"C-10","date":"2024-02-29","active":false}
+                ]}
             ]})))
             .expect(1)
             .mount(&server)
@@ -483,6 +518,12 @@ mod tests {
         assert_eq!(rows[0]["card"]["name"], "Из каталога");
         assert_eq!(rows[1]["card"]["group"], 13);
         assert_eq!(rows[2]["card"]["group"], 8);
+        assert!(rows[1]["card"].get("tnved").is_none());
+        assert_eq!(rows[2]["card"]["tnved"], "0401201100");
+        assert_eq!(
+            rows[2]["card"]["permits"],
+            json!([{"kind":"CONFORMITY_DECLARATION","number":"D-17","date":"2024-02-29","dateTo":"2034-01-01"}])
+        );
         for row in &rows[3..] {
             assert!(row["card"]["group"].is_null());
         }
@@ -639,6 +680,19 @@ mod tests {
         let result = photo_client().unwrap().get(server.uri()).send().await;
         assert!(server.received_requests().await.unwrap().is_empty());
         assert!(result.unwrap_err().is_builder());
+    }
+
+    #[test]
+    fn catalog_import_retains_units_and_document_ids_only_for_matching_gtin() {
+        let row = json!({"good_attrs":[
+            {"attr_name":"Документ","attr_id":23557,"attr_value":"D-17:::2024-02-29","gtin":"4607001234562"},
+            {"attr_name":"Срок годности","attr_value":10,"attr_value_type":"сут"},
+            {"attr_name":"Срок годности","attr_value":8,"gtin":"04600682000013"}
+        ]});
+        let data = project(&row, "04607001234562", &GroupIndex::new());
+        assert_eq!(data["attributes"][0]["id"], 23557);
+        assert_eq!(data["attributes"][1]["unit"], "сут");
+        assert_eq!(data["attributes"].as_array().unwrap().len(), 2);
     }
 
     #[tokio::test]

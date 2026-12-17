@@ -1742,6 +1742,10 @@ pub struct SetItem {
 #[serde(rename_all = "camelCase")]
 pub struct OfficeProduct {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chz_certificate: Option<ChzCertificate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chz_production: Option<ChzProduction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub set_items: Option<Vec<SetItem>>,
     pub id: String,
     pub gtin14: String,
@@ -1798,6 +1802,10 @@ pub struct DemoDataSummary {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProductCreate {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chz_certificate: Option<ChzCertificate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chz_production: Option<ChzProduction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub set_items: Option<Vec<SetItem>>,
     pub gtin14: String,
     pub name: String,
@@ -1836,6 +1844,10 @@ pub struct ProductCreate {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProductUpdate {
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "nullable")]
+    pub chz_certificate: Option<Option<ChzCertificate>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "nullable")]
+    pub chz_production: Option<Option<ChzProduction>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub set_items: Option<Vec<SetItem>>,
     pub gtin14: String,
@@ -4139,4 +4151,56 @@ mod tests {
 pub struct SsccPool {
     pub source: String,
     pub order: String,
+}
+
+/// Office-only defaults. Batch, veterinary and primary document identifiers belong to one run.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChzProduction {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tnved: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kpp: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fias_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alcohol_volume: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub well_number: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub licence_number: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub licence_date: Option<String>,
+}
+
+pub fn valid_alcohol_volume(value: &str) -> bool {
+    let (major, minor) = value.split_once('.').unwrap_or((value, ""));
+    (1..=2).contains(&major.len())
+        && major.bytes().all(|c| c.is_ascii_digit())
+        && minor.len() <= 1
+        && minor.bytes().all(|c| c.is_ascii_digit())
+        && !value.ends_with('.')
+}
+
+/// Editable default for the next introduction, never a station or shift fact.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChzCertificate {
+    pub kind: String,
+    pub number: String,
+    pub date: String,
+}
+
+impl ChzCertificate {
+    /// Callers also parse the calendar date and check it against the current day.
+    pub fn valid_fields(&self) -> bool {
+        let minimum = match self.kind.as_str() {
+            "STATE_REGISTRATION_CERTIFICATE" => "1900-01-01",
+            "CONFORMITY_DECLARATION" | "CONFORMITY_CERTIFICATE" => "2000-01-01",
+            _ => return false,
+        };
+        self.date.as_str() >= minimum
+            && (1..=255).contains(&self.number.trim().chars().count())
+            && !self.number.chars().any(char::is_control)
+    }
 }

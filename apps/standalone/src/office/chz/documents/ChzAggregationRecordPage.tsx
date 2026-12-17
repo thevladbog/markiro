@@ -1,25 +1,16 @@
 import { Alert, Card, DefinitionGrid, PageHeader } from "@markiro/ui";
 import { useTranslation } from "react-i18next";
-import { Link, useLocation, useParams } from "react-router";
+import { Link, useParams } from "react-router";
 
 import { useOfficeQuery } from "../../office-query.js";
 import { LoadError, PageLoading } from "../../page-state.js";
 import { shiftCardPath } from "../../shifts/shift-card.js";
 import { documentNumber } from "./model.js";
-import {
-  ChzState,
-  Contour,
-  DOCUMENTS_PATH,
-  History,
-  RegistryBack,
-  count,
-  formatUpdated,
-} from "./shared.js";
+import { ChzState, Contour, History, RegistryBack, count, formatUpdated } from "./shared.js";
 
 export function ChzAggregationRecordPage() {
   const { id = "" } = useParams();
   const { t } = useTranslation();
-  const location = useLocation();
   const record = useOfficeQuery(["office", "chz-aggregation-document", id], (api, token) =>
     api.getChzAggregationDocument(token, id),
   );
@@ -47,16 +38,9 @@ export function ChzAggregationRecordPage() {
     errors,
     state,
   } = record.data;
-  const locationState: unknown = location.state;
   const shift =
     document.shiftId === null ? null : (
-      <Link
-        to={shiftCardPath(document.shiftId)}
-        state={{
-          chzDocumentPath: `${DOCUMENTS_PATH}/aggregation/${id}`,
-          chzDocumentState: locationState,
-        }}
-      >
+      <Link to={shiftCardPath(document.shiftId)}>
         {document.shiftNumber === null
           ? t("office.chzDocuments.openShift")
           : t("office.chzDocuments.shift", { number: document.shiftNumber })}

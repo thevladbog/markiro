@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 
 import { Checkbox, Input, Select } from "@markiro/ui";
 
-import type { OfficeProduct } from "../../host/protocol.js";
+import { certificateKinds, type OfficeProduct } from "../../host/protocol.js";
 import { productCreate, productUpdate, type ProductInput } from "../../host/requests.js";
 import { gtinRule, toGroupCode, toGtin14 } from "../../lib/rules.js";
 import { usePalletSheets, useProductGroups, useTemplates } from "../catalog-queries.js";
@@ -22,6 +22,7 @@ import { recordLabel } from "../shifts/shift-list.js";
 import { sheetChoices } from "../sheet-choice.js";
 import { templateOptions } from "../template-options.js";
 import {
+  documentFields,
   gtinOwner,
   PRODUCT_CONFLICTS,
   PRODUCT_FIELDS,
@@ -119,6 +120,8 @@ export function ProductDrawer({ product, onClose, onSaved, onReload }: ProductDr
     "archived",
   ]);
 
+  const { keys: productionKeys, certificate } = documentFields(group);
+  const production = watch("production");
   const gtin = gtinRule.safeParse(typedGtin);
   const gtin14 = gtin.success ? toGtin14(gtin.data) : null;
   const { stagedPhoto, setStagedPhoto } = useStagedProductPhoto(gtin14);
@@ -264,6 +267,20 @@ export function ProductDrawer({ product, onClose, onSaved, onReload }: ProductDr
           groups={groups.data ?? []}
           name={watch("name")}
           group={group}
+          details={{
+            tnved: production.tnved ?? "",
+            alcoholVolume: production.alcoholVolume ?? "",
+            shelfLifeDays: watch("shelfLifeDays"),
+            certificate: [
+              watch("certificateKind")
+                ? t("office.chzDirect.certificateKind." + watch("certificateKind"))
+                : "",
+              watch("certificateNumber"),
+              watch("certificateDate").split("-").reverse().join("."),
+            ]
+              .filter(Boolean)
+              .join(" · "),
+          }}
           submitting={isSubmitting}
           hasPhoto={!!stagedPhoto || !!product?.photoChecksum}
           keepEgais={showsEgais(group) && !!egaisCode.trim()}
@@ -271,6 +288,17 @@ export function ProductDrawer({ product, onClose, onSaved, onReload }: ProductDr
             const options = { shouldDirty: true, shouldValidate: true };
             if (change.name) setValue("name", change.name, options);
             if (change.group) setValue("chzProductGroupCode", String(change.group), options);
+            if (change.details) {
+              const { tnved, alcoholVolume, shelfLifeDays, certificate: doc } = change.details;
+              if (tnved) setValue("production.tnved", tnved, options);
+              if (alcoholVolume) setValue("production.alcoholVolume", alcoholVolume, options);
+              if (shelfLifeDays) setValue("shelfLifeDays", shelfLifeDays, options);
+              if (doc) {
+                setValue("certificateKind", doc.kind, options);
+                setValue("certificateNumber", doc.number, options);
+                setValue("certificateDate", doc.date, options);
+              }
+            }
             if (change.photo) setStagedPhoto(change.photo, gtin14);
           }}
         />
@@ -346,6 +374,71 @@ export function ProductDrawer({ product, onClose, onSaved, onReload }: ProductDr
         {...fieldError(errors.shelfLifeDays?.message)}
         {...register("shelfLifeDays")}
       />
+      {productionKeys.length > 0 && (
+        <>
+          <strong>{t("office.chzDirect.productSection")}</strong>
+          <p className="office-note">{t("office.chzDirect.productHint")}</p>
+          {productionKeys.map((key) => {
+            if (
+              (key === "kpp" && org.data?.inn?.length === 12 && !production.kpp) ||
+              (key === "fiasId" && org.data?.inn?.length === 10 && !production.fiasId)
+            )
+              return null;
+            return (
+              <Input
+                key={key}
+                label={t("office.chzDirect." + key)}
+                type={key === "licenceDate" ? "date" : "text"}
+                {...(key === "kpp" || key === "tnved"
+                  ? { inputMode: "numeric", maxLength: key === "kpp" ? 9 : 10 }
+                  : key === "alcoholVolume"
+                    ? { inputMode: "decimal" }
+                    : { maxLength: 255 })}
+                {...(key === "wellNumber" ? { hint: t("office.chzDirect.groundwater") } : {})}
+                {...fieldError(errors.production?.[key]?.message)}
+                {...register(`production.${key}`)}
+              />
+            );
+          })}
+        </>
+      )}
+      {certificate && (
+        <Controller
+          control={control}
+          name="certificateKind"
+          render={({ field }) => (
+            <Select
+              label={t("office.chzDirect.certificate")}
+              value={field.value}
+              onValueChange={field.onChange}
+              options={[
+                { value: "", label: t("office.chzDirect.noCertificate") },
+                ...certificateKinds.map((value) => ({
+                  value,
+                  label: t(`office.chzDirect.certificateKind.${value}`),
+                })),
+              ]}
+              {...fieldError(errors.certificateKind?.message)}
+            />
+          )}
+        />
+      )}
+      {certificate && watch("certificateKind") !== "" && (
+        <>
+          <Input
+            label={t("office.chzDirect.certificateNumber")}
+            maxLength={255}
+            {...fieldError(errors.certificateNumber?.message)}
+            {...register("certificateNumber")}
+          />
+          <Input
+            type="date"
+            label={t("office.chzDirect.certificateDate")}
+            {...fieldError(errors.certificateDate?.message)}
+            {...register("certificateDate")}
+          />
+        </>
+      )}
       {(
         [
           ["defaultBoxTemplateId", "box", "office.products.fields.boxTemplate"],

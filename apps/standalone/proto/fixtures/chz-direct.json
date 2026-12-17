@@ -6,6 +6,24 @@
     "productionDate": "2026-12-09",
     "sscc": null,
     "count": 20,
+    "flow": "separate",
+    "shelfLifeDays": 10,
+    "defaults": { "tnved": "3303001000", "alcoholVolume": "0" },
+    "certificate": {
+      "kind": "CONFORMITY_DECLARATION",
+      "number": "ЕАЭС № 17",
+      "date": "2024-02-29"
+    },
+    "documents": [
+      {
+        "id": "77777777-7777-4777-8777-777777777777",
+        "environment": "sandbox",
+        "documentKind": "LP_INTRODUCE_GOODS",
+        "status": "CHECKED_OK",
+        "matchesSource": true,
+        "productionDate": "2026-12-08"
+      }
+    ],
     "restoreRequiredFor": ["production"]
   },
   "attempt": {
@@ -16,6 +34,7 @@
     "documentKind": "LP_INTRODUCE_GOODS",
     "participantInn": "7707083893",
     "productGroup": "chemistry",
+    "productionDate": "2026-12-08",
     "omsId": null,
     "status": "CHECKED_NOT_OK",
     "externalId": "CHZ_SYNTHETIC_1",

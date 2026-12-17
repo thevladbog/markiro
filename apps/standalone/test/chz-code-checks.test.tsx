@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
+import type { ChzDirectPreview } from "../src/host/chz-direct.js";
 import fixture from "../proto/fixtures/chz-code-checks.json";
 import {
   chzCodeCheckProblemsSchema,
@@ -172,4 +173,144 @@ it("shows green only for a complete check and keeps missing information gray", a
   expect(passed.querySelector(".mk-badge--ok")).toBeTruthy();
   const partial = await screen.findByRole("button", { name: "ЧЗ · проверено не всё" });
   expect(partial.querySelector(".mk-badge--neutral")).toBeTruthy();
+});
+
+function productionShift(
+  group: string,
+  documents: NonNullable<ChzDirectPreview["documents"]> = [],
+) {
+  freezeToday();
+  const session = shiftsSession([CLOSED]);
+  saveChzConnection("markiro.standalone.chz.local." + session.user.id, connection);
+  session.api.runChzCodeCheck.mockResolvedValue(true);
+  session.api.getChzCodeCheckSummaries.mockResolvedValue({
+    [CLOSED.id]: { ...fixture.summary, state: "incomplete", problems: 0, total: 10, unverified: 2 },
+  });
+  session.api.getChzDirectPreview.mockResolvedValue({
+    digest: "a".repeat(64),
+    inn: "7707083893",
+    group,
+    flow: group === "beer" ? "automatic" : group === "toys" ? "external_application" : "separate",
+    documents,
+    productionDate: "2026-10-01",
+    sscc: null,
+    count: 10,
+    certificate: { kind: "CONFORMITY_DECLARATION", number: "ЕАЭС № 17", date: "2024-02-29" },
+  });
+  renderOffice(session, { initialPath: `/shifts?shift=${CLOSED.id}` });
+  return session;
+}
+
+it("explains incomplete checks and opens all shift documents by number, without forcing aggregation", async () => {
+  const session = productionShift("chemistry");
+  fireEvent.click(await screen.findByRole("button", { name: "Запустить проверку" }));
+  await waitFor(() =>
+    expect(session.api.runChzCodeCheck).toHaveBeenCalledWith(
+      expect.any(String),
+      connection,
+      CLOSED.id,
+    ),
+  );
+  expect(screen.getByText(/2 из 10/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Документы ЧЗ по смене" }));
+  expect(await screen.findByDisplayValue(CLOSED.number)).toBeTruthy();
+  await waitFor(() =>
+    expect(session.api.listChzDocuments).toHaveBeenCalledWith(expect.any(String), {
+      page: 1,
+      shiftId: CLOSED.id,
+      query: CLOSED.number,
+    }),
+  );
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "another" } });
+  fireEvent.keyDown(screen.getByRole("searchbox"), { key: "Enter" });
+  await waitFor(() =>
+    expect(session.api.listChzDocuments).toHaveBeenCalledWith(expect.any(String), {
+      page: 1,
+      query: "another",
+    }),
+  );
+});
+
+it("offers a separate introduction with editable product defaults after external application", async () => {
+  const session = productionShift("chemistry");
+  const open = await screen.findByRole("button", { name: "Ввод в оборот" });
+  expect(screen.queryByRole("list", { name: "Ввод в оборот" })).toBeNull();
+  expect(session.api.getChzDirectPreview).not.toHaveBeenCalled();
+  fireEvent.click(open);
+  const steps = await screen.findByRole("list", { name: "Ввод в оборот" });
+  expect(within(steps).getByText("Отчёт о нанесении")).toBeTruthy();
+  fireEvent.click(within(steps).getByRole("button", { name: "Ввод в оборот" }));
+  const field = await screen.findByDisplayValue("ЕАЭС № 17");
+  fireEvent.change(field, { target: { value: "Замена" } });
+  expect(screen.getByDisplayValue("Замена")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Отмена" }));
+  await waitFor(() => expect(screen.queryByRole("list", { name: "Ввод в оборот" })).toBeNull());
+  fireEvent.click(open);
+  const again = await screen.findByRole("list", { name: "Ввод в оборот" });
+  fireEvent.click(within(again).getByRole("button", { name: "Ввод в оборот" }));
+  expect(await screen.findByDisplayValue("ЕАЭС № 17")).toBeTruthy();
+});
+
+it("shows automatic introduction only for beer and asks for the primary accounting document", async () => {
+  productionShift("beer");
+  fireEvent.click(await screen.findByRole("button", { name: "Ввод в оборот" }));
+  const steps = await screen.findByRole("list", { name: "Ввод в оборот" });
+  expect(within(steps).getByText(/автоматически/)).toBeTruthy();
+  expect(within(steps).queryByRole("button", { name: "Ввод в оборот" })).toBeNull();
+  expect(
+    within(steps).getByRole("button", { name: "Отчёт о нанесении" }).getAttribute("aria-current"),
+  ).toBe("step");
+  expect(await screen.findByLabelText("Номер первичного документа")).toBeTruthy();
+  expect(screen.getByLabelText("КПП места производства")).toBeTruthy();
+});
+
+it("starts introduction from the application date for this contour and leaves the shift intact", async () => {
+  const report = {
+    id: CLOSED.id,
+    documentKind: "UTILISATION",
+    status: "SUCCESS",
+    matchesSource: true,
+  };
+  productionShift("milk", [
+    { ...report, environment: "production", productionDate: "2026-09-10" },
+    { ...report, environment: "sandbox", productionDate: "2026-09-30" },
+  ]);
+  fireEvent.click(await screen.findByRole("button", { name: "Ввод в оборот" }));
+  const date = await screen.findByLabelText("Дата производства в документе");
+  expect(date).toHaveProperty("value", "2026-09-30");
+  fireEvent.change(date, { target: { value: "2026-09-29" } });
+  expect(screen.getByText(/дата в номере партии/iu)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Отмена" }));
+  await waitFor(() => expect(screen.queryByLabelText("Дата производства в документе")).toBeNull());
+});
+
+it("never advances a pending or mismatched report based on a different contour", async () => {
+  const report = {
+    id: CLOSED.id,
+    documentKind: "UTILISATION",
+    status: "SUCCESS",
+    matchesSource: true,
+  };
+  productionShift("milk", [
+    { ...report, environment: "production" },
+    { ...report, environment: "sandbox", status: "PARTIALLY" },
+  ]);
+  fireEvent.click(await screen.findByRole("button", { name: "Ввод в оборот" }));
+  const steps = await screen.findByRole("list", { name: "Ввод в оборот" });
+  expect(
+    within(steps).getByRole("link", { name: "Обработан частично" }).getAttribute("href"),
+  ).toContain(CLOSED.id);
+  expect(within(steps).queryByRole("button")).toBeNull();
+  expect(screen.queryByLabelText("Код ТН ВЭД ЕАЭС")).toBeNull();
+});
+
+it("skips the local application form for groups that require external reporting", async () => {
+  productionShift("toys");
+  fireEvent.click(await screen.findByRole("button", { name: "Ввод в оборот" }));
+  const steps = await screen.findByRole("list", { name: "Ввод в оборот" });
+  expect(within(steps).queryByRole("button", { name: "Отчёт о нанесении" })).toBeNull();
+  expect(
+    within(steps).getByRole("button", { name: "Ввод в оборот" }).getAttribute("aria-current"),
+  ).toBe("step");
+  expect(screen.getByLabelText("Код ТН ВЭД ЕАЭС")).toBeTruthy();
 });

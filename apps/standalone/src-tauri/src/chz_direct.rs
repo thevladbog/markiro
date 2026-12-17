@@ -30,21 +30,23 @@ pub(crate) struct Request {
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(not(windows), allow(dead_code))]
 struct Parameters {
+    production_date: Option<String>,
     expiration_date: Option<String>,
     alcohol_volume: Option<String>,
     tnved: Option<String>,
-    certificate: Option<Certificate>,
+    certificate: Option<markiro_proto::ChzCertificate>,
+    kpp: Option<String>,
+    fias_id: Option<String>,
+    document_number: Option<String>,
+    document_date: Option<String>,
+    batch_number: Option<String>,
+    expiration_time: Option<String>,
+    vsd_number: Option<String>,
+    well_number: Option<String>,
+    licence_number: Option<String>,
+    licence_date: Option<String>,
     expected_members: Option<Vec<String>>,
     expected_local_members: Option<Vec<String>>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-#[cfg_attr(not(windows), allow(dead_code))]
-struct Certificate {
-    kind: String,
-    number: String,
-    date: String,
 }
 
 #[tauri::command]
@@ -175,7 +177,7 @@ mod windows {
             device,
             office_token,
             &format!(
-                "{ROUTE}/{}/{}/source",
+                "{ROUTE}/{}/{}/source?production=2",
                 request.source_kind.as_str(),
                 request.source_id
             ),
@@ -196,29 +198,36 @@ mod windows {
         if inn != source.inn {
             return Err("chz_source_changed".into());
         }
+        if !request.kind.allowed_for_group(&source.group) {
+            return Err("invalid_report".into());
+        }
         let (mut payload, count) = match request.kind {
-            Kind::Application => {
-                let payload = application(&source, &request.parameters)?;
+            Kind::Application | Kind::Introduction => {
+                let applying = request.kind == Kind::Application;
+                let payload = if applying {
+                    application(&source, &request.parameters)?
+                } else {
+                    introduction(&source, &request.parameters)?
+                };
+                if !applying || matches!(source.group.as_str(), "beer" | "milk") {
+                    let card = client
+                        .catalog(&token, &source.gtin)
+                        .await?
+                        .filter(|card| {
+                            (card.status == "published"
+                                || card.detailed_statuses.iter().any(|s| s == "published"))
+                                && card.can_issue == Some(true)
+                                && card.can_introduce == Some(true)
+                        })
+                        .ok_or("chz_catalog_not_ready")?;
+                    let _ = card;
+                }
                 client
-                    .production_codes_ready(&token, &source, "EMITTED")
-                    .await?;
-                (payload, source.codes.len())
-            }
-            Kind::Introduction => {
-                let payload = introduction(&source, &request.parameters)?;
-                let card = client
-                    .catalog(&token, &source.gtin)
-                    .await?
-                    .filter(|card| {
-                        (card.status == "published"
-                            || card.detailed_statuses.iter().any(|s| s == "published"))
-                            && card.can_issue == Some(true)
-                            && card.can_introduce == Some(true)
-                    })
-                    .ok_or("chz_catalog_not_ready")?;
-                let _ = card;
-                client
-                    .production_codes_ready(&token, &source, "APPLIED")
+                    .production_codes_ready(
+                        &token,
+                        &source,
+                        if applying { "EMITTED" } else { "APPLIED" },
+                    )
                     .await?;
                 (payload, source.codes.len())
             }
@@ -262,6 +271,13 @@ mod windows {
             oms_id: suz.as_ref().map(|(_, id)| *id),
             count,
             payload_digest,
+            production_date: (request.source_kind == SourceKind::Shift).then(|| {
+                request
+                    .parameters
+                    .production_date
+                    .clone()
+                    .unwrap_or_else(|| source.production_date.clone())
+            }),
         };
         let header =
             reqwest::header::HeaderValue::from_str(&signature).map_err(|_| "signing_failed")?;
@@ -628,24 +644,162 @@ mod payload {
         value.len() == 10 && time::Date::parse(value, &Iso8601::DATE).is_ok()
     }
 
-    pub(super) fn application(source: &Source, parameters: &Parameters) -> Result<Value, Error> {
-        let date = parameters
+    fn valid_document_date(value: &str) -> bool {
+        valid_date(value)
+            && value >= "1900-01-01"
+            && time::Date::parse(value, &time::format_description::well_known::Iso8601::DATE)
+                .is_ok_and(|d| {
+                    d <= (time::OffsetDateTime::now_utc() + time::Duration::hours(3)).date()
+                })
+    }
+
+    fn number(value: &Option<String>) -> Result<&str, Error> {
+        Ok(value
+            .as_deref()
+            .filter(|v| !v.chars().any(char::is_control))
+            .map(str::trim)
+            .filter(|v| (1..=255).contains(&v.chars().count()))
+            .ok_or("invalid_report")?)
+    }
+    fn identifier(value: &str) -> bool {
+        value.len() == 36 && uuid::Uuid::parse_str(value).is_ok_and(|v| !v.is_nil())
+    }
+
+    fn today() -> time::Date {
+        (time::OffsetDateTime::now_utc() + time::Duration::hours(3)).date()
+    }
+
+    fn production_date<'a>(
+        source: &'a Source,
+        p: &'a Parameters,
+        application: bool,
+    ) -> Result<&'a str, Error> {
+        let value = p
+            .production_date
+            .as_deref()
+            .unwrap_or(&source.production_date);
+        let date = time::Date::parse(value, &time::format_description::well_known::Iso8601::DATE)
+            .map_err(|_| "invalid_report")?;
+        let current = today();
+        let invalid = if application {
+            date > current
+        } else {
+            date > current.saturating_add(time::Duration::days(1))
+                || (date.year(), date.month(), date.day())
+                    < (current.year() - 20, current.month(), current.day())
+        };
+        if invalid || value.len() != 10 || date.year() < 1 {
+            return Err("invalid_report".into());
+        }
+        Ok(value)
+    }
+
+    // SUZ 3.0 §4.4.11.1.3, .5, .7, .9, .11, .19. Only unit codes.
+    fn attributes(source: &Source, p: &Parameters) -> Result<Value, Error> {
+        let group = source.group.as_str();
+        let production = production_date(source, p, true)?;
+        let date = p
             .expiration_date
             .as_deref()
-            .filter(|date| valid_date(date) && *date >= source.production_date.as_str())
-            .ok_or("invalid_report")?;
-        let alcohol = parameters
-            .alcohol_volume
-            .as_deref()
-            .filter(|s| {
-                let (major, minor) = s.split_once('.').unwrap_or((s, ""));
-                (1..=2).contains(&major.len())
-                    && major.bytes().all(|c| c.is_ascii_digit())
-                    && minor.len() <= 1
-                    && minor.bytes().all(|c| c.is_ascii_digit())
-                    && !s.ends_with('.')
+            .filter(|d| {
+                valid_date(d)
+                    && *d >= production
+                    && (group != "chemistry" || *d > today().to_string().as_str())
             })
             .ok_or("invalid_report")?;
+        let mut attrs = json!({"productionDate":production});
+        if group == "milk" {
+            if let Some(clock) = p.expiration_time.as_deref() {
+                if clock.len() != 5
+                    || !clock.split_once(':').is_some_and(|(h, m)| {
+                        h.len() == 2
+                            && m.len() == 2
+                            && h.bytes().chain(m.bytes()).all(|b| b.is_ascii_digit())
+                            && h < "24"
+                            && m < "60"
+                    })
+                {
+                    return Err("invalid_report".into());
+                }
+                attrs["expDate72"] = json!(format!("{date}T{clock}"));
+            } else {
+                attrs["expDate"] = json!(date);
+            }
+            let parse = |s: &str| {
+                time::Date::parse(s, &time::format_description::well_known::Iso8601::DATE)
+                    .map_err(|_| "invalid_report")
+            };
+            let days = (parse(date)? - parse(production)?).whole_days();
+            if let Some(batch) = p.batch_number.as_deref() {
+                let prefix = format!(
+                    "{}{}",
+                    source.gtin,
+                    production
+                        .replace('-', "")
+                        .get(2..)
+                        .ok_or("invalid_report")?
+                );
+                if !batch.strip_prefix(&prefix).is_some_and(|serial| {
+                    (1..=12).contains(&serial.len())
+                        && serial
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"/.,-".contains(&b))
+                }) {
+                    return Err("invalid_report".into());
+                }
+                attrs["batchNumber"] = json!(batch);
+            } else if (days >= 40 && production >= "2026-11-01") || production >= "2027-03-01" {
+                return Err("invalid_report".into());
+            }
+            return Ok(attrs);
+        }
+        attrs["expirationDate"] = json!(date);
+        if matches!(group, "beer" | "softdrinks" | "chemistry") {
+            attrs["participantId"] = json!(source.inn);
+        }
+        if matches!(group, "beer" | "softdrinks" | "nabeer") {
+            match source.inn.len() {
+                10 => {
+                    attrs["kpp"] = json!(p
+                        .kpp
+                        .as_deref()
+                        .filter(|s| s.len() == 9 && s.bytes().all(|b| b.is_ascii_digit()))
+                        .ok_or("invalid_report")?)
+                }
+                12 => {
+                    attrs["fiasId"] = json!(p
+                        .fias_id
+                        .as_deref()
+                        .filter(|s| identifier(s))
+                        .ok_or("invalid_report")?)
+                }
+                _ => return Err("invalid_report".into()),
+            }
+        }
+        if matches!(group, "beer" | "chemistry") {
+            let alcohol = p
+                .alcohol_volume
+                .as_deref()
+                .filter(|s| markiro_proto::valid_alcohol_volume(s))
+                .ok_or("invalid_report")?;
+            attrs["alcoholVolume"] = json!(alcohol);
+        }
+        if group == "beer" {
+            attrs["documentNumber"] = json!(number(&p.document_number)?);
+            attrs["documentDate"] = json!(p
+                .document_date
+                .as_deref()
+                .filter(|s| valid_document_date(s))
+                .ok_or("invalid_report")?);
+        }
+        Ok(attrs)
+    }
+
+    pub(super) fn application(source: &Source, parameters: &Parameters) -> Result<Value, Error> {
+        if !markiro_proto::chz_direct::Kind::Application.allowed_for_group(&source.group) {
+            return Err("invalid_report".into());
+        }
+        let attributes = attributes(source, parameters)?;
         let full = source
             .codes
             .iter()
@@ -669,29 +823,61 @@ mod payload {
             .collect::<Result<Vec<_>, _>>()?;
         Ok(json!({
             "productGroup": source.group, "sntins": full,
-            "attributes": {"participantId":source.inn, "productionDate":source.production_date,
-                "expirationDate":date, "alcoholVolume":alcohol}
+            "attributes": attributes
         }))
     }
 
     pub(super) fn introduction(source: &Source, parameters: &Parameters) -> Result<Value, Error> {
+        if !markiro_proto::chz_direct::Kind::Introduction.allowed_for_group(&source.group) {
+            return Err("invalid_report".into());
+        }
         let tnved = parameters
             .tnved
             .as_deref()
             .filter(|value| value.len() == 10 && value.bytes().all(|byte| byte.is_ascii_digit()))
             .ok_or("invalid_report")?;
-        let certificate = parameters.certificate.as_ref().map(|doc| {
-            if !matches!(doc.kind.as_str(), "CONFORMITY_CERTIFICATE" | "CONFORMITY_DECLARATION" | "STATE_REGISTRATION_CERTIFICATE")
-                || doc.number.trim().is_empty() || doc.number.chars().count() > 255 || !valid_date(&doc.date) {
+        let mut certificate = parameters.certificate.as_ref().map(|doc| {
+            if matches!(source.group.as_str(),"vetpharma"|"bio") || !doc.valid_fields() || !valid_document_date(&doc.date) {
                 return Err("invalid_report");
             }
             Ok(json!({"certificate_type":doc.kind,"certificate_number":doc.number.trim(),"certificate_date":doc.date}))
         }).transpose()?;
+        let licences = if parameters.well_number.is_some()
+            || parameters.licence_number.is_some()
+            || parameters.licence_date.is_some()
+        {
+            if source.group != "water" {
+                return Err("invalid_report".into());
+            }
+            certificate.get_or_insert_with(|| json!({}))["well_number"] =
+                json!(number(&parameters.well_number)?);
+            Some(
+                json!([{"licence_number":number(&parameters.licence_number)?,
+                "licence_date":parameters.licence_date.as_deref().filter(|d|valid_document_date(d)).ok_or("invalid_report")?}]),
+            )
+        } else {
+            None
+        };
+        if let Some(id) = &parameters.vsd_number {
+            if !matches!(
+                source.group.as_str(),
+                "milk" | "seafood" | "petfood" | "conserve" | "sweets" | "meat" | "frozen"
+            ) || !identifier(id)
+            {
+                return Err("invalid_report".into());
+            }
+        }
         let products: Vec<_> = source
             .codes
             .iter()
             .map(|code| {
                 let mut item = json!({"uit_code":code.cis,"tnved_code":tnved});
+                if let Some(licences) = &licences {
+                    item["licences"] = licences.clone();
+                }
+                if let Some(id) = &parameters.vsd_number {
+                    item["vsd_number"] = json!(id.to_ascii_lowercase());
+                }
                 if let Some(doc) = &certificate {
                     item["certificate_document_data"] = json!([doc]);
                 }
@@ -700,7 +886,7 @@ mod payload {
             .collect();
         Ok(json!({
             "participant_inn": source.inn, "producer_inn": source.inn, "owner_inn": source.inn,
-            "production_date": source.production_date, "production_type": "OWN_PRODUCTION",
+            "production_date": production_date(source,parameters,false)?, "production_type": "OWN_PRODUCTION",
             "products": products
         }))
     }
@@ -730,11 +916,111 @@ mod payload {
 
         fn parameters() -> Parameters {
             serde_json::from_value(json!({
-                "expirationDate": "2027-12-09",
+                "expirationDate": today().next_day().unwrap().to_string(),
                 "alcoholVolume": "0",
                 "tnved": "3402909000"
             }))
             .unwrap()
+        }
+
+        #[test]
+        fn production_dates_are_scoped_to_the_reviewed_document() {
+            let code = "010460068200001321Serial\u{001d}93abcd";
+            let source = place(Some(code));
+            let today = (time::OffsetDateTime::now_utc() + time::Duration::hours(3)).date();
+            let tomorrow = today.next_day().unwrap();
+            let mut params = parameters();
+            params.production_date = Some(tomorrow.to_string());
+            params.expiration_date = Some(tomorrow.next_day().unwrap().to_string());
+            assert!(application(&source, &params).is_err());
+            assert_eq!(
+                introduction(&source, &params).ok().unwrap()["production_date"],
+                tomorrow.to_string()
+            );
+            params.production_date = Some(tomorrow.next_day().unwrap().to_string());
+            assert!(introduction(&source, &params).is_err());
+            params.production_date = Some("1999-01-01".into());
+            assert!(introduction(&source, &params).is_err());
+            params.production_date = Some(today.previous_day().unwrap().to_string());
+            assert_eq!(
+                application(&source, &params).ok().unwrap()["attributes"]["productionDate"],
+                today.previous_day().unwrap().to_string()
+            );
+            assert_eq!(source.production_date, "2026-12-09");
+        }
+
+        #[test]
+        fn production_reports_are_specific_to_the_group() {
+            let code = "010460068200001321Serial\u{001d}93abcd";
+            let mut source = place(Some(code));
+            source.group = "beer".into();
+            assert!(application(&source, &parameters()).is_err());
+            assert!(introduction(&source, &parameters()).is_err());
+            let mut params: Parameters = serde_json::from_value(json!({
+                "expirationDate":"2027-12-09","alcoholVolume":"4.5","kpp":"123456789",
+                "documentNumber":"A-1","documentDate":"2024-02-29"
+            }))
+            .unwrap();
+            let beer = application(&source, &params).ok().unwrap();
+            assert_eq!(
+                beer["attributes"],
+                json!({"productionDate":"2026-12-09",
+                "expirationDate":"2027-12-09","participantId":source.inn,"kpp":"123456789",
+                "documentNumber":"A-1","documentDate":"2024-02-29","alcoholVolume":"4.5"})
+            );
+            source.inn = "123456789012".into();
+            assert!(application(&source, &params).is_err());
+            params.fias_id = Some("55555555-5555-4555-8555-555555555555".into());
+            source.group = "softdrinks".into();
+            let soft = application(&source, &params).ok().unwrap();
+            assert_eq!(
+                soft["attributes"],
+                json!({"productionDate":"2026-12-09",
+                "expirationDate":"2027-12-09","participantId":source.inn,"fiasId":params.fias_id})
+            );
+            source.group = "milk".into();
+            assert!(application(&source, &params).is_err());
+            params.batch_number = Some(format!("{}261209A-1", source.gtin));
+            let milk = application(&source, &params).ok().unwrap();
+            assert_eq!(
+                milk["attributes"],
+                json!({"productionDate":"2026-12-09",
+               "expDate":"2027-12-09","batchNumber":params.batch_number})
+            );
+            source.group = "other".into();
+            assert!(application(&source, &params).is_err());
+            assert!(introduction(&source, &parameters()).is_err());
+        }
+
+        #[test]
+        fn introduction_uses_the_reviewed_certificate_and_group_fields() {
+            let mut source = place(None);
+            let mut params = parameters();
+            params.certificate = Some(markiro_proto::ChzCertificate {
+                kind: "CONFORMITY_DECLARATION".into(),
+                number: "замена".into(),
+                date: "2024-02-29".into(),
+            });
+            let intro = introduction(&source, &params).ok().unwrap();
+            assert_eq!(
+                intro["products"][0]["certificate_document_data"],
+                json!([{
+                    "certificate_type":"CONFORMITY_DECLARATION","certificate_number":"замена","certificate_date":"2024-02-29"
+                }])
+            );
+            source.group = "vetpharma".into();
+            assert!(introduction(&source, &params).is_err());
+            source.group = "water".into();
+            params.well_number = Some("12".into());
+            assert!(introduction(&source, &params).is_err());
+            params.licence_number = Some("123".into());
+            params.licence_date = Some("2024-02-29".into());
+            let water = introduction(&source, &params).ok().unwrap();
+            assert_eq!(
+                water["products"][0]["certificate_document_data"][0]["well_number"],
+                "12"
+            );
+            assert_eq!(water["products"][0]["licences"][0]["licence_number"], "123");
         }
 
         #[test]

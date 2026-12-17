@@ -109,3 +109,47 @@ describe("an archived product is not checked for GTIN (owner's rule)", () => {
     expect(() => toProductInput({ ...values, gtin14: WRONG })).toThrow();
   });
 });
+
+it("validates, saves and explicitly removes product certificate defaults", () => {
+  const chzCertificate = {
+    kind: "CONFORMITY_DECLARATION",
+    number: "ЕАЭС № 17",
+    date: "2024-02-29",
+  } as const;
+  const fields = productFields({ ...BEER, chzProductGroupCode: 8, chzCertificate });
+  expect(toProductInput(fields).chzCertificate).toEqual(chzCertificate);
+  expect(productFieldsSchema.safeParse({ ...fields, certificateDate: "2025-02-29" }).success).toBe(
+    false,
+  );
+  expect(productFieldsSchema.safeParse({ ...fields, certificateNumber: "   " }).success).toBe(
+    false,
+  );
+  expect(toProductInput({ ...fields, certificateKind: "" }).chzCertificate).toBeNull();
+});
+
+it("filters hidden defaults by product group and checks water licences as a complete set", () => {
+  const fields = productFields({
+    ...BEER,
+    chzProduction: { kpp: "770101001", alcoholVolume: "4.5" },
+  });
+  expect(toProductInput({ ...fields, chzProductGroupCode: "22" }).chzProduction).toEqual({
+    kpp: "770101001",
+  });
+  expect(toProductInput({ ...fields, chzProductGroupCode: "8" }).chzProduction).toBeNull();
+  const water = {
+    ...fields,
+    chzProductGroupCode: "13",
+    production: { wellNumber: "3", tnved: "2201101100" },
+  };
+  expect(productFieldsSchema.safeParse(water).success).toBe(false);
+  expect(
+    productFieldsSchema.safeParse({
+      ...water,
+      production: { ...water.production, licenceNumber: "A-1", licenceDate: "2024-02-29" },
+    }).success,
+  ).toBe(true);
+  expect(
+    toProductInput({ ...fields, chzProductGroupCode: "99", production: { tnved: "2201101100" } })
+      .chzProduction,
+  ).toBeNull();
+});

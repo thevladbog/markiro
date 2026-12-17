@@ -209,6 +209,7 @@ pub struct Filters {
     kind: Option<Kind>,
     environment: Option<Environment>,
     state: Option<DocumentState>,
+    shift_id: Option<Uuid>,
     query: Option<String>,
     from: Option<String>,
     to: Option<String>,
@@ -273,6 +274,9 @@ fn filtered(
 ) -> QueryBuilder<Sqlite> {
     let mut query = QueryBuilder::new(DOCUMENTS);
     query.push(selection).push(" FROM documents WHERE 1");
+    if let Some(id) = filters.shift_id {
+        query.push(" AND shift_id = ").push_bind(id.to_string());
+    }
     if let Some(kind) = filters.kind {
         query.push(" AND type = ").push_bind(kind.as_str());
     }

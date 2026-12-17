@@ -464,3 +464,108 @@
     grid-template-columns: 1fr;
   }
 }
+
+.chz-steps {
+  container-type: inline-size;
+}
+.chz-steps ol {
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  list-style: none;
+  counter-reset: chz-step;
+  gap: 10px;
+}
+.chz-steps li {
+  position: relative;
+  border: 1px solid var(--line);
+  padding: 12px 12px 12px 44px;
+  border-radius: 12px;
+  counter-increment: chz-step;
+}
+.chz-steps li::before {
+  content: counter(chz-step);
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  font-weight: 650;
+  background: var(--surface-panel);
+}
+.chz-steps li[data-current="true"] {
+  border-color: color-mix(in srgb, #ffbf00 70%, var(--line-strong));
+  background: color-mix(in srgb, #ffcf22 10%, var(--surface-card));
+}
+.chz-steps li[data-current="true"]::before {
+  background: #ffcf22;
+  color: #201b09;
+}
+.chz-steps li[data-progress="done"]::before {
+  background: var(--done-bg);
+  color: var(--done-fg);
+}
+.chz-steps li button,
+.chz-steps strong {
+  font: 650 14px/1.35 var(--font-ui);
+  text-align: left;
+}
+.chz-steps button::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+}
+.chz-steps li:has(button:focus-visible),
+.chz-steps li:has(button:hover) {
+  outline: 2px solid var(--fg-1);
+  outline-offset: 1px;
+}
+.chz-steps li a,
+.chz-steps li span {
+  position: relative;
+  display: block;
+  margin-top: 4px;
+  font: var(--text-caption);
+}
+.chz-steps li span {
+  color: var(--fg-2);
+  pointer-events: none;
+}
+@container (max-width:500px) {
+  .chz-steps ol {
+    grid-template-columns: 1fr;
+  }
+}
+
+.mk-modal__body:has(.chz-steps) {
+  min-height: 0;
+  overflow: auto;
+  container-type: inline-size;
+}
+.mk-modal__body:has(.chz-steps) + div {
+  flex-wrap: wrap;
+}
+.chz-production-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 12px 16px;
+}
+.chz-production-fields > * {
+  min-width: 0;
+}
+.chz-production-fields > p,
+.chz-production-fields__full,
+.chz-production-fields > :last-child:nth-child(even) {
+  grid-column: 1 / -1;
+}
+@container (max-width:500px) {
+  .chz-production-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

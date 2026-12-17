@@ -1,10 +1,10 @@
-import { ChzProductionButton } from "../chz/documents/ChzDirectDocument.js";
+import { ChzDirectDialog } from "../chz/documents/ChzDirectDocument.js";
 import { isShiftCloseReasonCode, type PlacardFormat } from "@markiro/domain";
 import { useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { Link, useLocation, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 
 import {
   Alert,
@@ -104,7 +104,7 @@ const PACK_PHASE = {
 /** Counts with the thousands apart by a no-break space: «1 200». */
 const UNITS = new Intl.NumberFormat("ru");
 
-type CardDialog = "export" | "close" | "reason" | "chz";
+type CardDialog = "export" | "close" | "reason" | "chz" | "production";
 
 /** The sections of the drawer, in the order of its tabs. */
 export const DRAWER_TABS = [
@@ -167,23 +167,6 @@ export interface ShiftDrawerProps {
  * the organization's zone, as the forms write them. The tab is the link's
  * `?tab=`, so a drawer can be opened on a section.
  */
-function chzDocumentsFromShift(state: unknown, id: string): { to: string; state?: unknown } {
-  if (
-    state !== null &&
-    typeof state === "object" &&
-    "chzDocumentPath" in state &&
-    typeof state.chzDocumentPath === "string" &&
-    /^\/chz-documents\/aggregation\/[0-9a-f-]{36}$/iu.test(state.chzDocumentPath)
-  ) {
-    return {
-      to: state.chzDocumentPath,
-      state: "chzDocumentState" in state ? state.chzDocumentState : undefined,
-    };
-  }
-  const params = new URLSearchParams({ tab: "aggregation", q: id });
-  return { to: `/chz-documents?${params.toString()}` };
-}
-
 export function ShiftDrawer({ id, onClose }: ShiftDrawerProps) {
   const { t } = useTranslation();
   const canPlan = useCan("planShifts");
@@ -193,6 +176,7 @@ export function ShiftDrawer({ id, onClose }: ShiftDrawerProps) {
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const navigationState: unknown = location.state;
+  const navigate = useNavigate();
   const [dialog, setDialog] = useState<CardDialog | null>(null);
   const [form, setForm] = useState<FormTarget | null>(null);
   const [paper, setPaper] = useState<PlacardFormat>("a4");
@@ -288,7 +272,7 @@ export function ShiftDrawer({ id, onClose }: ShiftDrawerProps) {
         title={title}
         closeLabel={t("office.shiftCard.close")}
         onClose={requestClose}
-        busy={dialog === "chz" || (editing && editStatus.sending)}
+        busy={dialog === "chz" || dialog === "production" || (editing && editStatus.sending)}
         footer={footer}
         headerActions={headerActions}
         titleExtra={titleExtra}
@@ -444,17 +428,6 @@ export function ShiftDrawer({ id, onClose }: ShiftDrawerProps) {
           {t("office.shifts.export")}
         </Button>
       )}
-      {canManageChz && !chz.pending && current.mode === "aggregation" && (
-        <Button variant="secondary" onClick={() => setDialog("chz")}>
-          {t(chz.allowed ? "office.chz.action" : "office.chz.reservations")}
-        </Button>
-      )}
-      {canManageChz && chz.allowed && <ChzProductionButton shiftId={id} />}
-      {user.role === "admin" && current.status === "closed" && !demo && (
-        <Link {...chzDocumentsFromShift(navigationState, id)}>
-          {t("office.chz.documentsFromShift")}
-        </Link>
-      )}
       {canPlan && current.status === "active" && (
         <Button variant="secondary" onClick={() => setDialog("close")}>
           {t(isSharedShift(current) ? "office.shifts.closeAll" : "office.shifts.close")}
@@ -482,8 +455,47 @@ export function ShiftDrawer({ id, onClose }: ShiftDrawerProps) {
     title,
     <div className="office-stack">
       <ShiftStatusLine shift={current} demo={demo} showPhase={false} />
-      {current.status === "closed" && !demo && <ChzCodeCheckBadge shift={current} />}
-      {canManageChz && dialog !== "chz" && !chz.pending && chz.notice}
+      {current.status === "closed" && !demo && (
+        <section className="shift-chz" aria-label={t("office.chzDirect.section")}>
+          <div className="shift-chz__header">
+            <h3>{t("office.chzDirect.section")}</h3>
+            {user.role === "admin" && (
+              <div className="shift-chz__actions">
+                {canManageChz && chz.allowed && (
+                  <Button
+                    size="compact"
+                    variant="secondary"
+                    onClick={() => setDialog("production")}
+                  >
+                    {t("office.chzDirect.steps")}
+                  </Button>
+                )}
+                {canManageChz && !chz.pending && current.mode === "aggregation" && (
+                  <Button size="compact" variant="secondary" onClick={() => setDialog("chz")}>
+                    {t(chz.allowed ? "office.chz.action" : "office.chz.reservations")}
+                  </Button>
+                )}
+                <Button
+                  size="compact"
+                  variant="secondary"
+                  onClick={() => {
+                    const search = new URLSearchParams({ q: current.number, shiftId: id });
+                    void navigate(`/chz-documents?${search.toString()}`);
+                  }}
+                >
+                  {t("office.chz.documentsFromShift")}
+                </Button>
+              </div>
+            )}
+          </div>
+          <ChzCodeCheckBadge shift={current} inline />
+          {canManageChz &&
+            dialog !== "chz" &&
+            dialog !== "production" &&
+            !chz.pending &&
+            chz.notice}
+        </section>
+      )}
 
       {notice && (
         <Alert tone="ok" id={noticeId} tabIndex={-1}>
@@ -552,6 +564,14 @@ export function ShiftDrawer({ id, onClose }: ShiftDrawerProps) {
           format={paper}
           onFormat={setPaper}
           onClose={() => setForm(null)}
+        />
+      )}
+      {dialog === "production" && canManageChz && (
+        <ChzDirectDialog
+          key={id}
+          sourceId={id}
+          sourceKind="shift"
+          onClose={() => setDialog(null)}
         />
       )}
       {dialog === "chz" && (

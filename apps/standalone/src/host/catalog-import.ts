@@ -13,7 +13,28 @@ const cardSchema = z.object({
   producer: z.string().nullish(),
   inn: z.string().nullish(),
   categories: z.array(z.string()).default([]),
-  attributes: z.array(z.object({ name: z.string(), value: z.string() })).default([]),
+  tnved: z.string().optional(),
+  permits: z
+    .array(
+      z.object({
+        kind: z.string(),
+        number: z.string(),
+        date: z.string(),
+        dateTo: z.string().nullish(),
+      }),
+    )
+    .optional(),
+  attributesTruncated: z.boolean().optional(),
+  attributes: z
+    .array(
+      z.object({
+        name: z.string(),
+        value: z.string(),
+        id: z.number().int().nullish(),
+        unit: z.string().nullish(),
+      }),
+    )
+    .default([]),
   photo: z.string().nullish(),
   isSet: z.boolean().default(false),
   isKit: z.boolean().default(false),

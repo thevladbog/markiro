@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { chzCertificateSchema, chzProductionSchema } from "./protocol.js";
 
 import { chzCommand, chzEnvironmentSchema, type ChzConnection } from "./chz-aggregation.js";
 import type { ChzOrderConnection } from "./chz-documents.js";
@@ -10,6 +11,23 @@ export type ChzDirectKind =
 export const chzDirectPreview = z.object({
   digest: z.string(),
   group: z.string(),
+  groupName: z.string().optional(),
+  flow: z.enum(["automatic", "separate", "external_application"]).optional(),
+  certificate: chzCertificateSchema.optional(),
+  defaults: chzProductionSchema.optional(),
+  shelfLifeDays: z.number().int().positive().optional(),
+  documents: z
+    .array(
+      z.object({
+        id: z.uuid(),
+        environment: chzEnvironmentSchema,
+        documentKind: z.string(),
+        status: z.string(),
+        matchesSource: z.boolean(),
+        productionDate: z.iso.date().optional(),
+      }),
+    )
+    .optional(),
   inn: z.string(),
   productionDate: z.string(),
   sscc: z.string().nullable(),
@@ -35,6 +53,7 @@ export const chzDirectAttempt = z.object({
   status: z.string(),
   externalId: z.string().nullable(),
   payloadDigest: z.string().optional(),
+  productionDate: z.iso.date().optional(),
   sourceEpoch: z.string().optional(),
   senderDeviceName: z.string().optional(),
   createdAt: z.iso.datetime(),
@@ -45,8 +64,19 @@ export const chzDirectAttempt = z.object({
 export type ChzDirectAttempt = z.infer<typeof chzDirectAttempt>;
 
 export interface ChzSubmissionParameters {
+  productionDate?: string;
   expirationDate?: string;
   alcoholVolume?: string;
+  kpp?: string;
+  fiasId?: string;
+  documentNumber?: string;
+  documentDate?: string;
+  batchNumber?: string;
+  expirationTime?: string;
+  vsdNumber?: string;
+  wellNumber?: string;
+  licenceNumber?: string;
+  licenceDate?: string;
   tnved?: string;
   certificate?: { kind: string; number: string; date: string };
   expectedMembers?: string[];
