@@ -163,6 +163,25 @@ try {
       observed.push({ width, theme, menu, search: fit });
     }
   }
+  // The shifts page has two ranges. Both can use the space beneath the result count.
+  for (const width of [800, 1280, 1366, 1440]) {
+    await page.setViewportSize({ width, height: 768 });
+    await page.goto(`${process.argv[2]}/test/harness/office-review/index.html?path=/shifts`);
+    await page.getByRole("group", { name: "Дата смены", exact: true }).waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    const ranges = await page.locator(".office-list-filters .office-range").evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const { top, right } = node.getBoundingClientRect();
+        return { top, right, overflow: node.scrollWidth > node.clientWidth + 1 };
+      }),
+    );
+    if (
+      ranges.length !== 2 ||
+      ranges.some((range) => range.overflow || range.right > width) ||
+      (width >= 1280 && ranges[0].top !== ranges[1].top)
+    )
+      problems.push({ width, ranges });
+  }
   console.log(JSON.stringify({ problems, observed }));
   process.exitCode = problems.length === 0 ? 0 : 1;
 } finally {

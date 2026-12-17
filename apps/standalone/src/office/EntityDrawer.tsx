@@ -11,6 +11,7 @@ export interface EntityDrawerProps {
   title: string;
   /** The submit button's text. */
   submitLabel: string;
+  cancelLabel?: string;
   /** Keeps the submit button off, for example until something changed. */
   submitDisabled?: boolean;
   /** `destructive` for an action that takes a record out of use (archive, revoke). */
@@ -52,6 +53,7 @@ export interface EntityDrawerProps {
 export function EntityDrawer({
   title,
   submitLabel,
+  cancelLabel,
   submitDisabled = false,
   submitVariant = "primary",
   dirty,
@@ -112,7 +114,7 @@ export function EntityDrawer({
         footer={
           <>
             <Button variant="secondary" onClick={close} disabled={sending}>
-              {t("office.common.cancel")}
+              {cancelLabel ?? t("office.common.cancel")}
             </Button>
             <Button
               type="submit"

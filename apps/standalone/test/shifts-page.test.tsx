@@ -117,7 +117,7 @@ describe("office shifts: the list", () => {
     expect(screen.getByRole("columnheader", { name: /^Выпуск/ })).toBeTruthy();
     expect(
       screen.getByText(
-        "Показаны запланированные и активные смены и закрытые за последний 31 день. Чтобы найти другие, выберите период.",
+        "В списке все плановые и активные смены. Чтобы найти закрытые смены старше 31 дня, выберите период.",
       ),
     ).toBeTruthy();
   });
@@ -440,7 +440,7 @@ describe("office shifts: the list", () => {
     ).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Очистить дату: Дата производства с" }));
     fireEvent.click(screen.getByRole("button", { name: "Очистить дату: Дата производства по" }));
-    await screen.findByText(/Показаны запланированные и активные смены/);
+    await screen.findByText(/В списке все плановые и активные смены/);
     // The host's own list is cached: shown again at once and read again in the background.
     await waitFor(() => expect(session.api.listShifts).toHaveBeenLastCalledWith(SESSION_TOKEN));
   });
@@ -483,7 +483,7 @@ describe("office shifts: the list", () => {
       ),
     ).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Сбросить" }));
-    await screen.findByText(/Показаны запланированные и активные смены/);
+    await screen.findByText(/В списке все плановые и активные смены/);
   });
 
   it("refuses a period that ends before it starts or is longer than 366 days, and asks nothing", async () => {
@@ -691,7 +691,7 @@ describe("office shifts: the list, boundaries and states", () => {
       expect(screen.getByRole("button", { name: label }).textContent).toContain(word);
       expect(screen.getByRole("button", { name: label }).textContent).not.toContain("Не выбрана");
     }
-    await screen.findByText(/Показаны запланированные и активные смены/);
+    await screen.findByText(/В списке все плановые и активные смены/);
     expect(reset()).toBeNull();
   });
 

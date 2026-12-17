@@ -125,6 +125,20 @@
   padding: 16px;
 }
 
+.office-list-filters > .office-filter-row {
+  grid-column: 1 / -1;
+}
+
+.office-list-filters > .office-filter-row > .office-range {
+  flex: 1 1 456px;
+  max-width: 560px;
+}
+
+.office-list-filters > .office-filter-row .office-range__row > .mk-date-picker {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
 .office-list-filters__fields {
   display: flex;
   /* Zero basis: the fields wrap inside the room beside the aside, not under it. */

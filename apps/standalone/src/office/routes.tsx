@@ -38,7 +38,7 @@ import {
   CloudBoxPage,
   CloudPalletPage,
 } from "./shifts/CloudShifts.js";
-import { ShiftsPage } from "./shifts/ShiftsPage.js";
+import { ShiftPoolsPage, ShiftsPage } from "./shifts/ShiftsPage.js";
 import { SsccPage } from "./sscc/SsccPage.js";
 import { TemplateDefaultsPage } from "./templates/TemplateDefaultsPage.js";
 import {
@@ -62,6 +62,7 @@ export const officeRoutes: RouteObject[] = [
       { path: "counterparties", element: <CounterpartiesPage /> },
       { path: "lines", element: <LinesPage /> },
       { path: "shifts", element: <ShiftsPage /> },
+      { path: "shifts/pools", element: <ShiftPoolsPage /> },
       { path: "cloud-shifts", element: <CloudShifts /> },
       { path: "cloud-shifts/:id", element: <CloudShiftPage /> },
       { path: "cloud-boxes/:id", element: <CloudBoxPage /> },

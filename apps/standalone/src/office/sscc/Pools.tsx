@@ -209,7 +209,7 @@ export function Pools({ shift = null }: { shift?: OfficeShift | null }) {
               )}
             </Button>
           )}
-          {shift && !dedicated && <Link to="/sscc?tab=pools">{t("pool.general")}</Link>}
+          {shift && !dedicated && <Link to="/shifts/pools">{t("pool.general")}</Link>}
         </div>
       </div>
       {!shift && (
