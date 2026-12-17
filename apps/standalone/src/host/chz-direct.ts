@@ -9,6 +9,7 @@ export type ChzDirectKind =
   "application" | "introduction" | "disaggregation" | "add_members" | "remove_members";
 
 export const chzDirectPreview = z.object({
+  restoredShift: z.boolean().optional(),
   digest: z.string(),
   group: z.string(),
   groupName: z.string().optional(),
@@ -64,6 +65,8 @@ export const chzDirectAttempt = z.object({
 export type ChzDirectAttempt = z.infer<typeof chzDirectAttempt>;
 
 export interface ChzSubmissionParameters {
+  reviewedApplicationId?: string;
+  confirmedRestoredDate?: string;
   productionDate?: string;
   expirationDate?: string;
   alcoholVolume?: string;

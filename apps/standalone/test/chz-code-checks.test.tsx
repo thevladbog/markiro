@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import type { ChzDirectPreview } from "../src/host/chz-direct.js";
+import * as direct from "../src/host/chz-direct.js";
 import fixture from "../proto/fixtures/chz-code-checks.json";
 import {
   chzCodeCheckProblemsSchema,
@@ -21,6 +21,7 @@ const connection = {
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -177,7 +178,8 @@ it("shows green only for a complete check and keeps missing information gray", a
 
 function productionShift(
   group: string,
-  documents: NonNullable<ChzDirectPreview["documents"]> = [],
+  documents: NonNullable<direct.ChzDirectPreview["documents"]> = [],
+  restoredShift = false,
 ) {
   freezeToday();
   const session = shiftsSession([CLOSED]);
@@ -192,6 +194,7 @@ function productionShift(
     group,
     flow: group === "beer" ? "automatic" : group === "toys" ? "external_application" : "separate",
     documents,
+    restoredShift,
     productionDate: "2026-10-01",
     sscc: null,
     count: 10,
@@ -280,8 +283,45 @@ it("starts introduction from the application date for this contour and leaves th
   expect(date).toHaveProperty("value", "2026-09-30");
   fireEvent.change(date, { target: { value: "2026-09-29" } });
   expect(screen.getByText(/дата в номере партии/iu)).toBeTruthy();
+  const send = vi
+    .spyOn(direct, "sendChzDocument")
+    .mockRejectedValue(new Error("chz_application_changed"));
+  fireEvent.change(screen.getByLabelText("Код ТН ВЭД ЕАЭС"), { target: { value: "0401201100" } });
+  fireEvent.click(screen.getByRole("button", { name: "Подписать и отправить ввод" }));
+  expect(await screen.findByText(/Отчёт о нанесении изменился/)).toBeTruthy();
+  expect(send.mock.calls[0]?.[1].parameters).toMatchObject({
+    reviewedApplicationId: report.id,
+    productionDate: "2026-09-29",
+  });
   fireEvent.click(screen.getByRole("button", { name: "Отмена" }));
   await waitFor(() => expect(screen.queryByLabelText("Дата производства в документе")).toBeNull());
+});
+
+it("requires a fresh date and confirmation after restore without an application receipt", async () => {
+  productionShift("toys", [], true);
+  fireEvent.click(await screen.findByRole("button", { name: "Ввод в оборот" }));
+  const date = await screen.findByLabelText("Дата производства в документе");
+  expect(date).toHaveProperty("value", "");
+  fireEvent.change(date, { target: { value: "2026-09-29" } });
+  fireEvent.change(screen.getByLabelText("Код ТН ВЭД ЕАЭС"), { target: { value: "9503001000" } });
+  const sign = screen.getByRole("button", { name: "Подписать и отправить ввод" });
+  expect(sign).toHaveProperty("disabled", true);
+  const check = screen.getByRole("checkbox", { name: /Сверил дату производства/ });
+  fireEvent.click(check);
+  expect(sign).toHaveProperty("disabled", false);
+  fireEvent.change(date, { target: { value: "2026-09-30" } });
+  expect(check.getAttribute("aria-checked")).toBe("false");
+  expect(sign).toHaveProperty("disabled", true);
+  const send = vi
+    .spyOn(direct, "sendChzDocument")
+    .mockRejectedValue(new Error("chz_restore_date_required"));
+  fireEvent.click(check);
+  fireEvent.click(sign);
+  await waitFor(() => expect(send).toHaveBeenCalledOnce());
+  expect(send.mock.calls[0]?.[1].parameters).toMatchObject({
+    confirmedRestoredDate: "2026-09-30",
+    productionDate: "2026-09-30",
+  });
 });
 
 it("never advances a pending or mismatched report based on a different contour", async () => {

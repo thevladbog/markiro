@@ -190,6 +190,9 @@ it("pins the native direct-document wire contract in the shared fixture", () => 
     omsId: z.uuid().nullable(),
     count: z.number().int().positive(),
     payloadDigest: sha256,
+    productionDate: z.iso.date().optional(),
+    reviewedApplicationId: z.uuid().optional(),
+    confirmedRestoredDate: z.iso.date().optional(),
   });
   const update = z.discriminatedUnion("state", [
     z.strictObject({

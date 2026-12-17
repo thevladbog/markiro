@@ -142,6 +142,8 @@ pub struct ProductionDocument {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Preview {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub restored_shift: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flow: Option<ProductionFlow>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -174,6 +176,11 @@ pub struct RestoreReview {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Reserve {
+    /// Local review evidence only. Neither field is part of the signed True API payload.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewed_application_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirmed_restored_date: Option<String>,
     pub id: Uuid,
     pub environment: Environment,
     pub source_kind: SourceKind,

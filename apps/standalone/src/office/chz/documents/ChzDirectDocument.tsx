@@ -73,9 +73,24 @@ export function ChzDirectDialog({
       ? productionSteps(preview.data, connection.environment, choice)
       : undefined;
   const kind = sourceKind === "shift" ? steps?.selected : operation;
-  const [edits, setDraft] = useState<Draft>();
-  const reportedDate = steps?.reportDone ? steps.report?.productionDate : undefined;
-  const draft = edits ?? productionDraft(preview.data, reportedDate);
+  const report = steps?.reportDone ? steps.report : undefined;
+  const reportedDate = report?.productionDate;
+  const reconcileDate =
+    kind === "introduction" && preview.data?.restoredShift === true && !reportedDate;
+  // A background refresh must never attach an existing draft to a new report.
+  const reviewKey = [preview.data?.digest, report?.id, reconcileDate].join(":");
+  const [edits, setEdits] = useState<{ key: string; draft: Draft }>();
+  const draft =
+    edits?.key === reviewKey
+      ? edits.draft
+      : productionDraft(preview.data, reconcileDate ? "" : reportedDate);
+  const [confirmation, setConfirmation] = useState<string>();
+  const dateKey = reviewKey + ":" + draft.productionDate;
+  const dateConfirmed = draft.productionDate !== "" && confirmation === dateKey;
+  function setDraft(next: Draft) {
+    if (next.productionDate !== draft.productionDate) setConfirmation(undefined);
+    setEdits({ key: reviewKey, draft: next });
+  }
   const [error, setError] = useState<string>();
   const [restoreReviewing, setRestoreReviewing] = useState(false);
   const [restoreChecked, setRestoreChecked] = useState(false);
@@ -96,6 +111,7 @@ export function ChzDirectDialog({
     !restoreRequired &&
     kind !== undefined &&
     fields !== null &&
+    (!reconcileDate || dateConfirmed) &&
     (!application || suz !== null);
 
   async function reviewRestore() {
@@ -121,6 +137,8 @@ export function ChzDirectDialog({
     if (!ready || kind === undefined || connection === null || preview.data === undefined) return;
     const parameters: ChzSubmissionParameters = {
       ...fields,
+      ...(kind === "introduction" && report ? { reviewedApplicationId: report.id } : {}),
+      ...(reconcileDate ? { confirmedRestoredDate: draft.productionDate } : {}),
       ...(expectedMembers === undefined ? {} : { expectedMembers }),
       ...(expectedLocalMembers === undefined ? {} : { expectedLocalMembers }),
     };
@@ -244,6 +262,7 @@ export function ChzDirectDialog({
           )}
           {steps?.selected && preview.data && !preview.isError && (
             <div inert={sending}>
+              {reconcileDate && <Alert tone="warn">{t("office.chzDirect.restoreDate")}</Alert>}
               <ProductionFields
                 draft={draft}
                 reportedDate={reportedDate}
@@ -251,6 +270,14 @@ export function ChzDirectDialog({
                 application={application}
                 data={preview.data}
               />
+              {reconcileDate && (
+                <Checkbox
+                  label={t("office.chzDirect.confirmDate")}
+                  checked={dateConfirmed}
+                  disabled={!draft.productionDate}
+                  onCheckedChange={(checked) => setConfirmation(checked ? dateKey : undefined)}
+                />
+              )}
             </div>
           )}
         </>

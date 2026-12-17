@@ -7,6 +7,7 @@
     "sscc": null,
     "count": 20,
     "flow": "separate",
+    "restoredShift": true,
     "shelfLifeDays": 10,
     "defaults": { "tnved": "3303001000", "alcoholVolume": "0" },
     "certificate": {
@@ -68,6 +69,8 @@
     "sourceKind": "shift",
     "sourceId": "88888888-8888-4888-8888-888888888888",
     "kind": "introduction",
+    "productionDate": "2026-12-08",
+    "confirmedRestoredDate": "2026-12-08",
     "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "omsId": null,
     "count": 20,

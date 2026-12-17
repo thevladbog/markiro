@@ -1072,9 +1072,60 @@ async fn legacy_introduction_cannot_lose_an_accepted_production_date_override() 
     assert_post(&a, route, entry.clone(), StatusCode::OK).await;
     entry["environment"] = json!("sandbox");
     entry["id"] = json!(Uuid::new_v4());
-    entry["productionDate"] = report["productionDate"].clone();
+    // Another office opened its preview before the successful application.
+    // Even an explicit date is unsafe until the signer has reviewed that report.
+    entry["productionDate"] = json!("2024-02-28");
+    let stale = assert_post(&a, route, entry.clone(), StatusCode::CONFLICT).await;
+    assert_eq!(
+        stale["error"]["details"]["constraint"],
+        "chz_application_changed"
+    );
+    entry["reviewedApplicationId"] = json!(Uuid::new_v4());
+    assert_post(&a, route, entry.clone(), StatusCode::CONFLICT).await;
+    entry["reviewedApplicationId"] = report["id"].clone();
     let saved = assert_post(&a, route, entry, StatusCode::OK).await;
-    assert_eq!(saved["productionDate"], report["productionDate"]);
+    assert_eq!(saved["productionDate"], "2024-02-28");
+}
+
+#[tokio::test]
+async fn restored_introduction_needs_the_date_checked_against_suz_after_the_journal_review() {
+    let a = admin().await;
+    let shift = closed_shift(&a, true).await;
+    sqlx::query("INSERT INTO chz_direct_restored_shifts (shift_id) VALUES (?)")
+        .bind(&shift)
+        .execute(&a.app.state.pool)
+        .await
+        .unwrap();
+    let route = "/v1/office/chz-direct";
+    let source = format!("{route}/shift/{shift}");
+    let (_, preview) = a.call("GET", &format!("{source}/preview"), None).await;
+    assert_post(
+        &a,
+        &format!("{source}/restore-review"),
+        json!({"environment":"sandbox","digest":preview["digest"]}),
+        StatusCode::OK,
+    )
+    .await;
+    let (_, reviewed) = a.call("GET", &format!("{source}/preview"), None).await;
+    assert_eq!(reviewed["restoredShift"], true);
+    assert_eq!(reviewed["restoreRequiredFor"], json!(["production"]));
+    let mut entry = json!({
+        "id":Uuid::new_v4(), "environment":"sandbox", "sourceKind":"shift",
+        "sourceId":shift, "kind":"introduction", "count":1,
+        "digest":preview["digest"], "payloadDigest":"b".repeat(64)
+    });
+    assert_post(&a, route, entry.clone(), StatusCode::CONFLICT).await;
+    entry["productionDate"] = json!("2024-02-28");
+    let error = assert_post(&a, route, entry.clone(), StatusCode::CONFLICT).await;
+    assert_eq!(
+        error["error"]["details"]["constraint"],
+        "chz_restore_date_required"
+    );
+    entry["confirmedRestoredDate"] = json!("2024-02-29");
+    assert_post(&a, route, entry.clone(), StatusCode::CONFLICT).await;
+    entry["confirmedRestoredDate"] = entry["productionDate"].clone();
+    let saved = assert_post(&a, route, entry, StatusCode::OK).await;
+    assert_eq!(saved["productionDate"], "2024-02-28");
 }
 
 #[tokio::test]

@@ -30,6 +30,8 @@ pub(crate) struct Request {
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(not(windows), allow(dead_code))]
 struct Parameters {
+    reviewed_application_id: Option<Uuid>,
+    confirmed_restored_date: Option<String>,
     production_date: Option<String>,
     expiration_date: Option<String>,
     alcohol_volume: Option<String>,
@@ -262,6 +264,8 @@ mod windows {
         .map_err(|_| "signing_failed")??;
         let id = Uuid::new_v4();
         let entry = Reserve {
+            reviewed_application_id: request.parameters.reviewed_application_id,
+            confirmed_restored_date: request.parameters.confirmed_restored_date.clone(),
             id,
             environment: request.environment,
             source_kind: request.source_kind,

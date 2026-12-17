@@ -306,7 +306,9 @@ pub async fn preview(
     } else {
         None
     };
+    let restored_shift = kind == SourceKind::Shift && is_restored_shift(&mut tx, id).await?;
     Ok(Json(Preview {
+        restored_shift,
         group_name,
         defaults,
         shelf_life_days,
@@ -345,6 +347,72 @@ pub async fn source(
         ));
     }
     Ok(Json(source))
+}
+
+async fn is_restored_shift(db: &mut SqliteConnection, id: Uuid) -> Result<bool, ApiError> {
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM chz_direct_restored_shifts WHERE shift_id=?)")
+        .bind(id.to_string())
+        .fetch_one(db)
+        .await
+        .map_err(ApiError::internal)
+}
+
+// An application can finish in another office while an introduction is open.
+// Its id and reported date are immutable. Recheck under the reservation's writer
+// lock, independently of the shift digest (which deliberately excludes documents).
+async fn check_introduction_review(
+    db: &mut SqliteConnection,
+    source: &Source,
+    request: &Reserve,
+) -> Result<(), ApiError> {
+    let reports: Vec<(String, Option<String>, bool)> = sqlx::query_as(
+        "SELECT id,reported_production_date,source_digest IS ? FROM chz_direct_attempts
+         WHERE source_kind='shift' AND source_id=? AND environment=?
+           AND participant_inn=? AND product_group=? AND document_kind='UTILISATION'
+           AND status IN ('CHECKED_OK','ACCEPTED','SUCCESS') LIMIT 2",
+    )
+    .bind(&request.digest)
+    .bind(request.source_id.to_string())
+    .bind(request.environment.as_str())
+    .bind(&source.inn)
+    .bind(&source.group)
+    .fetch_all(&mut *db)
+    .await
+    .map_err(ApiError::internal)?;
+    let changed =
+        || ApiError::conflict("chz_application_changed", "review the current application");
+    let (accepted, reported) = match reports.as_slice() {
+        [] => (None, None),
+        [(id, date, true)] => (Some(id.as_str()), date.as_deref()),
+        _ => return Err(changed()),
+    };
+    if request.production_date.is_some() {
+        if request
+            .reviewed_application_id
+            .map(|id| id.to_string())
+            .as_deref()
+            != accepted
+        {
+            return Err(changed());
+        }
+    } else if reported.is_some_and(|date| date != source.production_date) {
+        // Protocol 9 always signs the frozen shift date.
+        return Err(ApiError::conflict(
+            "chz_production_date_required",
+            "update the office and review the reported production date",
+        ));
+    }
+    if reported.is_none()
+        && is_restored_shift(db, request.source_id).await?
+        && (request.production_date.is_none()
+            || request.confirmed_restored_date != request.production_date)
+    {
+        return Err(ApiError::conflict(
+            "chz_restore_date_required",
+            "confirm the production date against SUZ after restore",
+        ));
+    }
+    Ok(())
 }
 
 pub async fn reserve(
@@ -408,31 +476,8 @@ pub async fn reserve(
     if source.digest().map_err(ApiError::internal)? != request.digest {
         return Err(invalid("source changed after review"));
     }
-    // Protocol 9 always signs the frozen shift date. The legacy source URL has
-    // no contour, so enforce this on the first write that identifies it, before
-    // allowing an office to POST externally. An explicit date remains editable.
-    if request.kind == Kind::Introduction && request.production_date.is_none() {
-        let overridden: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM chz_direct_attempts
-             WHERE source_kind='shift' AND source_id=? AND environment=?
-               AND participant_inn=? AND product_group=? AND document_kind='UTILISATION'
-               AND status IN ('CHECKED_OK','ACCEPTED','SUCCESS')
-               AND reported_production_date<>?)",
-        )
-        .bind(request.source_id.to_string())
-        .bind(request.environment.as_str())
-        .bind(&source.inn)
-        .bind(&source.group)
-        .bind(&source.production_date)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(ApiError::internal)?;
-        if overridden {
-            return Err(ApiError::conflict(
-                "chz_production_date_required",
-                "update the office and review the reported production date",
-            ));
-        }
+    if request.kind == Kind::Introduction {
+        check_introduction_review(&mut tx, &source, &request).await?;
     }
     let conflict: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM chz_direct_attempts
