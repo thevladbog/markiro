@@ -78,7 +78,7 @@ test("pending files stop automatic polling, recover manually and stop on leaving
   await page.getByRole("button", { name: "Обновить состояние файлов" }).click();
   await manual;
   expect(await reads()).toBe(stopped + 1);
-  await page.getByRole("link", { name: "К реестру предложений" }).click();
+  await page.getByRole("link", { name: "Платформа / Предложения", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Поиск предложений" })).toBeVisible();
   const left = await reads();
   await page.clock.fastForward(10_000);

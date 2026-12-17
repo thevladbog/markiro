@@ -356,6 +356,7 @@ function OfferRegistryPage() {
                 <Select
                   native
                   label={t("offerWorkspace.pageSize")}
+                  style={{ flexDirection: "row" }}
                   value={String(query.limit)}
                   options={["25", "50", "100"]}
                   onValueChange={(value) => change("limit", value)}

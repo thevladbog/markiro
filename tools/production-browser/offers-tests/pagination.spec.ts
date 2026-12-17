@@ -38,7 +38,8 @@ for (const width of [390, 1440]) {
           width,
         );
         await page
-          .locator(".offer-pagination")
+          .locator("footer")
+          .filter({ has: size })
           .screenshot({ path: info.outputPath("pagination.png") });
       });
     }

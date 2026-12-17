@@ -1,5 +1,5 @@
 import type { Page, TestInfo } from "@playwright/test";
-import { expect, monthlyService, test } from "./fixture.js";
+import { expect, monthlyService, tenant, test } from "./fixture.js";
 
 async function noPageOverflow(page: Page) {
   const dimensions = await page.evaluate(() => ({
@@ -33,10 +33,12 @@ for (const viewport of [
       await page.getByRole("tab", { name: ru ? "Услуги" : "Services" }).click();
       await expect(
         page.getByRole("button", {
-          name: new RegExp(monthlyService.nameRu),
+          name: new RegExp(ru ? monthlyService.nameRu : monthlyService.nameEn),
         }),
       ).toBeVisible();
-      await expect(page.getByText(/30000\.00/)).toBeVisible();
+      await expect(
+        page.getByRole("cell", { name: ru ? "30 000,00 ₽" : "RUB 30,000.00", exact: true }),
+      ).toBeVisible();
       await noPageOverflow(page);
       await shot(page, info, `catalog-${locale}-${viewport.width}`);
 
@@ -51,20 +53,38 @@ for (const viewport of [
       await expect(page.getByText("90 / 90")).toBeVisible();
       await page
         .getByRole("row", { name: new RegExp(ru ? monthlyService.nameRu : monthlyService.nameEn) })
+        .filter({ hasText: tenant.name })
         .getByRole("button", { name: ru ? "Открыть" : "Open" })
         .click();
       await expect(page).toHaveURL(/service-periods$/);
       const dialog = page.getByRole("dialog");
-      await expect(
-        dialog.getByRole("listitem").filter({ hasText: "SUP-42 · 60 / 60" }),
-      ).toBeVisible();
-      const correction = dialog.getByRole("listitem").filter({ hasText: "SUP-42 · -5 / -5" });
-      await expect(correction).toContainText("Уточнение фактического времени");
-      const defect = dialog.getByRole("listitem").filter({ hasText: "BUG-7 · 20 / 0" });
+      const minutes = (n: number) => `${n} ${ru ? "мин" : "min"}`;
+      const entry = (ref: string, actual: number, consumed: number) =>
+        dialog
+          .getByRole("listitem")
+          .filter({ has: page.getByText(ref, { exact: true }) })
+          .filter({
+            has: page.getByText(`${ru ? "Затрачено" : "Actual"} ${minutes(actual)}`, {
+              exact: true,
+            }),
+          })
+          .filter({
+            has: page.getByText(`${ru ? "Списано" : "Consumed"} ${minutes(consumed)}`, {
+              exact: true,
+            }),
+          });
+      await expect(entry("SUP-42", 60, 60)).toBeVisible();
+      await expect(entry("SUP-42", -5, -5)).toContainText("Уточнение фактического времени");
+      const defect = entry("BUG-7", 20, 0);
       await expect(defect).toContainText(
         ru ? "Не списывается из пакета" : "Not deducted from package",
       );
-      await expect(dialog.getByText("30", { exact: true })).toBeVisible();
+      await expect(
+        dialog
+          .getByRole("listitem")
+          .filter({ hasText: "SUP-APPROVAL-7" })
+          .getByText(minutes(30), { exact: true }),
+      ).toBeVisible();
       await expect(dialog.getByText(/Синтетическая внутренняя заметка/)).toBeVisible();
       await noPageOverflow(page);
       await shot(page, info, `workspace-${locale}-${viewport.width}`);
