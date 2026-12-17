@@ -214,6 +214,11 @@ export function ShiftCard({
               >
                 {t(copy.setAssembly ? "floor.setAssembly.mode" : `floor.shifts.mode.${copy.mode}`)}
               </Badge>
+              {copy.poolSource && (
+                <Badge size="floor" tone="info">
+                  {t("pool.badge")}
+                </Badge>
+              )}
               {copy.mode === "aggregation" && copy.palletsEnabled ? (
                 <Badge className="shift-card__pallets" size="floor" tone="teal">
                   {t("floor.shifts.withPallets")}

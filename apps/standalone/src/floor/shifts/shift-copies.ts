@@ -35,6 +35,7 @@ export interface ShiftCopy {
   localState: "closing" | "closed" | null;
   mode: ShiftMode;
   setAssembly?: true;
+  poolSource?: "general" | "shift";
   palletsEnabled: boolean;
   createdFrom: ShiftOrigin;
   lineId: string;
@@ -82,6 +83,7 @@ const HOST_FIELDS = [
   ["number", "number"],
   ["status", "status"],
   ["mode", "mode"],
+  ["pool_source", "ssccPool.source"],
   ["pallets_enabled", "palletsEnabled"],
   ["created_from", "createdFrom"],
   ["line_id", "lineId"],
@@ -106,7 +108,7 @@ const HOST_FIELDS = [
 
 const COLUMNS = HOST_FIELDS.map(([column]) => column).join(", ");
 // `->>` yields a JSON boolean as 1 or 0 and a JSON null as NULL.
-const VALUES = HOST_FIELDS.map(([, key]) => `value ->> '${key}'`).join(", ");
+const VALUES = HOST_FIELDS.map(([, key]) => `value ->> '$.${key}'`).join(", ");
 const UPDATES = HOST_FIELDS.filter(([column]) => column !== "id")
   .map(([column]) => `${column} = excluded.${column}`)
   .join(", ");
@@ -284,6 +286,7 @@ const copyRow = z.object({
   product_print_name: z.string().nullable(),
   product_gtin14: z.string(),
   set_assembly: z.number(),
+  pool_source: z.enum(["general", "shift"]).nullable(),
   counterparty_name: z.string().nullable(),
   production_date: z.string(),
   planned_date: z.string().nullable(),
@@ -302,6 +305,7 @@ const copyRow = z.object({
 const COPY_COLUMNS =
   "id, number, status, local_state, mode, pallets_enabled, created_from, line_id, product_id, " +
   "product_name, " +
+  "CASE WHEN snapshot IS NULL THEN pool_source ELSE snapshot ->> '$.ssccPool.source' END AS pool_source, " +
   "CASE WHEN snapshot IS NOT NULL THEN json_extract(snapshot, '$.product.printName') " +
   "ELSE (SELECT print_name FROM ref_products WHERE ref_products.id = floor_shifts.product_id) " +
   "END AS product_print_name, " +
@@ -321,6 +325,7 @@ function toCopy(row: z.infer<typeof copyRow>): ShiftCopy {
     status: row.status,
     localState: row.local_state,
     mode: row.mode,
+    ...(row.pool_source ? { poolSource: row.pool_source } : {}),
     ...(row.set_assembly === 1 ? { setAssembly: true } : {}),
     palletsEnabled: row.pallets_enabled === 1,
     createdFrom: row.created_from,

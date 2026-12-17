@@ -7,6 +7,15 @@ import { OfficeFilesError } from "../exports/office-files.js";
 
 export type PoolList = Awaited<ReturnType<HostApi["listPools"]>>;
 export type Pool = PoolList["pools"][number];
+// Older hosts do not allocate display numbers. Never guess a sequence from a filtered list.
+export const poolName = (pool: Pool) =>
+  pool.number ?? new Date(pool.createdAt).toLocaleString("ru-RU");
+
+export function deviceName(device: Registry["devices"][number], devices: Registry["devices"]) {
+  const name = [device.name, device.lineName].filter(Boolean).join(" · ");
+  const same = devices.filter((d) => d.name === device.name && d.lineName === device.lineName);
+  return same.length > 1 ? name + " №" + (same.indexOf(device) + 1) : name;
+}
 export type Item = PoolDetail["items"][number];
 export interface Registry {
   state: SsccState;
@@ -33,7 +42,7 @@ export function issuer({ customers, state }: Registry, id: string | null): Issue
   };
 }
 export function ownerName({ customers, orgName }: Registry, id: string | null) {
-  return id === null ? orgName : (customers.find((c) => c.id === id)?.name ?? id);
+  return id === null ? orgName : (customers.find((c) => c.id === id)?.name ?? "—");
 }
 export function compatible(pool: Pool, shift: OfficeShift, registry: Registry, kind: Item["kind"]) {
   const owner = issuer(registry, shift.counterpartyId);

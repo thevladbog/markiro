@@ -775,6 +775,22 @@ pub fn existing_folder_in(base: &Path, segments: &[String]) -> Result<PathBuf, O
     walk_existing(base, &segments[1..])
 }
 
+// Actual shift exports and pools issued by older hosts still use UUID folders.
+fn is_sscc_folder(name: &str) -> bool {
+    if uuid::Uuid::parse_str(name).is_ok() {
+        return true;
+    }
+    let Some(digits) = name.strip_prefix('P') else {
+        return false;
+    };
+    if digits.len() < 5 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    let seq = &digits[2..];
+    seq.parse::<i64>()
+        .is_ok_and(|n| n > 0 && format!("{n:03}") == seq)
+}
+
 /// Dedicated geometry-only command. The general file writer still rejects PDFs.
 #[tauri::command]
 pub async fn save_sscc_pdf(
@@ -783,8 +799,7 @@ pub async fn save_sscc_pdf(
     pages: Vec<crate::sscc_pdf::Page>,
 ) -> Result<SavedFolder, String> {
     check_exports_segments(&segments).map_err(|e| e.code().to_owned())?;
-    if segments.len() != 3 || segments[1] != "SSCC" || uuid::Uuid::parse_str(&segments[2]).is_err()
-    {
+    if segments.len() != 3 || segments[1] != "SSCC" || !is_sscc_folder(&segments[2]) {
         return Err(OfficeFilesError::InvalidRequest.code().to_owned());
     }
     let custom = state.exports_folder();
@@ -1787,6 +1802,24 @@ mod tests {
             );
         }
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn sscc_pdf_accepts_shift_ids_and_numbered_rolls_only() {
+        for name in ["de51a487-2650-4043-97ac-f014941ca12f", "P26001", "P261000"] {
+            assert!(is_sscc_folder(name));
+        }
+        for name in [
+            "P26000",
+            "P26",
+            "P261.2",
+            "../P26001",
+            "P26001/",
+            "P26abc",
+            "P260001",
+        ] {
+            assert!(!is_sscc_folder(name));
+        }
     }
 
     /// Every name the domain's exporters make is a name the shell takes:

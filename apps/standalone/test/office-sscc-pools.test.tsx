@@ -2,6 +2,7 @@ import { buildSscc } from "@markiro/domain";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { poolTemplate, simpleSscc } from "../src/office/sscc/pool-print.js";
 import type { PoolDetail } from "../src/host/pools.js";
 import { HostError } from "../src/host/client.js";
 import type { OfficeShift } from "../src/host/protocol.js";
@@ -17,8 +18,18 @@ import * as rolls from "../src/office/exports/sscc-roll.js";
 import { renderOffice, SSCC_STATE, TECHNOLOGIST } from "./support/office.js";
 import { exportRows } from "./support/export-rows.js";
 import { chooseValue, optionPairsOn, chooseValueOn } from "./support/select.js";
-import { ACTIVE, PLANNED, HANDHELD_ID, NORTH, shiftsSession } from "./support/shifts.js";
+import { ACTIVE, MILK_BOX, PLANNED, HANDHELD_ID, NORTH, shiftsSession } from "./support/shifts.js";
 
+vi.mock(import("../src/labels/rasterizer.js"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  rasterizeDriverText: async () => ({
+    hex: "FF",
+    totalBytes: 1,
+    bytesPerRow: 1,
+    width: 8,
+    height: 1,
+  }),
+}));
 const prefix = SSCC_STATE.currentIssuerPrefix;
 const box = buildSscc(0, prefix, 1);
 const pallet = buildSscc(1, prefix, 0);
@@ -30,6 +41,7 @@ const shift: OfficeShift = {
 };
 const pool: PoolDetail = {
   id: "de51a487-2650-4043-97ac-f014941ca12f",
+  number: "P26001",
   createdAt: "2026-10-15T12:34:56Z",
   counterpartyId: null,
   shiftId: null,
@@ -48,7 +60,13 @@ const pool: PoolDetail = {
     { sscc: box, kind: "box", position: 3, status: "free", deviceId: null },
   ],
 };
-const device = { id: HANDHELD_ID, name: "ТСД 1", kind: "handheld" as const, lineId: shift.lineId };
+const device = {
+  id: HANDHELD_ID,
+  name: "ТСД 1",
+  lineName: "Розлив",
+  kind: "handheld" as const,
+  lineId: shift.lineId,
+};
 const saved = { segments: ["SSCC"], path: "/SSCC", files: ["SSCC.pdf"] };
 function setup(current = shift, existing: PoolDetail[] = []) {
   const session = shiftsSession([current], TECHNOLOGIST);
@@ -77,6 +95,141 @@ async function openRoll() {
 describe("office preprinted SSCC", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+  it("names the roll consistently on the list, card and export, with a direct print action", async () => {
+    const session = setup(shift, [pool]);
+    renderOffice(session, { initialPath: "/shifts/pools" });
+    await press(/Открыть пул P26001/);
+    expect(await screen.findByText("Пул P26001")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Печать на принтере" })).toBeTruthy();
+    await press("Выгрузить этикетки");
+    expect(await screen.findByText(/Выгрузить этикетки · P26001/)).toBeTruthy();
+    expect(screen.queryByText(/de51a487/)).toBeNull();
+  });
+  function printer(failAt = 0) {
+    const pages: { queue: string; payloadBase64: string; documentName: string }[] = [];
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    const invoke = vi.fn(async (command: string, args: (typeof pages)[number]) => {
+      if (command === "supports_windows_printing") return true;
+      if (command === "list_usb_printers")
+        return [
+          { name: "Этикетки", port: "USB001" },
+          { name: "Склад", port: "USB002" },
+        ];
+      if (command === "chz_order_printer_dpi") return 203;
+      if (command === "chz_order_check_print_label") return null;
+      if (command === "print_windows_raster") {
+        pages.push(args);
+        if (pages.length === failAt) throw new Error("driver timeout");
+        return {
+          ok: true,
+          receipt: { queue: args.queue, jobId: pages.length, documentName: args.documentName },
+        };
+      }
+      throw new Error(command);
+    });
+    vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+    return { pages, invoke };
+  }
+  it("requires a real GS1-128 and rejects layouts with missing product data", () => {
+    const spec = simpleSscc(false);
+    expect(poolTemplate(spec)).toEqual(spec);
+    expect(
+      poolTemplate({ ...spec, elements: spec.elements.filter((e) => e.kind !== "barcode") }),
+    ).toBeNull();
+    expect(
+      poolTemplate({
+        ...spec,
+        elements: spec.elements.map((e) =>
+          e.kind === "field" ? { ...e, field: "product.name" } : e,
+        ),
+      }),
+    ).toBeNull();
+  });
+  it("sends only the chosen range with the wide label", async () => {
+    const { pages } = printer();
+    await openRoll();
+    await press("Печать на принтере");
+    chooseValue("Шаблон этикетки", "wide");
+    change("Первая позиция", "3");
+    await press("Отправить на печать");
+    await screen.findByText(/В очередь отправлено: 1/);
+    expect(pages).toHaveLength(1);
+  });
+  it("checks a saved layout revision again before sending any pages", async () => {
+    const { pages } = printer();
+    const session = await openRoll();
+    const template = { ...MILK_BOX, spec: simpleSscc(false) };
+    session.api.getTemplate.mockResolvedValue(template);
+    await press("Печать на принтере");
+    const trigger = await screen.findByRole("combobox", { name: "Шаблон этикетки" });
+    await waitFor(() =>
+      expect(optionPairsOn(trigger)).toContainEqual([MILK_BOX.id, MILK_BOX.name]),
+    );
+    chooseValueOn(trigger, MILK_BOX.id);
+    await waitFor(() =>
+      expect(session.api.getTemplate).toHaveBeenCalledWith(expect.anything(), MILK_BOX.id),
+    );
+    session.api.getTemplate.mockResolvedValue({ ...template, rev: template.rev + 1 });
+    await press("Отправить на печать");
+    await screen.findByText(/Пул или шаблон изменился/);
+    expect(pages).toHaveLength(0);
+  });
+  it("sends a kit in roll order to the chosen driver and waits for physical confirmation", async () => {
+    const { pages, invoke } = printer();
+    const session = await openRoll();
+    await press("Печать на принтере");
+    await waitFor(() =>
+      expect(
+        optionPairsOn(screen.getByRole("combobox", { name: "Принтер Windows" })),
+      ).toContainEqual(["Склад", "Склад"]),
+    );
+    chooseValue("Принтер Windows", "Склад");
+    await press("Отправить на печать");
+    await screen.findByText(/В очередь отправлено: 3/);
+    expect(invoke.mock.calls.some(([cmd]) => cmd === "chz_order_check_print_label")).toBe(true);
+    expect(pages.map((p) => p.queue)).toEqual(["Склад", "Склад", "Склад"]);
+    expect(pages[0]?.payloadBase64).toBe(pages[1]?.payloadBase64);
+    expect(pages[2]?.payloadBase64).not.toBe(pages[0]?.payloadBase64);
+    expect(session.api.changePool).not.toHaveBeenCalled();
+    expect(session.api.issuePool).not.toHaveBeenCalled();
+  });
+  it("reprints only one pallet label after an audit, even for a two-copy kit", async () => {
+    const { pages } = printer();
+    const session = await openRoll();
+    await press("Повторить " + pallet);
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Печать на принтере" }),
+    );
+    await press("Отправить на печать");
+    await screen.findByText(/В очередь отправлено: 1/);
+    expect(pages).toHaveLength(1);
+    expect(session.api.changePool).toHaveBeenCalledExactlyOnceWith(expect.anything(), pool.id, {
+      action: "reprint",
+      sscc: pallet,
+    });
+  });
+  it("stops a roll on an uncertain driver result without resending or advancing the counter", async () => {
+    const { pages } = printer(2);
+    const session = await openRoll();
+    await press("Печать на принтере");
+    await press("Отправить на печать");
+    await screen.findByText(/Проверьте позицию 2/);
+    expect(pages).toHaveLength(2);
+    expect(session.api.changePool).not.toHaveBeenCalled();
+  });
+  it("refuses a stale range when another office spoiled the code", async () => {
+    const { pages } = printer();
+    const session = await openRoll();
+    await press("Печать на принтере");
+    session.api.getPool.mockResolvedValue({
+      ...pool,
+      items: pool.items.map((item) => ({ ...item, status: "spoiled" as const })),
+    });
+    await press("Отправить на печать");
+    await screen.findByText(/Пул или шаблон изменился/);
+    expect(pages).toHaveLength(0);
   });
   it("replenishes an active dedicated roll by the missing 20 boxes, excluding general stock", async () => {
     const current = { ...shift, status: "active" as const };
@@ -155,6 +308,10 @@ describe("office preprinted SSCC", () => {
     await press(/Открыть пул/);
     await press("Выделить для устройства");
     await screen.findByLabelText("Первая позиция");
+    expect(optionPairsOn(screen.getByRole("combobox", { name: "Устройство" }))).toContainEqual([
+      HANDHELD_ID,
+      "ТСД 1 · Розлив",
+    ]);
     chooseValue("Устройство", HANDHELD_ID);
     change("Последняя позиция", "3");
     expect(screen.getByRole("button", { name: "Выделить диапазон" })).toHaveProperty(

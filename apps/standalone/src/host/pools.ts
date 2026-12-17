@@ -27,6 +27,10 @@ export type PoolClaim = {
 };
 const summary = z.object({
   id: z.uuid(),
+  number: z
+    .string()
+    .regex(/^P[0-9]{5,}$/u)
+    .optional(),
   createdAt: z.string(),
   shiftId: z.uuid().nullable(),
   counterpartyId: z.uuid().nullable(),
@@ -83,6 +87,7 @@ export function poolApi(client: HostClient) {
               name: z.string(),
               kind: z.enum(["handheld", "station"]),
               lineId: z.uuid().nullable(),
+              lineName: z.string().nullish(),
             }),
           ),
         }),

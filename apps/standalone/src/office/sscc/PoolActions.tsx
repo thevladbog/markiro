@@ -5,6 +5,7 @@ import { Alert, Button, Input, RadioGroup, Select } from "@markiro/ui";
 
 import type { PoolAction, PoolDetail } from "../../host/pools.js";
 import type { OfficeShift } from "../../host/protocol.js";
+import { sameRoll } from "./pool-print.js";
 import { FormDialog } from "../FormDialog.js";
 import { useOfficeFiles } from "../exports/office-files-context.js";
 import type { SavedFolder } from "../exports/office-files.js";
@@ -13,6 +14,8 @@ import { officeKeys, useOfficeQuery } from "../office-query.js";
 import { useOfficeSession } from "../office-session.js";
 import {
   compatible,
+  deviceName,
+  poolName,
   fieldNumber,
   physicalCount,
   poolError,
@@ -231,7 +234,7 @@ export function PoolAssignment({
         disabled={!devices.length}
         options={[
           placeholder,
-          ...devices.map((d) => ({ value: d.id, label: d.name + " · " + d.id.slice(0, 8) })),
+          ...devices.map((d) => ({ value: d.id, label: deviceName(d, registry.devices) })),
         ]}
       />
       {target && !devices.length && <Alert tone="warn">{t("office.pools.noDevice")}</Alert>}
@@ -270,6 +273,7 @@ interface ExportProps extends ActionProps {
   positions: RollPosition[];
   from: number;
   repeat: RollPosition | null;
+  onPrint: () => void;
   onSaved: (saved: SavedFolder) => void;
 }
 const formats = ["csv", "xlsx", "pdf"] as const;
@@ -283,6 +287,7 @@ export function PoolExport({
   failure,
   onClose,
   onSaved,
+  onPrint,
 }: ExportProps) {
   const { t } = useTranslation();
   const files = useOfficeFiles();
@@ -302,16 +307,7 @@ export function PoolExport({
     setBusy(true);
     try {
       const fresh = await session.call((token) => session.api.getPool(token, pool.id));
-      if (
-        fresh.id !== pool.id ||
-        fresh.printed !== pool.printed ||
-        fresh.copies !== pool.copies ||
-        fresh.items.length !== pool.items.length ||
-        fresh.items.some(
-          (item, index) =>
-            item.sscc !== pool.items[index]?.sscc || item.status !== pool.items[index]?.status,
-        )
-      ) {
+      if (!sameRoll(pool, fresh)) {
         setError(new Error("changed"));
         return;
       }
@@ -327,7 +323,7 @@ export function PoolExport({
       title={
         repeat
           ? t("office.pools.repeat") + " · " + repeat.sscc
-          : t("office.pools.export") + " · " + pool.id.slice(0, 8)
+          : t("office.pools.export") + " · " + poolName(pool)
       }
       width={640}
       submitDisabled={!labels.length}
@@ -348,6 +344,14 @@ export function PoolExport({
       <div className="pool-line">
         {!repeat && <span>{t("office.pools.from", { position: from })}</span>}
         <strong>{t("office.pools.labels", { count: labels.length })}</strong>
+        <Button
+          type="button"
+          variant="secondary"
+          disabled={busy || !labels.length}
+          onClick={onPrint}
+        >
+          {t("office.pools.print")}
+        </Button>
       </div>
       {format === "pdf" ? (
         labels[0] && <LabelSample label={labels[0]} />
@@ -358,11 +362,11 @@ export function PoolExport({
               ? "print_order · batch_id · kit_no · kind · copy_no · sscc18 · ai00_sscc"
               : "print_order · batch_id · sscc18 · ai00_sscc"}
           </span>
-          <span>batch_id · {pool.id}</span>
           {labels.slice(0, 4).map((p) => (
             <span key={p.position}>
               {[
                 p.position,
+                poolName(pool),
                 ...(p.withPallets ? [p.kit, p.kind, p.copy] : []),
                 p.sscc,
                 "00" + p.sscc,

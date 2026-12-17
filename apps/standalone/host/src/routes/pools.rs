@@ -309,8 +309,9 @@ pub async fn issue(
     .await?;
     sqlx::query(
         "INSERT INTO sscc_pools(id,request_id,payload,created_at,counterparty_id,shift_id,
-          issuer_prefix,box_extension,pallet_extension,boxes,pallets,copies)
- VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+          issuer_prefix,box_extension,pallet_extension,boxes,pallets,copies,pool_seq)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,(SELECT coalesce(max(pool_seq),0)+1 FROM sscc_pools
+   WHERE substr(created_at,1,4)=substr(?,1,4)))",
     )
     .bind(&id)
     .bind(&r.request_id)
@@ -324,6 +325,7 @@ pub async fn issue(
     .bind(r.boxes)
     .bind(r.pallets)
     .bind(r.copies)
+    .bind(&at)
     .execute(&mut *tx)
     .await
     .map_err(E::internal)?;
@@ -381,6 +383,7 @@ struct Pool {
     free_pallets: u32,
     used: u32,
     id: String,
+    number: String,
     created_at: String,
     shift_id: Option<String>,
     counterparty_id: Option<String>,
@@ -433,12 +436,15 @@ pub async fn list(State(app): State<AppState>, _ctx: OfficeContext) -> Response 
         name: String,
         kind: String,
         line_id: Option<String>,
+        line_name: Option<String>,
     }
     let devices = if _ctx.require_shift_planning().is_ok() {
         _ctx.require_shift_planning_in(&mut tx).await?;
         sqlx::query_as::<_, Target>(
-            "SELECT id,name,kind,line_id FROM devices
-          WHERE revoked_at IS NULL AND kind IN ('station','handheld') ORDER BY name,id",
+            "SELECT d.id,d.name,d.kind,d.line_id,l.name AS line_name FROM devices d
+          LEFT JOIN lines l ON l.id=d.line_id
+          WHERE d.revoked_at IS NULL AND d.kind IN ('station','handheld')
+          ORDER BY d.name,l.name,d.paired_at,d.id",
         )
         .fetch_all(&mut *tx)
         .await
@@ -446,11 +452,12 @@ pub async fn list(State(app): State<AppState>, _ctx: OfficeContext) -> Response 
     } else {
         Vec::new()
     };
-    let pools =
-        sqlx::query_as::<_, Pool>("SELECT * FROM sscc_pool_summary ORDER BY created_at DESC,id")
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(E::internal)?;
+    let pools = sqlx::query_as::<_, Pool>(
+        "SELECT * FROM sscc_pool_summary ORDER BY created_at DESC,pool_seq DESC",
+    )
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(E::internal)?;
     Ok(Json(json!({"pools":pools,"devices":devices})))
 }
 pub async fn detail(

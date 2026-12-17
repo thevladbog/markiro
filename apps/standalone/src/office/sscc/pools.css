@@ -63,3 +63,30 @@
   font: var(--text-caption);
   font-family: var(--font-mono);
 }
+
+.pool-print-preview {
+  display: block;
+  width: min(100%, 290px);
+  max-height: 220px;
+  object-fit: contain;
+  margin: auto;
+  image-rendering: pixelated;
+}
+
+/* Keep the dialog actions visible while a tall roll preview scrolls. */
+.mk-modal__body:has(.pool-fields, .pool-options, .pool-label) {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+@media (max-height: 760px) {
+  .mk-modal__body:has(.pool-fields) {
+    --mk-modal-body-padding: var(--sp-3) var(--sp-5);
+  }
+  .standalone-form:has(.pool-fields) {
+    gap: var(--sp-2);
+  }
+  .pool-print-preview {
+    max-height: clamp(144px, calc(90vh - 430px), 200px);
+  }
+}
