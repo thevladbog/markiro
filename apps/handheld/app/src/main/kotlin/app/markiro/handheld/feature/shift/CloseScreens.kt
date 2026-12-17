@@ -77,7 +77,7 @@ fun CloseScreen(step: CloseStep, cb: CloseCallbacks) {
                     Icons.Outlined.Factory,
                     stringResource(if (step.preview.shared) R.string.close_part_confirm_title else R.string.close_confirm_title),
                     text,
-                    primary = if (step.preview.pendingSetDraft) null else StateAction(stringResource(R.string.close_action), cb.onConfirm),
+                    primary = if (step.preview.pendingSetDraft || step.preview.pendingPoolDraft) null else StateAction(stringResource(R.string.close_action), cb.onConfirm),
                     secondary = StateAction(stringResource(R.string.common_cancel), cb.onCancel),
                 )
             }
@@ -166,6 +166,7 @@ private fun SummaryRow(label: String, value: String) {
 private fun confirmText(p: ShiftCloser.Preview): String {
     val others = p.othersOpen
     return when {
+        p.pendingPoolDraft -> stringResource(R.string.pool_finish_before_close)
         p.pendingSetDraft -> stringResource(R.string.set_finish_before_close)
         p.assembly -> stringResource(R.string.set_close_confirm, p.accepted)
         !p.shared -> stringResource(R.string.close_confirm_text, p.accepted, p.errors, p.duplicates)

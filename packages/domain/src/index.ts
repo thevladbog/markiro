@@ -603,3 +603,11 @@ export type {
 
 export { buildGismtTransportAggregation } from "./gismt-aggregation.js";
 export { buildMarkingLabel20 } from "./labels/marking.js";
+
+export {
+  rollFile,
+  rollPositions,
+  rollPages,
+  type RollItem,
+  type RollPosition,
+} from "./sscc-roll.js";

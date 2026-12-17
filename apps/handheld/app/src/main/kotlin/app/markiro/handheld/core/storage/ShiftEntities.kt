@@ -61,6 +61,8 @@ data class ShiftEntity(
     val allowPreviouslyAcceptedCodes: Boolean = false,
     val setItemsJson: String? = null,
     val lotNumber: String? = null,
+    @androidx.room.Embedded(prefix = "ssccPool_")
+    val ssccPool: app.markiro.handheld.core.network.host.SsccPoolDto? = null,
 )
 
 /** Accepted codes on this device, keyed by the KM hash device-wide (a code is one physical item). */

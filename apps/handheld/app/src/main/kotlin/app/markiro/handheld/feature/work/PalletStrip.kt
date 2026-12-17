@@ -22,11 +22,11 @@ import app.markiro.handheld.core.design.MarkiroTheme
  * the grid itself degrades to one past `GRID_MAX_CAPACITY`.
  */
 @Composable
-fun PalletStrip(boxCount: Int, capacity: Int, modifier: Modifier = Modifier) {
+fun PalletStrip(boxCount: Int, capacity: Int, modifier: Modifier = Modifier, sscc: String? = null) {
     val c = MarkiroTheme.colors
     val t = MarkiroTheme.type
     Text(
-        stringResource(R.string.pallet_strip, boxCount, capacity),
+        stringResource(R.string.pallet_strip, boxCount, capacity) + sscc?.let { " · …${it.takeLast(6)}" }.orEmpty(),
         style = t.strong.copy(fontSize = 16.sp),
         color = c.fg2,
         textAlign = TextAlign.Center,

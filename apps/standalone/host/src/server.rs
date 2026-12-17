@@ -249,6 +249,9 @@ pub const RESTORE_RETRY_AFTER_SECS: u64 = 60;
 /// displacements, never wrong ones.
 fn held_by_a_restore(path: &str) -> bool {
     path == "/v1/device/facts"
+        || path == "/v1/device/sscc/claim"
+        || path.starts_with("/v1/device/sscc/stock/")
+        || path.starts_with("/v1/office/sscc/pools")
         // Its records lean on boxes and blocks a copy may lack (plan ТСД-Х).
         || path == "/v1/device/pallet-events"
         || path.starts_with("/v1/device/disaggregation/")
@@ -459,6 +462,23 @@ fn protected_routes() -> Router<AppState> {
         .route(
             "/v1/office/sscc/extensions",
             put(crate::routes::sscc::put_extensions),
+        )
+        .route("/v1/device/sscc/claim", post(crate::routes::pools::claim))
+        .route(
+            "/v1/device/sscc/stock/{id}",
+            get(crate::routes::pools::stock),
+        )
+        .route(
+            "/v1/office/sscc/pools",
+            post(crate::routes::pools::issue).get(crate::routes::pools::list),
+        )
+        .route(
+            "/v1/office/sscc/pools/{id}",
+            get(crate::routes::pools::detail),
+        )
+        .route(
+            "/v1/office/sscc/pools/{id}",
+            post(crate::routes::pools::action),
         )
         .route("/v1/office/sscc", get(crate::routes::sscc::get_sscc))
         .route(

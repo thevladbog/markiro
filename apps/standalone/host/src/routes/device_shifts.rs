@@ -37,7 +37,7 @@ use crate::validate;
 /// the snapshot's once the shift is open, the records' before.
 const SELECT: &str =
     "SELECT s.id, s.number_month_key, s.number_seq, s.number_origin AS created_from, s.status, \
-     s.mode, s.pallets_enabled, s.line_id, s.product_id, \
+     s.mode, s.sscc_pool, s.pallets_enabled, s.line_id, s.product_id, \
      COALESCE(json_extract(s.snapshot, '$.product.name'), p.name) AS product_name, \
      COALESCE(json_extract(s.snapshot, '$.product.gtin14'), p.gtin14) AS product_gtin14, \
      CASE WHEN s.snapshot IS NULL THEN c.name \
@@ -61,6 +61,7 @@ struct ShiftRow {
     created_from: String,
     status: String,
     mode: String,
+    sscc_pool: Option<String>,
     pallets_enabled: bool,
     line_id: String,
     product_id: String,
@@ -94,6 +95,7 @@ fn record(row: ShiftRow) -> Result<DeviceShift, ApiError> {
         id: row.id,
         status,
         mode: row.mode.parse().map_err(ApiError::internal)?,
+        sscc_pool: super::pools::decode(row.sscc_pool.as_deref())?,
         pallets_enabled: row.pallets_enabled,
         created_from: created_from.device_category(),
         line_id: row.line_id,
@@ -455,6 +457,7 @@ pub async fn create_device_shift(
         rev,
     )
     .await?;
+    super::pools::configure(&mut tx, &id, create.sscc_pool.as_ref()).await?;
     let created = read(&mut tx, &id)
         .await?
         .ok_or_else(|| ApiError::internal("shift vanished"))?;
@@ -464,6 +467,9 @@ pub async fn create_device_shift(
         "lineId": created.line_id,
         "productionDate": created.production_date,
     });
+    if let Some(policy) = &created.sscc_pool {
+        details["ssccPool"] = json!(policy);
+    }
     if let Some(lot_number) = &created.lot_number {
         details["lotNumber"] = json!(lot_number);
     }
@@ -590,6 +596,7 @@ fn require_snapshot_support(
 /// A shift as an entry reads it, with its line's limit (plan 2b).
 #[derive(sqlx::FromRow)]
 struct EntryRow {
+    sscc_pool: Option<String>,
     is_set: bool,
     status: String,
     mode: String,
@@ -651,7 +658,7 @@ pub async fn enter_shift(
         )
         .await?;
     let shift: Option<EntryRow> = sqlx::query_as(
-        "SELECT s.status, s.mode, s.line_id, s.product_id, s.box_template_id, \
+        "SELECT s.sscc_pool, s.status, s.mode, s.line_id, s.product_id, s.box_template_id, \
          s.pallet_template_id, s.pallet_sheet_template_id, s.validation_print_mode, \
          s.validation_print_verification, s.validation_print_template_id, s.counterparty_id, \
          s.snapshot, s.lot_number, s.number_month_key, s.number_seq, s.number_origin AS created_from, l.max_stations, \
@@ -719,6 +726,9 @@ pub async fn enter_shift(
     };
     let mode = shift.mode.parse().map_err(ApiError::internal)?;
     if shift.is_set && protocol < SET_ASSEMBLY_PROTOCOL_VERSION {
+        return Err(station_update());
+    }
+    if shift.sscc_pool.is_some() && !enter.supports.iter().any(|s| s == "sscc_pool") {
         return Err(station_update());
     }
     require_supports(
@@ -813,6 +823,7 @@ pub async fn enter_shift(
                 duplicate,
             )
             .await?;
+            snapshot.sscc_pool = super::pools::decode(shift.sscc_pool.as_deref())?;
             snapshot.lot_number = shift.lot_number;
             require_snapshot_support(
                 &snapshot,
@@ -1090,6 +1101,7 @@ pub async fn shift_create_options(
         "lineId": line_id, "lineName": line_name, "timeZone": org.0,
         "boxDefault": org.1, "palletDefault": org.2,
         "palletsAllowed": license.evaluation.features.pallets,
+        "ssccPoolsAllowed":true,
         "creationAllowed": license.evaluation.opens_new_shifts && license.evaluation.features.handheld,
         "products": products, "templates": templates,
     });

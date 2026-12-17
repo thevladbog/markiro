@@ -128,14 +128,16 @@ class HostPalletEvents(
         fun bad(reason: String) = quarantined(id, KIND_CLOSED, CLOSED, p.palletId, reason)
         val sscc = checkNotNull(p.sscc)
         if (!Iso.isDeviceInstant(p.openedAt) || !Iso.isDeviceInstant(closedAt)) return bad(BAD_DEVICE_TIME)
-        val range = db.ssccPoolDao().allWithBlockId().firstOrNull { r ->
+        val claim = PreprintedLabels.used(db, sscc)?.block
+        val range = if (claim != null) null else db.ssccPoolDao().allWithBlockId().firstOrNull { r ->
             r.extensionDigit == sscc.firstOrNull()?.digitToIntOrNull() && Sscc.serialOf(sscc, r.issuerPrefix)?.let { it in r.fromSerial..r.toSerial } == true
-        } ?: return bad("block_unknown")
-        val serial = checkNotNull(Sscc.serialOf(sscc, range.issuerPrefix))
+        }
+        val serial = claim?.fromSerial ?: range?.let { Sscc.serialOf(sscc, it.issuerPrefix) } ?: return bad("block_unknown")
+        val blockId = claim?.id ?: range?.blockId ?: return bad("block_unknown")
         val data = buildJsonObject {
             put("palletId", p.palletId)
             put("sscc", sscc)
-            put("blockId", checkNotNull(range.blockId))
+            put("blockId", blockId)
             put("serial", serial)
             put("openedAt", p.openedAt)
             put("closedAt", closedAt)

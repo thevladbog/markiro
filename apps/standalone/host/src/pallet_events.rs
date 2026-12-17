@@ -631,6 +631,25 @@ async fn closed(
             Err(Reject::new(receipt_codes::PALLET_ALREADY_CLOSED).into())
         };
     }
+    // Every box must have the issuer printed on the label. For a customer
+    // without their own numbering, use the site's numbering (NULL).
+    let wrong_owner: bool = sqlx::query_scalar(
+        "SELECT EXISTS(
+          SELECT 1 FROM sscc_pool_items i JOIN sscc_pools p ON i.pool_id=p.id
+          JOIN warehouse_pallet_boxes w ON w.pallet_id=?2
+          JOIN boxes b ON b.sscc=w.box_sscc JOIN shifts s ON s.id=b.shift_id
+          LEFT JOIN counterparty_sscc c ON c.counterparty_id=s.counterparty_id
+          WHERE i.block_id=?1 AND w.removed_at IS NULL AND b.disassembled_at IS NULL
+          AND p.counterparty_id IS NOT c.counterparty_id)",
+    )
+    .bind(&data.block_id)
+    .bind(&data.pallet_id)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(ApiError::internal)?;
+    if wrong_owner {
+        return Err(Reject::new(receipt_codes::SSCC_NOT_ISSUED).into());
+    }
     let serial = validate_close_serial(
         conn,
         context.device_id,
@@ -702,10 +721,10 @@ pub(crate) async fn validate_close_serial(
     let issued: Option<(String, u8)> = sqlx::query_as(
         "SELECT b.issuer_prefix, b.extension FROM sscc_blocks b \
          JOIN sscc_counters c USING (issuer_prefix, extension) \
-         WHERE b.id = ? AND b.device_id = ? AND (c.pallet_used = 1 OR b.recovered_role_unknown = 1)",
+         WHERE b.id = ? AND b.device_id = ? AND NOT EXISTS (SELECT 1 FROM sscc_pool_items i WHERE i.block_id=b.id AND (i.sscc<>? OR i.kind<>\'pallet\' OR i.claim_shift IS NOT NULL)) AND (c.pallet_used = 1 OR b.recovered_role_unknown = 1)",
     )
     .bind(block_id)
-    .bind(device_id)
+    .bind(device_id).bind(sscc)
     .fetch_optional(&mut *conn)
     .await
     .map_err(ApiError::internal)?;

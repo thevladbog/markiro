@@ -924,6 +924,7 @@ pub async fn snapshot(
         });
     let customer = crate::routes::sscc::customer_issuer(conn, counterparty_id).await?;
     Ok(ShiftSnapshot {
+        sscc_pool: None,
         sscc_extensions: if demo {
             None
         } else {
@@ -978,6 +979,7 @@ mod tests {
 
     fn snapshot(filler: usize) -> ShiftSnapshot {
         ShiftSnapshot {
+            sscc_pool: None,
             sscc_extensions: None,
             lot_number: None,
             product: ShiftSnapshotProduct {

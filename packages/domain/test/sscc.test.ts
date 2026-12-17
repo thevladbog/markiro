@@ -73,6 +73,15 @@ describe("ssccSerialCapacity", () => {
 
 describe("parseScannedSscc", () => {
   const sscc = "346006820000000014";
+  it.each(["246012340000000400", "246012340000001032"])(
+    "reads a GS1-128 roll label when ZXing reports its checksum as a final GS",
+    (value) => {
+      expect(parseScannedSscc("]C100" + value + "\u001d")).toBe(value);
+      expect(parseScannedSscc("]C100" + value + "\u001d\u001d")).toBeNull();
+      expect(parseScannedSscc("]C100" + value + "\u001d21other")).toBeNull();
+      expect(parseScannedSscc("]C100" + value.slice(0, -1) + "7\u001d")).toBeNull();
+    },
+  );
 
   it.each([
     [sscc, sscc],

@@ -132,7 +132,11 @@ function OrgProfileForm({ profile, onSaved, onSubmitStart, onReload }: OrgProfil
     try {
       saved = await update.mutateAsync(values);
     } catch (error) {
-      const outcome = writeFailure(error, { ...ORG_HOST_FIELDS, useLotNumbers: "useLotNumbers" });
+      const outcome = writeFailure(
+        error,
+        { ...ORG_HOST_FIELDS, useLotNumbers: "useLotNumbers" },
+        { sscc_pool: { field: "gln", message: "office.pools.prefixLocked" } },
+      );
       if (outcome.kind === "field") {
         setError(outcome.field, { type: "server", message: outcome.message });
       } else {

@@ -101,6 +101,7 @@ class HostRecordFreezer(
     }
 
     private suspend fun issued(shiftId: String, sscc: String): Triple<Long, String, String>? {
+        PreprintedLabels.used(db, sscc)?.block?.let { return Triple(it.fromSerial, it.id, it.issuerPrefix) }
         val prefix = db.shiftDao().get(shiftId)?.ssccIssuerPrefix ?: return null
         val serial = Sscc.serialOf(sscc, prefix) ?: return null
         val blockId = db.ssccPoolDao().rangeOf(prefix, sscc.first().digitToInt(), serial)?.blockId ?: return null

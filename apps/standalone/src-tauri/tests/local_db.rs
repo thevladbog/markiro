@@ -118,6 +118,8 @@ async fn opening_creates_the_reference_tables_in_wal_mode_and_keeps_data() {
             "floor_exceptions",
             "floor_pallet_exceptions",
             "floor_pallets",
+            "floor_pool_early",
+            "floor_pool_labels",
             "floor_print_jobs",
             "floor_restore_epochs",
             "floor_scans",
@@ -127,6 +129,7 @@ async fn opening_creates_the_reference_tables_in_wal_mode_and_keeps_data() {
             "floor_sign_in_failures",
             "floor_sscc_blocks",
             "floor_unit_labels",
+            "floor_warehouse_roll",
             "installation_dataset_epochs",
             "outbox",
             "pallet_assembly_members",
@@ -1042,6 +1045,7 @@ fn without_0016(rows: Vec<Value>, before: &[Value]) -> Vec<Value> {
         .filter(|row| row["tbl_name"] != "installation_dataset_epochs")
         .filter(|row| row["tbl_name"] != "floor_shift_participation")
         .filter(|row| row["tbl_name"] != "floor_set_marks")
+        .filter(|row| !matches!(row["tbl_name"].as_str(),Some("floor_pool_early"|"floor_pool_labels"|"floor_warehouse_roll")))
         .filter(|row| row["name"] != "floor_pallets_digit_insert" && row["name"] != "floor_pallets_digit_update")
         .map(|mut row| {
             // Undo only the four DDL differences introduced by 0027 for this
@@ -2044,12 +2048,15 @@ async fn every_table_has_a_forget_class() {
             "floor_exceptions",
             "floor_pallet_exceptions",
             "floor_pallets",
+            "floor_pool_early",
+            "floor_pool_labels",
             "floor_print_jobs",
             "floor_scans",
             "floor_set_marks",
             "floor_shifts",
             "floor_sscc_blocks",
             "floor_unit_labels",
+            "floor_warehouse_roll",
             "outbox",
             "pallet_assembly_members",
             "pallet_assembly_outbox",
@@ -2155,6 +2162,18 @@ async fn clearing_the_copies_empties_the_disposable_tables_and_nothing_else() {
     // one setting of the workstation (`0007`).
     db.transaction(device_records()).await.unwrap();
     db.transaction(vec![
+        statement(
+            "INSERT INTO floor_pool_early(host_id,device_id,shift_id,kind,quantity) VALUES(?,?,'shift-1','box',1)",
+            json!([HOST, DEVICE]),
+        ),
+        statement(
+            "INSERT INTO floor_pool_labels(host_id,device_id,shift_id,kind,sscc,state) VALUES(?,?,'shift-1','box','046006820000015017','pending')",
+            json!([HOST, DEVICE]),
+        ),
+        statement(
+            "INSERT INTO floor_warehouse_roll(host_id,device_id,mode) VALUES(?,?,'last')",
+            json!([HOST, DEVICE]),
+        ),
         statement(
             "INSERT INTO floor_set_marks (host_id, device_id, shift_id, code_hash, assembly_id, is_set) \
              VALUES (?, ?, 'shift-1', ?, 'assembly-1', 1)",
@@ -3099,7 +3118,7 @@ async fn the_floors_repeating_reads_search_an_index() {
         .await
         .unwrap();
     // (the read, the index its plan must name)
-    let reads: [(&str, &str); 110] = [
+    let reads: [(&str, &str); 112] = [
         (
             "SELECT id, kind, payload FROM outbox WHERE host_id = ? AND device_id = ? \
              AND acked_at IS NULL ORDER BY seq LIMIT ?",
@@ -3423,6 +3442,14 @@ async fn the_floors_repeating_reads_search_an_index() {
         (
             "DELETE FROM floor_boxes WHERE host_id = ? AND device_id = ? AND shift_id = ?",
             "floor_boxes_shift (host_id=? AND device_id=? AND shift_id=?",
+        ),
+        (
+            "DELETE FROM floor_pool_early WHERE host_id = ? AND device_id = ? AND shift_id = ?",
+            "sqlite_autoindex_floor_pool_early_1 (host_id=? AND device_id=? AND shift_id=?",
+        ),
+        (
+            "DELETE FROM floor_pool_labels WHERE host_id = ? AND device_id = ? AND shift_id = ?",
+            "sqlite_autoindex_floor_pool_labels_2 (host_id=? AND device_id=? AND shift_id=?",
         ),
         (
             "DELETE FROM floor_set_marks WHERE host_id = ? AND device_id = ? AND shift_id = ?",

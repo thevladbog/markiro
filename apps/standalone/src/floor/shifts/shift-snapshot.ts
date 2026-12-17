@@ -21,6 +21,7 @@ export interface CheckedSnapshot {
   product: ShiftSnapshot["product"];
   boxTemplate: SnapshotTemplate;
   issuerPrefix: string;
+  ssccPool?: ShiftSnapshot["ssccPool"];
   ssccExtensions?: ShiftSnapshot["ssccExtensions"];
   counterpartyName: string | null;
   lotNumber?: string;
@@ -168,6 +169,7 @@ export function checkShiftSnapshot(raw: unknown, palletsEnabled = false): Snapsh
       product,
       boxTemplate: box,
       issuerPrefix,
+      ...(parsed.data.ssccPool ? { ssccPool: parsed.data.ssccPool } : {}),
       ...(parsed.data.ssccExtensions ? { ssccExtensions: parsed.data.ssccExtensions } : {}),
       counterpartyName,
       ...(parsed.data.lotNumber == null ? {} : { lotNumber: parsed.data.lotNumber }),

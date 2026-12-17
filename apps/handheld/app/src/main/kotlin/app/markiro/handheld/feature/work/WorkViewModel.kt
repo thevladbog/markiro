@@ -27,6 +27,11 @@ import app.markiro.handheld.core.duplicate.DuplicateReason
 import app.markiro.handheld.core.duplicate.DuplicateSend
 import app.markiro.handheld.core.duplicate.JobStatus
 import app.markiro.handheld.core.duplicate.Verification
+import app.markiro.handheld.core.host.LabelScan
+import app.markiro.handheld.core.host.PreprintedLabels
+import app.markiro.handheld.core.host.PoolPacking
+import app.markiro.handheld.core.host.PoolProgress
+import app.markiro.handheld.core.host.PoolError
 import app.markiro.handheld.core.km.Verdict
 import app.markiro.handheld.core.km.feedTail
 import app.markiro.handheld.core.network.ReachabilityTracker
@@ -107,7 +112,7 @@ data class LastScan(
 }
 
 /** The open box, as the fill grid needs it. Null outside an aggregation shift. */
-data class BoxUi(val ordinal: Int, val filled: Int, val capacity: Int)
+data class BoxUi(val ordinal: Int, val filled: Int, val capacity: Int, val boxId: String? = null)
 
 /** The closed box a print state is about, carried so no step has to look it up again. */
 data class ClosedBoxUi(val boxId: String, val ordinal: Int, val sscc: String, val itemCount: Int)
@@ -210,6 +215,9 @@ data class WorkUi(
      * counters read «Всего в смене» and «Моя смена».
      */
     val strip: SharedStrip? = null,
+    val pool: PoolProgress? = null,
+    val labelFeed: List<LabelScan> = emptyList(),
+    val boxConfirm: BoxUi? = null,
 )
 
 data class ValidationUi(val pending: Int = 0, val conflicts: Int = 0, val fetchedAt: String? = null)
@@ -253,6 +261,7 @@ class WorkViewModel(
     private val scannerLabel: () -> String = { "" },
     hostReachability: Flow<Boolean?> = kotlinx.coroutines.flow.flowOf(null),
     private val hostSetLookup: suspend (String) -> Boolean = { false },
+    private val packing: PoolPacking? = null,
 ) : ViewModel() {
     @Inject
     constructor(
@@ -277,12 +286,14 @@ class WorkViewModel(
         scannerLabel: app.markiro.handheld.core.scan.ScannerLabel,
         hostLink: app.markiro.handheld.core.host.HostLinkMonitor,
         hostApi: HostApi,
+        packing: PoolPacking,
     ) : this(
         handle, db, recorder, scans, { signaller.play(it) }, sync, session, reachability, team, repository,
         boxes, closer, boxPrinter, duplicates, pallets, closePallet, palletPrinter, exceptions,
         scannerLabel = { scannerLabel() },
         hostReachability = hostLink.state.map { it.reachable },
         hostSetLookup = hostApi::aggregationCodeInSet,
+        packing = packing,
     )
 
     val shiftId: String = checkNotNull(handle["shiftId"])
@@ -301,6 +312,11 @@ class WorkViewModel(
     private val last = MutableStateFlow<LastScan?>(null)
     private val teamState = MutableStateFlow<TeamState?>(null)
     private val palletUi = MutableStateFlow<PalletUi?>(null)
+    private val poolProgress = MutableStateFlow<PoolProgress?>(null)
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val labelFeed = poolProgress.map { it != null }.distinctUntilChanged().flatMapLatest { enabled ->
+        if (enabled && packing != null) packing.observeHistory(shiftId) else flowOf(emptyList())
+    }
     private val boxRefusal = MutableStateFlow<CloseResult?>(null)
 
     /**
@@ -326,10 +342,11 @@ class WorkViewModel(
             open == null -> flow { emit(BoxUi(boxes.closedCount(shiftId) + 1, 0, capacity)) }
             else -> flow {
                 val ordinal = boxes.ordinal(open)
-                emitAll(boxes.observeItemCount(open.boxId).map { BoxUi(ordinal, it, capacity) })
+                emitAll(boxes.observeItemCount(open.boxId).map { BoxUi(ordinal, it, capacity, open.boxId) })
             }
         }
     }
+    private val boxConfirmState = MutableStateFlow<BoxUi?>(null)
     private val palletConfirmState = MutableStateFlow<PalletConfirm?>(null)
 
     private val closing = AtomicBoolean(false)
@@ -373,8 +390,8 @@ class WorkViewModel(
         db.productLabelJobDao().observeOpen(shiftId),
     ) { boxes, pallets, duplicate -> boxes > 0 || pallets > 0 || duplicate != null }
 
-    val planPrompt = combine(_planPending, handlingWork, printStepsIdle, shiftLabelDebt) { reached, working, idle, owed ->
-        reached && !working && idle && !owed
+    val planPrompt = combine(_planPending, handlingWork, printStepsIdle, shiftLabelDebt, poolProgress) { reached, working, idle, owed, pool ->
+        reached && !working && idle && !owed && pool?.pending != true
     }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     /** [lost]: this shift's own codes the host answered `conflict` or `rejected` (`CodeDao.lostForShift`), which `SharedShiftRules` must not count twice. */
@@ -417,6 +434,9 @@ class WorkViewModel(
         participation,
         hostReachability,
         assemblyCounts,
+        poolProgress,
+        labelFeed,
+        boxConfirmState,
     ) { values ->
         val shift = values[0] as ShiftEntity?
         val unitCounters = values[2] as Counters
@@ -451,6 +471,9 @@ class WorkViewModel(
             boxRefusal = values[14] as CloseResult?,
             hostMode = (values[15] as app.markiro.handheld.core.storage.DeviceConfigEntity?)?.backend == "host",
             strip = strip,
+            pool = values[19] as PoolProgress?,
+            labelFeed = values[20] as List<LabelScan>,
+            boxConfirm = values[21] as BoxUi?,
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, WorkUi(null, null, 0, null, 0, 0, 0, emptyList(), SyncState(), false, null))
 
@@ -463,7 +486,20 @@ class WorkViewModel(
         // Same reasoning for the pallet strip beneath it (06d): a shift with
         // pallets enabled shows «0 / N коробов» from entry rather than only
         // after the first box closes into one.
-        viewModelScope.launch(grantDenial.handler) { db.recovery.work(generation) { showCurrentPallet() } }
+        viewModelScope.launch(grantDenial.handler) { db.recovery.work(generation) {
+            val epochs = if (packing == null) flowOf(null) else db.metaDao().observe(PreprintedLabels.RESTORE_EPOCH)
+            epochs.distinctUntilChanged().collect {
+                scanActionMutex.withLock {
+                    val shift = db.shiftDao().get(shiftId)
+                    if (shift?.ssccPool != null) {
+                        boxConfirmState.value = null
+                        palletConfirmState.value = null
+                        poolProgress.value = packing?.progress(shift)
+                    }
+                    showCurrentPallet()
+                }
+            }
+        } }
         // A send the app died inside is unknown, never resumed. Emitting the
         // event is an obligation: the domain accepts only `sent` or
         // `delivery_unknown` out of `sending`, so a job left there across a
@@ -485,6 +521,10 @@ class WorkViewModel(
                 // disassemble a box was ALSO recorded here as «НЕВЕРНЫЙ КОД»,
                 // with an error beep and a bumped error counter.
                 if (!scanning.value) return@collect
+                if (boxConfirmState.value != null) {
+                    signals.play(SignalKind.ERROR)
+                    return@collect
+                }
                 try {
                     onScan(event.raw)
                 } catch (_: app.markiro.handheld.core.grants.GrantDenied) {
@@ -550,6 +590,10 @@ class WorkViewModel(
         val shift = db.shiftDao().get(shiftId) ?: return
         if (shift.productGtin14 == null || shift.status == "closed") return
         if (refuseScanWhileLabelIsOpen()) return
+        if (shift.ssccPool != null) {
+            poolAction(shift, raw = raw)
+            return
+        }
         if (shift.setItemsJson != null) {
             val operator = session.state.value
             val operatorId = operator.operator?.operatorId ?: return
@@ -625,6 +669,55 @@ class WorkViewModel(
         }
     }
 
+    private suspend fun poolAction(
+        shift: ShiftEntity,
+        raw: String? = null,
+        pallet: Boolean = false,
+        confirmed: BoxUi? = null,
+    ) {
+        val operator = session.state.value
+        val id = operator.operator?.operatorId ?: return
+        if (operator.locked || packing == null) return
+        val progress = try {
+            if (raw != null && (palletConfirmState.value != null || boxConfirmState.value != null)) return signals.play(SignalKind.ERROR)
+            val current = poolProgress.value
+            if (current != null && raw != null && current.next != 'M') {
+                poolProgress.value = current.copy(checking = true, error = null)
+            }
+            if (raw != null) packing.scan(shift, raw, id, hostSetLookup.takeIf { state.value.reachable })
+            else packing.early(shift, id, pallet, confirmed?.boxId, confirmed?.filled)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            packing.progress(shift).copy(error = PoolError.UNAVAILABLE)
+        }
+        poolProgress.value = progress
+        if (progress.error == null) {
+            last.value = progress.mark?.toLastScan(raw.orEmpty())
+            showCurrentPallet()
+            if (progress.mark != null || progress.boxClosed || progress.palletClosed) sync.nudge()
+        }
+        signals.play(when {
+            progress.error != null || progress.mark?.blockedBySet == true -> SignalKind.ERROR
+            progress.boxClosed || progress.palletClosed -> SignalKind.BOX_DONE
+            progress.mark != null -> Signaller.forVerdict(progress.mark.verdict)
+            else -> SignalKind.OK
+        })
+    }
+
+    fun refreshPool() {
+        viewModelScope.launch(grantDenial.handler) {
+            db.recovery.work(generation) {
+                val shift = db.shiftDao().get(shiftId) ?: return@work
+                if (shift.ssccPool == null || packing == null) return@work
+                val ok = packing.refresh(shiftId)
+                scanActionMutex.withLock {
+                    poolProgress.value = packing.progress(shift).copy(refreshFailed = !ok)
+                }
+            }
+        }
+    }
+
     private fun refuseScanWhileLabelIsOpen(): Boolean {
         if (!awaitingPrintConfirmation()) return false
         last.value = LastScan(Verdict.OK, BLOCKED_TAIL, null, Iso.format(System.currentTimeMillis()), blockedBy = ScanBlock.PACK_LABEL)
@@ -652,8 +745,26 @@ class WorkViewModel(
         palletUi.value = PalletUi(open?.let { pallets.boxCount(it.palletId) } ?: 0, capacity)
     }
 
-    /** «Закрыть короб досрочно», with the operator having seen the count inside. */
-    fun closeEarly() {
+    fun requestEarlyBoxClose() {
+        val box = state.value.box ?: return
+        val pool = poolProgress.value ?: return
+        if (box.boxId != null && box.filled > 0 && box.filled == pool.items && !pool.checking &&
+            pool.retrySscc == null && pool.rescan == null && !pool.draft.finishBox) boxConfirmState.value = box
+    }
+
+    fun cancelEarlyBoxClose() {
+        boxConfirmState.value = null
+    }
+
+    fun confirmEarlyBoxClose() {
+        val confirmed = boxConfirmState.value ?: return
+        submitEarlyBoxClose(confirmed)
+    }
+
+    fun closeEarly() = submitEarlyBoxClose(null)
+
+    /** Confirm exactly the box and quantity shown. A scan already in flight may have changed both. */
+    private fun submitEarlyBoxClose(confirmed: BoxUi?) {
         // A second tap while the first close is still running would queue a close
         // of the box that first one just opened. `CloseBox` serialises them
         // anyway; this stops the pointless second attempt from being started.
@@ -663,9 +774,12 @@ class WorkViewModel(
                 printAwareWork {
                     if (awaitingPrintConfirmation()) return@printAwareWork
                     val shift = db.shiftDao().get(shiftId) ?: return@printAwareWork
-                    closeAndPrint(shift)
+                    if (shift.ssccPool != null) {
+                        if (confirmed != null && confirmed == boxConfirmState.value) poolAction(shift, confirmed = confirmed)
+                    } else if (confirmed == null) closeAndPrint(shift)
                 }
             } finally {
+                if (confirmed != null) boxConfirmState.compareAndSet(confirmed, null)
                 closing.set(false)
             }
         } }
@@ -782,6 +896,10 @@ class WorkViewModel(
                 printAwareWork {
                     if (awaitingPrintConfirmation()) return@printAwareWork
                     val shift = db.shiftDao().get(shiftId) ?: return@printAwareWork
+                    if (shift.ssccPool != null) {
+                        poolAction(shift, pallet = true)
+                        return@printAwareWork
+                    }
                     when (
                         val result = closePallet.close(
                             shiftId,
@@ -894,7 +1012,7 @@ class WorkViewModel(
         // A pause or new entry may have happened while Room was reading.
         if (!scanning.value || boxTopUpEpoch != epoch || boxSerialTopUp != null) return
         val prefix = shift.ssccIssuerPrefix ?: return
-        if (shift.mode != "aggregation" || shift.status != "active") return
+        if (shift.mode != "aggregation" || shift.status != "active" || shift.ssccPool != null) return
         val controller = repository?.boxSerialTopUp(shiftId, prefix, generation, viewModelScope) ?: return
         boxSerialTopUp = controller
         controller.nudge()

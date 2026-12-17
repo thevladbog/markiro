@@ -20,6 +20,7 @@ pub mod power;
 pub mod printer;
 pub mod scanner;
 pub mod secret_store;
+mod sscc_pdf;
 pub mod tls;
 pub mod update;
 pub mod window_policy;
@@ -441,6 +442,7 @@ pub fn invoke_handler<R: tauri::Runtime>(
         scanner::configure_scanners,
         scanner::get_scanner_connections,
         scanner::close_scanners,
+        office_files::save_sscc_pdf,
         office_files::save_office_files,
         office_files::open_office_folder,
         office_files::open_office_file,

@@ -162,7 +162,12 @@ export function createPalletAssemblyStore(context: PalletAssemblyContext): Palle
     const issuer = row.closed_at === null ? resolveIssuer(boxes) : null;
     const pallet: PalletAssemblyPallet = {
       id: row.id,
-      ...(issuer ? { palletIssuer: issuer } : {}),
+      ...(issuer
+        ? {
+            palletIssuer: issuer,
+            issuerCustomerId: originSchema.parse(JSON.parse(boxes[0]?.origin ?? "null"))[0],
+          }
+        : {}),
       product: productSchema.parse(JSON.parse(row.product)),
       boxes: boxes.map(({ lotNumber, origin: _origin, ...box }) =>
         lotNumber == null ? box : { ...box, lotNumber },
@@ -244,7 +249,7 @@ export function createPalletAssemblyStore(context: PalletAssemblyContext): Palle
         canOpenPallets: registry?.canOpenPallets ?? null,
       };
     },
-    async add(sscc) {
+    async add(sscc, roll) {
       if (!isValidSscc(sscc)) return { kind: "invalid_box_sscc" };
       if (!(await authorized())) return { kind: "forbidden" };
       if (!(await unblocked())) return { kind: "blocked" };
@@ -271,6 +276,15 @@ export function createPalletAssemblyStore(context: PalletAssemblyContext): Palle
       if (box.closedAt === undefined || box.productId === undefined) return { kind: "unknown_box" };
       const [existing] = await openRows();
       const open = existing === undefined ? null : await toPallet(existing);
+      if (roll) {
+        const owner = box.palletIssuer ? box.counterpartyId : null;
+        if (
+          owner === undefined ||
+          (roll.owner !== undefined && roll.owner !== owner) ||
+          (open?.boxes.length && (open.issuerCustomerId ?? null) !== owner)
+        )
+          return { kind: "wrong_issuer" };
+      }
       if (open?.boxes.some((member) => member.sscc === sscc) === true) return { kind: "duplicate" };
       const removedFromDraft =
         open !== null &&
@@ -433,7 +447,7 @@ export function createPalletAssemblyStore(context: PalletAssemblyContext): Palle
         ),
       ]);
     },
-    async close(palletId, issuerPrefix, template, expectedBoxSsccs, extension = 1) {
+    async close(palletId, issuerPrefix, template, expectedBoxSsccs, extension = 1, grant) {
       if (!(await authorized())) return { kind: "forbidden" };
       if (!(await unblocked())) return { kind: "blocked" };
       const [row] = await getRow(palletId);
@@ -449,18 +463,30 @@ export function createPalletAssemblyStore(context: PalletAssemblyContext): Palle
       if (issuer === undefined) return { kind: "registry_required" };
       const prefix = pallet.palletIssuer?.issuerPrefix ?? issuerPrefix;
       const digit = pallet.palletIssuer?.extension ?? extension;
-      const [block] = await local.query(
-        "SELECT block_id, next_serial FROM floor_sscc_blocks WHERE host_id = ? AND device_id = ? " +
-          "AND issuer_prefix = ? AND extension = ? AND next_serial <= to_serial ORDER BY from_serial, block_id LIMIT 1",
-        [...owner, prefix, digit],
-        blockRow,
-      );
+      if (
+        grant &&
+        (grant.kind !== "pallet" ||
+          grant.block.extension !== digit ||
+          grant.block.issuerPrefix !== prefix ||
+          grant.counterpartyId !== (pallet.issuerCustomerId ?? null))
+      )
+        return { kind: "invalid_serial" };
+      const [block] = grant
+        ? [{ block_id: grant.block.id, next_serial: grant.block.fromSerial }]
+        : await local.query(
+            "SELECT block_id, next_serial FROM floor_sscc_blocks WHERE host_id = ? AND device_id = ? " +
+              "AND issuer_prefix = ? AND extension = ? AND next_serial <= to_serial ORDER BY from_serial, block_id LIMIT 1",
+            [...owner, prefix, digit],
+            blockRow,
+          );
       if (block === undefined) return { kind: "no_serials" };
       const serial = block.next_serial;
       const time = at();
       const spend = {
         sql:
-          "UPDATE floor_sscc_blocks SET next_serial = next_serial + 1 WHERE block_id = ? AND next_serial = ? " +
+          (grant
+            ? "UPDATE floor_pool_labels SET state='used' WHERE block_id=? AND state='active' AND shift_id='warehouse' AND payload->'block'->>'fromSerial'=? "
+            : "UPDATE floor_sscc_blocks SET next_serial = next_serial + 1 WHERE block_id = ? AND next_serial = ? ") +
           "AND NOT EXISTS (SELECT 1 FROM json_each(?) e LEFT JOIN pallet_registry_boxes r " +
           "ON r.host_id=? AND r.device_id=? AND r.sscc=e.key WHERE " +
           ORIGIN +
@@ -484,6 +510,7 @@ export function createPalletAssemblyStore(context: PalletAssemblyContext): Palle
         const held = await local.query(SSCC_HELD_SQL, [sscc, sscc, sscc], ownerRow);
         if (held.length > 0) sscc = null;
       }
+      if (grant && sscc !== grant.sscc) return { kind: "invalid_serial" };
       if (sscc === null) {
         const changed = await applyAssemblyChange(local, [bumpOpen(palletId, row.revision), spend]);
         return { kind: changed ? "invalid_serial" : "stale" };
@@ -508,10 +535,18 @@ export function createPalletAssemblyStore(context: PalletAssemblyContext): Palle
         spend,
         {
           sql:
-            "UPDATE pallet_assembly_pallets SET closed_at = ?, sscc = ?, label = ? WHERE id = ? " +
+            "UPDATE pallet_assembly_pallets SET closed_at = ?, sscc = ?, label = ?,print_state=? WHERE id = ? " +
             "AND NOT EXISTS (SELECT 1 FROM floor_pallets WHERE sscc = ?) " +
             "AND NOT EXISTS (SELECT 1 FROM pallet_assembly_pallets WHERE sscc = ?)",
-          values: [time, sscc, JSON.stringify(label), palletId, sscc, sscc],
+          values: [
+            time,
+            sscc,
+            JSON.stringify(label),
+            grant ? "confirmed" : "pending",
+            palletId,
+            sscc,
+            sscc,
+          ],
           expectedChanges: 1,
         },
         assemblyEvent(pairing, operatorId, newId(), palletId, "warehouse_pallet_closed", time, {

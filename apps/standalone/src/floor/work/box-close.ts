@@ -1,3 +1,4 @@
+import { poolSerial, consumeGrant, clearEarly } from "./pool.js";
 import { boxMembershipDigestV1, buildSscc, DomainError } from "@markiro/domain";
 import { z } from "zod";
 
@@ -197,13 +198,20 @@ export async function closeOpenBox(
     codeRow,
   );
   const digit = shift.snapshot.ssccExtensions?.box ?? BOX_EXTENSION;
-  const [block] = await local.query(
-    "SELECT block_id, next_serial FROM floor_sscc_blocks WHERE host_id = ? AND device_id = ? " +
-      "AND issuer_prefix = ? AND extension = ? AND next_serial <= to_serial " +
-      "ORDER BY from_serial, block_id LIMIT 1",
-    [pairing.hostId, pairing.deviceId, shift.snapshot.issuerPrefix, digit],
-    blockRow,
-  );
+  const [block] = shift.snapshot.ssccPool
+    ? [
+        await poolSerial(
+          { local: context.local, pairing: context.pairing, shiftId: context.shift.copy.id },
+          "box",
+        ),
+      ]
+    : await local.query(
+        "SELECT block_id, next_serial FROM floor_sscc_blocks WHERE host_id = ? AND device_id = ? " +
+          "AND issuer_prefix = ? AND extension = ? AND next_serial <= to_serial " +
+          "ORDER BY from_serial, block_id LIMIT 1",
+        [pairing.hostId, pairing.deviceId, shift.snapshot.issuerPrefix, digit],
+        blockRow,
+      );
   if (block === undefined) return { kind: "no_serials" };
   let sscc: string;
   try {
@@ -251,7 +259,15 @@ export async function closeOpenBox(
     },
   );
   const written = await commit(context, [
-    spendSerial(closing.blockId, closing.serial),
+    ...(shift.snapshot.ssccPool
+      ? [
+          consumeGrant(closing.blockId),
+          clearEarly(
+            { local: context.local, pairing: context.pairing, shiftId: context.shift.copy.id },
+            "box",
+          ),
+        ]
+      : [spendSerial(closing.blockId, closing.serial)]),
     {
       sql:
         "UPDATE floor_boxes SET closed_at = ?, sscc = ?, block_id = ?, serial = ?, closed_by = ? " +

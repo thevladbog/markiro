@@ -115,6 +115,7 @@ import {
   type CloudBoxCard,
   type CloudPalletRows,
 } from "./cloud-history-read.js";
+import { poolApi } from "./pools.js";
 import type { HostClient } from "./client.js";
 import {
   deviceUpdateOfferSchema,
@@ -398,7 +399,7 @@ export function cloudShiftsPath(query: CloudShiftQuery = {}): string {
     if (value !== undefined && value !== "") params.set(key, String(value));
   return `/v1/office/cloud-shifts${params.size === 0 ? "" : `?${params}`}`;
 }
-export interface HostApi {
+export interface HostApi extends ReturnType<typeof poolApi> {
   /** Minimal licensed branding for a paired station/office PC, without an office session. */
   getLoginBranding: () => Promise<OrgLogoState>;
   bootstrap: (request: BootstrapRequest) => Promise<BootstrapResponse>;
@@ -963,6 +964,7 @@ function shiftAggregationPath(id: string, environment: ChzEnvironment, level: Ch
 
 export function createHostApi(client: HostClient): HostApi {
   return {
+    ...poolApi(client),
     getLoginBranding: () =>
       client.request("GET", "/v1/device/login-branding", { schema: orgLogoStateSchema }),
     bootstrap: (request) =>

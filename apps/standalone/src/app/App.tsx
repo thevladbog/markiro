@@ -1153,6 +1153,7 @@ function AppScreens({
                 enter={hostApi.enterShift}
                 create={hostApi.createDeviceShift}
                 checkCode={hostApi.checkCode}
+                poolApi={hostApi}
                 requestBlock={hostApi.requestSsccBlock}
                 warehouseLookup={hostApi.warehouseLookup}
                 getBoxRegistry={hostApi.getBoxRegistry}

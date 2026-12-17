@@ -2,6 +2,12 @@ package app.markiro.handheld.feature.pallets
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import app.markiro.handheld.core.host.WarehouseDraft
+import app.markiro.handheld.core.host.WarehouseOrder
+import app.markiro.handheld.core.host.WarehouseProgress
+import org.junit.Assert.assertEquals
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -24,6 +30,21 @@ class PalletsScreenTest {
 
     private fun render(closedPalletCount: Int, cb: PalletsCallbacks = PalletsCallbacks()) {
         compose.setContent { MarkiroTheme { PalletsRoute(PalletsUi(closedPalletCount = closedPalletCount), cb) } }
+    }
+
+    @Test
+    @org.robolectric.annotation.Config(qualifiers = "ru-w320dp-h520dp-mdpi")
+    fun preprintedOrderOffersBothWarehouseSequencesAndOrdinaryPrinting() {
+        var chosen: WarehouseOrder? = null
+        val pool = WarehouseProgress(WarehouseDraft(WarehouseOrder.PALLET_FIRST), 10)
+        compose.setContent {
+            MarkiroTheme { PalletsRoute(PalletsUi(pool = pool), PalletsCallbacks(onOrder = { chosen = it })) }
+        }
+        compose.onNodeWithText("Сканируйте SSCC палеты").assertIsDisplayed()
+        compose.onAllNodes(androidx.compose.ui.test.hasText("Палета → Короба"))[0].performClick()
+        compose.onNodeWithText("Печать при закрытии").assertIsDisplayed()
+        compose.onNodeWithText("Короба → Палета").performClick()
+        assertEquals(WarehouseOrder.BOXES_FIRST, chosen)
     }
 
     @Test

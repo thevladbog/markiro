@@ -75,7 +75,7 @@ class CloseViewModel @Inject constructor(
 
     fun confirm() {
         val preview = (_step.value as? CloseStep.Confirm)?.preview ?: return
-        if (preview.pendingSetDraft) return
+        if (preview.pendingSetDraft || preview.pendingPoolDraft) return
         if (preview.reasonRequired) _step.value = CloseStep.Reason(preview, null) else finish(preview, null)
     }
 
@@ -98,6 +98,10 @@ class CloseViewModel @Inject constructor(
             catch (_: app.markiro.handheld.core.grants.GrantDenied) {
                 _step.value=CloseStep.Confirm(preview)
                 grantDenial.show()
+                return@launch
+            }
+            catch (_: PendingPoolDraft) {
+                _step.value = CloseStep.Confirm(preview.copy(pendingPoolDraft = true))
                 return@launch
             }
             catch (_: PendingSetDraft) {

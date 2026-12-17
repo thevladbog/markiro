@@ -33,7 +33,7 @@ async fn read(
 ) -> Result<Option<SsccBlock>, ApiError> {
     let row: Option<(String, String, i64, i64, i64)> = sqlx::query_as(
         "SELECT id, issuer_prefix, extension, from_serial, to_serial FROM sscc_blocks \
-         WHERE device_id = ? AND request_id = ?",
+         WHERE device_id = ? AND request_id = ? AND NOT EXISTS(SELECT 1 FROM sscc_pool_items WHERE block_id=sscc_blocks.id)",
     )
     .bind(device_id)
     .bind(request_id)
@@ -152,6 +152,20 @@ pub async fn issue_block(
         // Nothing to write: the transaction rolls back when dropped.
         return Ok(Json(block));
     }
+    let used: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sscc_blocks WHERE device_id=? AND request_id=?)",
+    )
+    .bind(&device.id)
+    .bind(&request.request_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(ApiError::internal)?;
+    if used {
+        return Err(ApiError::validation(
+            "requestId",
+            "request id already used for a label",
+        ));
+    }
     crate::cloud_history::require_ready(&mut tx).await?;
     // A prefix can be shared, but a given digit always has an unambiguous role.
     // Replays above still return the originally issued range after reassignment.
@@ -207,15 +221,28 @@ pub async fn issue_block(
             "unassigned SSCC extension",
         ));
     };
-    let next: Option<i64> = sqlx::query_scalar(
-        "SELECT next_serial FROM sscc_counters WHERE issuer_prefix = ? AND extension = ?",
+    // A restore margin cannot cover arbitrarily many rolls issued after the copy.
+    // Wait for the administrator to reconcile uncertain ranges. A replay above
+    // issues nothing, and counters with complete history remain available.
+    let counter: Option<(i64, Option<String>)> = sqlx::query_as(
+        "SELECT next_serial, CASE WHEN history_incomplete=1 THEN facts_held_since END
+         FROM sscc_counters CROSS JOIN site WHERE site.id=1 AND issuer_prefix=? AND extension=?",
     )
     .bind(&request.issuer_prefix)
     .bind(i64::from(request.extension))
     .fetch_optional(&mut *tx)
     .await
     .map_err(ApiError::internal)?;
-    let next = next.ok_or_else(|| ApiError::validation("issuerPrefix", "no such SSCC counter"))?;
+    let (next, held) =
+        counter.ok_or_else(|| ApiError::validation("issuerPrefix", "no such SSCC counter"))?;
+    if let Some(since) = held {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            codes::RESTORE_PENDING,
+            "the office must reconcile missing SSCC ranges before issuing new blocks",
+        )
+        .with_details(json!({"since": since})));
+    }
     let next = u64::try_from(next).map_err(ApiError::internal)?;
     let size: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT {size_column} FROM site WHERE id = 1"

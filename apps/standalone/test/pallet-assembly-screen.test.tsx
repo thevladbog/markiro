@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { buildPalletLabelTemplates } from "@markiro/domain";
+import { buildPalletLabelTemplates, buildSscc } from "@markiro/domain";
 import { ThemeProvider } from "@markiro/ui";
 import { expect, it, vi } from "vitest";
 
@@ -104,6 +104,64 @@ async function station(capacity: number | null = null, sent = false) {
     });
   return { db, store, local, hardware, scanner, show, scan, press };
 }
+
+it.each(["first", "last"])(
+  "keeps the original warehouse request through a lost %s label response and restart",
+  async (mode) => {
+    const at = await station(1);
+    at.db
+      .prepare("INSERT INTO floor_warehouse_roll(host_id,device_id,mode) VALUES(?,?,?)")
+      .run(PAIRING.hostId, PAIRING.deviceId, mode);
+    const label = buildSscc(1, "460068200", 100);
+    const claimLabel = vi
+      .fn(async () => ({
+        sscc: label,
+        kind: "pallet" as const,
+        counterpartyId: null,
+        block: {
+          id: crypto.randomUUID(),
+          issuerPrefix: "460068200",
+          fromSerial: 100,
+          toSerial: 100,
+          extension: 1,
+        },
+      }))
+      .mockRejectedValueOnce(new Error("lost answer"));
+    const props = {
+      online: true,
+      poolApi: { claimLabel, labelStock: async () => ({ boxes: 0, pallets: 3, assigned: [] }) },
+    };
+    const view = at.show(props);
+    await screen.findByText("Готовые этикетки");
+    if (mode === "last") await at.scan(BOX_SSCC);
+    await at.scan(label);
+    expect(claimLabel).toHaveBeenCalledTimes(1);
+    view.unmount();
+    at.show(props);
+    if (mode === "last") {
+      await screen.findByRole("button", { name: "Продолжить сборку" });
+      await at.press("Продолжить сборку");
+    }
+    expect(await screen.findByText(label)).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "Этикетка палеты" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    if (mode === "last")
+      expect(screen.getByRole("button", { name: "Весь состав (1)" })).toHaveProperty(
+        "disabled",
+        true,
+      );
+    await at.scan(SECOND_SSCC);
+    expect(claimLabel).toHaveBeenCalledTimes(1);
+    await at.scan(label);
+    expect(claimLabel).toHaveBeenCalledTimes(2);
+    expect(claimLabel.mock.calls[0]).toEqual(claimLabel.mock.calls[1]);
+    if (mode === "first") await at.scan(BOX_SSCC);
+    expect((await at.store.read()).open).toBeNull();
+    expect(at.hardware.sends).toHaveLength(0);
+  },
+);
 
 it("pauses scanner writes while a manual form owns focus", async () => {
   const at = await station();

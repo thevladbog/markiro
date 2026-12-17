@@ -613,3 +613,12 @@ val MIGRATION_28_29 = object : Migration(28, 29) {
         db.execSQL("DELETE FROM meta WHERE `key` = 'writeoff_registry_until' AND EXISTS (SELECT 1 FROM device_config WHERE backend = 'host')")
     }
 }
+
+/** Only host aggregation shifts with preprinted labels populate these two fields. */
+val MIGRATION_29_30 = object : Migration(29, 30) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        val columns = db.columnsOf("shift_mirror")
+        if ("ssccPool_source" !in columns) db.execSQL("ALTER TABLE shift_mirror ADD COLUMN ssccPool_source TEXT")
+        if ("ssccPool_order" !in columns) db.execSQL("ALTER TABLE shift_mirror ADD COLUMN ssccPool_order TEXT")
+    }
+}

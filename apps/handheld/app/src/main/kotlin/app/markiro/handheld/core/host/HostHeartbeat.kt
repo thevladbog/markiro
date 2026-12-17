@@ -24,6 +24,7 @@ class HostHeartbeat(
     private val participation: suspend () -> Unit = {},
     /** What a beat that did not reach the host does: marks those figures stale. */
     private val participationStale: suspend () -> Unit = {},
+    private val restoreStock: suspend () -> Unit = {},
     /** A beat that reached the host also reads the device's own record and the reference changes. */
     private val device: suspend () -> Unit = {},
 ) {
@@ -33,8 +34,12 @@ class HostHeartbeat(
             db.recovery.work {
                 monitor.heartbeat(api(), config, beforeRestore = { hello ->
                     if (db.recovery.observeHostDataset(hello.hostId, hello.datasetEpoch)) throw RecoveryBlocked()
+                    hello.restoreEpoch?.let { PreprintedLabels.observeEpoch(db, it) }
                 }) { blocks.registerKnown() }.onSuccess { observation ->
-                    if (observation.restored) meta.remove(MetaStore.BOX_REGISTRY_UNTIL)
+                    if (observation.restored) {
+                        meta.remove(MetaStore.BOX_REGISTRY_UNTIL)
+                        runCatching { restoreStock() }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                    }
                     meta.put(MetaStore.HOST_PROTOCOL, observation.protocol.toString())
                     // A failure of this read is not the link's: the shift list asks again.
                     runCatching { device() }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }

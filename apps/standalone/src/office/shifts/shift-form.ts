@@ -3,11 +3,13 @@ import { z } from "zod";
 import { HostError } from "../../host/client.js";
 import {
   shiftModeSchema,
+  ssccPoolSchema,
   type OfficeShift,
   type ShiftStatus,
   type ValidationPrint,
 } from "../../host/protocol.js";
 import type { ShiftChange, ShiftInput } from "../../host/requests.js";
+import { normalizePolicy } from "../../lib/pool-policy.js";
 import { isLotNumber, optionalLotNumber } from "../../lib/lot-number.js";
 import {
   plannedQtyRule,
@@ -35,6 +37,7 @@ export const shiftFieldsSchema = z
   .object({
     productId: z.string().min(1, "office.shifts.errors.productRequired"),
     mode: shiftModeSchema,
+    ssccPool: ssccPoolSchema.nullish(),
     setAssembly: z.boolean().optional(),
     lineId: z.string().min(1, "office.shifts.errors.lineRequired"),
     productionDate: productionDateRule,
@@ -163,6 +166,7 @@ export function shiftFields(shift: OfficeShift): ShiftFields {
   return {
     productId: shift.productId,
     mode: shift.mode,
+    ...(shift.ssccPool ? { ssccPool: shift.ssccPool } : {}),
     ...(shift.setItems === undefined ? {} : { setAssembly: true }),
     lineId: shift.lineId,
     productionDate: shift.productionDate,
@@ -227,6 +231,9 @@ export function toShiftInput(values: ShiftFields): ShiftInput {
     plannedQty: toCount(values.plannedQty),
     counterpartyId: values.counterpartyId === "" ? null : values.counterpartyId,
     mode,
+    ...(!validation && values.ssccPool
+      ? { ssccPool: normalizePolicy(values.ssccPool, values.palletsEnabled) }
+      : {}),
     validationPrint: setAssembly ? { mode: "none" } : toValidationPrint(values),
     pallets:
       values.palletsEnabled && !validation
@@ -300,6 +307,7 @@ export function toShiftChange(
     counterpartyId: input.counterpartyId,
     pallets: input.pallets,
     mode: input.mode ?? values.mode,
+    ...(status === "planned" ? { ssccPool: input.ssccPool ?? null } : {}),
     ...(status === "planned" && input.validationPrint !== undefined
       ? { validationPrint: input.validationPrint }
       : {}),
@@ -319,6 +327,9 @@ export function shiftWriteFailure<F extends string>(
   conflicts: Readonly<Record<string, FieldMessage<F>>> = {},
 ): { failure: WriteFailure<F>; outdated: boolean } {
   if (error instanceof HostError) {
+    if (error.code === "conflict" && error.details.constraint === "sscc_pool") {
+      return { failure: { kind: "alert", message: "office.pools.shiftLocked" }, outdated: true };
+    }
     if (error.code === "not_found") {
       return { failure: { kind: "alert", message: "office.shifts.errors.gone" }, outdated: true };
     }

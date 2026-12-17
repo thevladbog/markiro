@@ -2715,6 +2715,14 @@ async fn raise_in(
         .bind(&at)
         .execute(&mut *tx)
         .await?;
+    // A copy may predate a device's claim or an offline allocation. A
+    // previously free label is not safe to issue again on that evidence.
+    sqlx::query(
+        "UPDATE sscc_pool_items SET held_at=? WHERE block_id IS NULL AND spoiled_at IS NULL",
+    )
+    .bind(&at)
+    .execute(&mut *tx)
+    .await?;
     crate::db::mark_chz_after_restore(tx).await?;
     let file = copy
         .path

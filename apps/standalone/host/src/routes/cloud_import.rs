@@ -37,8 +37,9 @@ pub const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
 /// site that holds only it. Lines may be there (the wizard made them), and
 /// so may the wizard's stock templates; badges need operators, and an
 /// employee may need its operator.
-const NOT_EMPTY: [(&str, &str); 8] = [
+const NOT_EMPTY: [(&str, &str); 9] = [
     ("shifts", "SELECT EXISTS (SELECT 1 FROM shifts)"),
+    ("sscc_pools", "SELECT EXISTS (SELECT 1 FROM sscc_pools)"),
     ("sscc_blocks", "SELECT EXISTS (SELECT 1 FROM sscc_blocks)"),
     (
         "category_template_defaults",

@@ -68,6 +68,7 @@ import "./shift-summary.css";
 import { ShiftMarks } from "./ShiftMarks.js";
 import { OVERVIEW_POLL_MS } from "../overview/use-overview-data.js";
 import { isSharedShift } from "./participation.js";
+import { Pools } from "../sscc/Pools.js";
 import { ShiftStations } from "./ShiftStations.js";
 
 /**
@@ -112,6 +113,7 @@ export const DRAWER_TABS = [
   "boxes",
   "pallets",
   "scans",
+  "pools",
   "exceptions",
   "rejections",
   "conflicts",
@@ -123,14 +125,17 @@ function isDrawerTab(value: string | null): value is DrawerTab {
   return DRAWER_TABS.some((tab) => tab === value);
 }
 
-/** The tabs a shift has: a planned one only its summary, a validation one no boxes or pallets. */
+/** A planned shift can issue its labels before work starts. Validation has no boxes or pallets. */
 export function drawerTabs(shift: OfficeShift): DrawerTab[] {
-  if (shift.status === "planned") return ["summary"];
+  const preprinted =
+    shift.mode === "aggregation" && shift.setItems === undefined && !!shift.ssccPool;
+  if (shift.status === "planned") return preprinted ? ["summary", "pools"] : ["summary"];
   const validation = shift.mode === "validation";
   const setAssembly = shift.setItems !== undefined;
   return DRAWER_TABS.filter((tab) => {
     // The devices of a shared shift (plan 2b); a host before protocol 7 names none.
     if (tab === "stations") return (shift.participants?.length ?? 0) > 0;
+    if (tab === "pools") return preprinted;
     if (tab === "sets") return setAssembly;
     if (setAssembly) return tab === "summary" || tab === "rejections" || tab === "exports";
     if (tab === "boxes") return !validation;
@@ -339,7 +344,9 @@ export function ShiftDrawer({ id, onClose }: ShiftDrawerProps) {
     palletList.data?.some((pallet) => hasPlacard(pallet) && pallet.disassembledAt === null) ===
     true;
 
-  const tabs = drawerTabs(current);
+  const tabs = drawerTabs(current).filter(
+    (tab) => tab !== "pools" || (canPlan && cardProduct && !cardProduct.demo),
+  );
   const asked = params.get("tab");
   // A conflict's older link names a box: it opens on the boxes, filtered.
   const active: DrawerTab =
@@ -363,7 +370,9 @@ export function ShiftDrawer({ id, onClose }: ShiftDrawerProps) {
   const demo = isDemoShift(current, products.data);
   const title = (
     <>
-      {t("office.shiftCard.title", { number: current.number })}
+      <span className="shift-drawer__number" title={current.number}>
+        {t("office.shiftCard.title", { number: current.number })}
+      </span>
       {current.lotNumber && (
         <span className="shift-drawer__lot">
           {t("office.shifts.lot", { number: current.lotNumber })}
@@ -518,6 +527,7 @@ export function ShiftDrawer({ id, onClose }: ShiftDrawerProps) {
         {active === "pallets" && (
           <ShiftPallets key={`pallets-${current.id}`} shift={current} at={at} onForm={setForm} />
         )}
+        {active === "pools" && <Pools key={current.id} shift={current} />}
         {active === "scans" && (
           <ShiftScans key={`scans-${current.id}`} shift={current} at={at} zone={zone} />
         )}

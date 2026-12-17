@@ -1,3 +1,4 @@
+import type { PoolGrant } from "../../host/pools.js";
 import type { LabelTemplateSpec } from "@markiro/domain";
 
 import type { PalletIssuer } from "../../host/pallet-assembly.js";
@@ -25,6 +26,7 @@ export type PalletPrintState = "pending" | "printing" | "sent" | "failed" | "unk
 
 export interface PalletAssemblyPallet {
   palletIssuer?: PalletIssuer;
+  issuerCustomerId?: string | null;
   id: string;
   product: PalletAssemblyProduct;
   boxes: PalletAssemblyBox[];
@@ -79,6 +81,7 @@ export type AddPalletBoxResult =
         | "removed_box"
         | "different_product"
         | "unknown_product"
+        | "wrong_issuer"
         | "invalid_box_sscc"
         | "registry_required"
         | "full"
@@ -103,7 +106,7 @@ export type CloseAssemblyPalletResult =
 export interface PalletAssemblyStore {
   read(): Promise<PalletAssemblyView>;
   get(palletId: string): Promise<PalletAssemblyPallet | null>;
-  add(sscc: string): Promise<AddPalletBoxResult>;
+  add(sscc: string, roll?: { owner?: string | null }): Promise<AddPalletBoxResult>;
   remove(palletId: string, sscc: string): Promise<boolean>;
   close(
     palletId: string,
@@ -111,6 +114,7 @@ export interface PalletAssemblyStore {
     template: LabelTemplateSpec,
     expectedBoxSsccs?: readonly string[],
     extension?: number,
+    grant?: PoolGrant,
   ): Promise<CloseAssemblyPalletResult>;
   startPrint(
     palletId: string,

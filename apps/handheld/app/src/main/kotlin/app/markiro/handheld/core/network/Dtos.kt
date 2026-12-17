@@ -106,6 +106,8 @@ data class ShiftDto(
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val lotNumber: String? = null,
+    @kotlinx.serialization.Transient
+    val ssccPool: app.markiro.handheld.core.network.host.SsccPoolDto? = null,
 )
 
 @Serializable

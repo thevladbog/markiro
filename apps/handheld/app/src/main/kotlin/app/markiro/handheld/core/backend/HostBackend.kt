@@ -52,6 +52,7 @@ class HostBackend(
     private val registry: HostBoxRegistry? = null,
     /** Where the host's figures of shared shifts are kept (plan 2b); `null` in the tests of the older flows. */
     private val participation: ShiftParticipationStore? = null,
+    private val labels: app.markiro.handheld.core.host.PreprintedLabels? = null,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : StationBackend by NoBackend {
     private val entries = ConcurrentHashMap<String, DeviceShiftDto>()
@@ -118,16 +119,22 @@ class HostBackend(
         val prefix = snapshot.issuerPrefix
         val box = snapshot.ssccExtensions?.box ?: 0
         val pallet = snapshot.ssccExtensions?.pallet ?: 1
-        calls.run { supplier.ensure(prefix, box, pallet = false) }
-        if (entered.palletsEnabled) calls.run { supplier.ensure(prefix, pallet, pallet = true) }
+        val pool = snapshot.ssccPool ?: entered.ssccPool
+        if (pool == null) {
+            calls.run { supplier.ensure(prefix, box, pallet = false) }
+            if (entered.palletsEnabled) calls.run { supplier.ensure(prefix, pallet, pallet = true) }
+        } else {
+            check(entered.mode == "aggregation" && ('P' in pool.order) == entered.palletsEnabled)
+            labels?.refresh(shiftId)
+        }
         return ShiftBundleDto(
             shift = entered.toShiftDto(config.get()?.lineName),
             product = snapshot.product.toBundleProduct(),
             boxLabelTemplate = snapshot.boxTemplate.toBundleTemplate(),
             palletLabelTemplate = snapshot.palletTemplate?.toBundleTemplate(),
             hostSscc = FrozenSscc(prefix, box, pallet),
-            sscc = heldBlock(prefix, box),
-            palletSscc = if (entered.palletsEnabled) heldBlock(prefix, pallet) else null,
+            sscc = if (pool == null) heldBlock(prefix, box) else null,
+            palletSscc = if (pool == null && entered.palletsEnabled) heldBlock(prefix, pallet) else null,
         )
     }
 

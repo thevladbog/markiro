@@ -57,6 +57,7 @@ data class ShiftSnapshotDto(
     val organization: JsonObject? = null,
     val lotNumber: String? = null,
     val ssccExtensions: SsccExtensionsDto? = null,
+    val ssccPool: SsccPoolDto? = null,
 )
 
 /** A device's part in a shift (host protocol 7, `ShiftParticipant`): the strings are the host's, read as they come (`active|left|closed`). */
@@ -119,6 +120,7 @@ data class DeviceShiftDto(
     val totals: DeviceShiftTotalsDto? = null,
     val byDevice: List<DeviceTotalsDto>? = null,
     val setItems: List<SetItemDto> = emptyList(),
+    val ssccPool: SsccPoolDto? = null,
     val lotNumber: String? = null,
 )
 

@@ -189,13 +189,16 @@ const PKG_REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships
 const CONTENT_TYPES_NS = "http://schemas.openxmlformats.org/package/2006/content-types";
 const XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 
-function registryWorkbook(rows: readonly (readonly string[])[]): Uint8Array {
+export function registryWorkbook(
+  rows: readonly (readonly string[])[],
+  name: "Реестр наборов" | "SSCC" = "Реестр наборов",
+): Uint8Array {
   const sheetRows = rows.map((cells, index) => {
     const row = index + 1;
     const content = cells
       .map(
         (value, column) =>
-          `<c r="${column === 0 ? "A" : "B"}${row}" t="inlineStr"><is><t>${spreadsheetText(value)}</t></is></c>`,
+          `<c r="${String.fromCharCode(65 + column)}${row}" t="inlineStr"><is><t>${spreadsheetText(value)}</t></is></c>`,
       )
       .join("");
     return `<row r="${row}">${content}</row>`;
@@ -213,12 +216,14 @@ function registryWorkbook(rows: readonly (readonly string[])[]): Uint8Array {
     `<Relationship Id="rId1" Type="${REL_NS}/officeDocument" Target="xl/workbook.xml"/></Relationships>`;
   const workbook =
     `<workbook xmlns="${SHEET_NS}" xmlns:r="${REL_NS}">` +
-    '<sheets><sheet name="Реестр наборов" sheetId="1" r:id="rId1"/></sheets></workbook>';
+    '<sheets><sheet name="' +
+    name +
+    '" sheetId="1" r:id="rId1"/></sheets></workbook>';
   const workbookRels =
     `<Relationships xmlns="${PKG_REL_NS}">` +
     `<Relationship Id="rId1" Type="${REL_NS}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`;
   const sheet =
-    `<worksheet xmlns="${SHEET_NS}"><cols><col min="1" max="2" width="37" customWidth="1"/></cols>` +
+    `<worksheet xmlns="${SHEET_NS}"><cols><col min="1" max="${rows[0]?.length ?? 2}" width="37" customWidth="1"/></cols>` +
     `<sheetData>${sheetRows.join("")}</sheetData></worksheet>`;
 
   return zipSync(

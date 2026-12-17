@@ -15,6 +15,7 @@ data class ShiftCreateOptionsDto(
     val boxDefault: String? = null,
     val palletDefault: String? = null,
     val useLotNumbers: Boolean = false,
+    val ssccPoolsAllowed: Boolean = false,
 )
 
 @Serializable
@@ -58,4 +59,5 @@ data class HostShiftCreateRequest(
     val palletTemplateId: String? = null,
     val palletSheetTemplateId: String? = null,
     val lotNumber: String? = null,
+    val ssccPool: SsccPoolDto? = null,
 )

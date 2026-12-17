@@ -15,6 +15,7 @@ import type {
   ShiftEnter,
   ShiftMode,
 } from "../../host/protocol.js";
+import { PoolPolicy, normalizePolicy } from "../../lib/pool-policy.js";
 import type { DeviceShiftInput } from "../../host/requests.js";
 import {
   checkSheetLotNumber,
@@ -122,6 +123,7 @@ type Choices =
 
 interface Form {
   product: ShiftProduct;
+  ssccPool?: DeviceShiftInput["ssccPool"] | null;
   requestId: string;
   templateId: string | null;
   productionDate: string;
@@ -638,6 +640,9 @@ export function NewShift({
     const lotNumber = optionalLotNumber(form.lotNumber);
     const input: DeviceShiftInput = {
       requestId: form.requestId,
+      ...(!setAssembly && form.mode === "aggregation" && form.ssccPool
+        ? { ssccPool: normalizePolicy(form.ssccPool, pallets.kind === "pallets") }
+        : {}),
       productId: form.product.id,
       ...(templateId === null ? {} : { boxTemplateId: templateId }),
       productionDate: form.productionDate,
@@ -937,7 +942,9 @@ export function NewShift({
               value={form.mode}
               hint={t(
                 aggregation
-                  ? "floor.newShift.modeAggregationHint"
+                  ? form.ssccPool
+                    ? "pool.packingHint"
+                    : "floor.newShift.modeAggregationHint"
                   : "floor.newShift.modeValidationHint",
               )}
               disabled={frozen}
@@ -972,7 +979,7 @@ export function NewShift({
           {aggregation && palletCapacity !== null && (
             <SwitchCard
               title={t("floor.newShift.withPallets")}
-              hint={t("floor.newShift.withPalletsHint")}
+              hint={t(form.ssccPool ? "pool.palletHint" : "floor.newShift.withPalletsHint")}
               checked={form.pallets}
               stateLabel={t(form.pallets ? "floor.newShift.switchOn" : "floor.newShift.switchOff")}
               disabled={frozen}
@@ -987,6 +994,15 @@ export function NewShift({
                     }),
                   }
                 : {})}
+            />
+          )}
+          {aggregation && !setItems && (
+            <PoolPolicy
+              device
+              value={form.ssccPool}
+              pallets={form.pallets && palletCapacity !== null}
+              disabled={frozen}
+              onChange={(ssccPool) => update({ ssccPool })}
             />
           )}
           <div className="new-shift__dates">

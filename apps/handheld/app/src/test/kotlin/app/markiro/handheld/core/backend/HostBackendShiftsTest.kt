@@ -97,6 +97,7 @@ class HostBackendShiftsTest {
         val supplier = HostBlockSupplier(db, MetaStore(db), api, pool, SsccBlockApplier(pool), requestId = { "req-${routes.posts.size}" })
         return HostBackend(
             api = { api }, config = db.deviceConfigDao(), db = db, supplier = supplier,
+            labels = app.markiro.handheld.core.host.PreprintedLabels(db, api, HostCalls { revoked() }),
             orgPrint = if (branding) app.markiro.handheld.core.host.HostOrgPrint(api, MetaStore(db)) else null,
             calls = HostCalls { revoked() }, reference = null, operators = db.operatorDao(), participation = participation,
         )
@@ -132,6 +133,21 @@ class HostBackendShiftsTest {
         assertEquals(3, restarted.palletDigit(id))
         assertNull(restarted.burn(prefix, restarted.palletDigit(id)))
         assertEquals(10L, restarted.remaining(prefix, 1))
+    }
+
+    @Test fun preprintedShiftUsesFrozenPolicyAndNeverAsksForAutomaticRanges() = runTest {
+        val shift = fixture("device-shift-entered-pallets.json").replace("\"issuerPrefix\":", "\"ssccPool\":{\"source\":\"shift\",\"order\":\"MPB\"},\"issuerPrefix\":")
+        val routes = Routes(mutableMapOf(
+            shiftPath to ArrayDeque(listOf(ok(shift))),
+            "/v1/device/sscc/stock/$id" to ArrayDeque(listOf(ok("""{"boxes":20,"pallets":1,"assigned":[]}"""))),
+        ))
+        val repo = ShiftRepository(backend(routes), db, Json, SsccPool(db))
+        assertEquals(EnterResult.Ok, repo.enter(id))
+        val row = db.shiftDao().get(id)!!
+        assertEquals("MPB", row.ssccPool?.order)
+        assertEquals("shift", row.ssccPool?.source)
+        assertEquals(1, routes.posts.size)
+        assertTrue(db.ssccPoolDao().allWithBlockId().isEmpty())
     }
 
     @Test fun customSsccDigitsAreRequestedFromTheFrozenShift() = runTest {

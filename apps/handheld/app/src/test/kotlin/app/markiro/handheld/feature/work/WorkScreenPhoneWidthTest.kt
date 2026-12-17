@@ -76,6 +76,46 @@ class WorkScreenPhoneWidthTest {
     }
 
     @Test
+    @Config(qualifiers = "ru-w320dp-h520dp-mdpi")
+    fun aFullPreprintedBoxShowsBothTheConflictAndTheNextStepOnAShortScreen() {
+        val shift = app.markiro.handheld.core.host.HostFactsFixtures.shift().copy(
+            ssccPool = app.markiro.handheld.core.network.host.SsccPoolDto("general", "MB"),
+            palletsEnabled = false, palletBoxCapacity = null)
+        val progress = app.markiro.handheld.core.host.PoolProgress('B', app.markiro.handheld.core.host.PoolDraft(),
+            12, 0, null, error = app.markiro.handheld.core.host.PoolError.TAKEN)
+        compose.setContent {
+            MarkiroTheme { WorkScreen(ui.copy(shift = shift, box = BoxUi(1, 12, 12), pool = progress), WorkCallbacks()) }
+        }
+        for (text in listOf("Этикетка уже занята. Считайте другую.", "Сканируйте SSCC короба", "Сохранено кодов · 12")) {
+            val node = compose.onNodeWithText(text, useUnmergedTree = true).assertIsDisplayed()
+            val layout = node.layout()
+            assertEquals("$text width=${layout.didOverflowWidth}, height=${layout.didOverflowHeight}, lines=${layout.lineCount}, size=${layout.size}, last=${layout.getLineBottom(layout.lineCount - 1)}, bounds=${layout.layoutInput.constraints}", false, layout.hasVisualOverflow)
+        }
+        compose.onNodeWithText("Сканируйте SSCC короба").performClick()
+        compose.onNodeWithText("Коды → Короб").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "ru-w320dp-h520dp-mdpi")
+    fun preprintedConfirmationUsesTheFrozenCountAndTheViewModelCallbacks() {
+        val shift = app.markiro.handheld.core.host.HostFactsFixtures.shift().copy(
+            ssccPool = app.markiro.handheld.core.network.host.SsccPoolDto("general", "MB"),
+            palletsEnabled = false, palletBoxCapacity = null)
+        val progress = app.markiro.handheld.core.host.PoolProgress('M', app.markiro.handheld.core.host.PoolDraft(),
+            9, 0, null)
+        var confirmations = 0
+        compose.setContent {
+            MarkiroTheme {
+                WorkScreen(ui.copy(shift = shift, box = BoxUi(1, 9, 12, "second"), pool = progress,
+                    boxConfirm = BoxUi(1, 8, 12, "first")), WorkCallbacks(onConfirmEarlyBoxClose = { confirmations++ }))
+            }
+        }
+        compose.onNodeWithText("Сохраним фактический состав · 8 из 12").assertIsDisplayed()
+        compose.onNodeWithText("Завершить сборку короба").assertIsDisplayed().performClick()
+        assertEquals(1, confirmations)
+    }
+
+    @Test
     fun theTotalAgainstThePlanStaysOnOneLine() = countersStayOnOneLine(listOf("Всего", "Этот ТСД", "Ошибки", "Дубли"))
 
     @Test

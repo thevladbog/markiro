@@ -1,3 +1,5 @@
+import { z } from "zod";
+import type { PoolClient } from "./work/pool.js";
 import {
   useCallback,
   useEffect,
@@ -132,6 +134,7 @@ export interface FloorAppProps {
   /** `HostApi.checkCode`: the work screen's check of a code on the host. */
   checkCode: (codeHash: string, aggregation?: boolean) => Promise<CodeCheck>;
   /** `HostApi.requestSsccBlock`: the work screen's serials for its boxes. */
+  poolApi?: PoolClient | undefined;
   requestBlock: (request: SsccBlockRequest) => Promise<SsccBlock>;
   /** `HostApi.warehouseLookup` (plan СКЛ); none — the list offers no warehouse reprint. */
   warehouseLookup?: (lookup: WarehouseLookup) => Promise<WarehouseLookupResult>;
@@ -199,6 +202,7 @@ export function FloorApp({
   enter,
   create,
   checkCode,
+  poolApi,
   requestBlock,
   warehouseLookup,
   getBoxRegistry,
@@ -613,7 +617,17 @@ export function FloorApp({
     if (palletAssemblyActive && online) {
       void palletLink
         .refresh()
-        .then(async () => palletLink.topUp((await palletStore.read()).open?.palletIssuer))
+        .then(async () => {
+          const [saved] = poolApi
+            ? await local.query(
+                "SELECT mode FROM floor_warehouse_roll WHERE host_id=? AND device_id=?",
+                [hostId, deviceId],
+                z.object({ mode: z.enum(["auto", "first", "last"]) }),
+              )
+            : [];
+          if (!saved || saved.mode === "auto")
+            await palletLink.topUp((await palletStore.read()).open?.palletIssuer);
+        })
         .then(() => {
           if (alive.current && current.current.view.kind === "pallet_assembly" && !ending.current) {
             current.current.dispatch({ type: "outbox_changed" });
@@ -621,7 +635,17 @@ export function FloorApp({
         })
         .catch(() => undefined);
     }
-  }, [palletAssemblyActive, online, shiftReads.done, palletLink, palletStore]);
+  }, [
+    local,
+    hostId,
+    deviceId,
+    poolApi,
+    palletAssemblyActive,
+    online,
+    shiftReads.done,
+    palletLink,
+    palletStore,
+  ]);
 
   if (view.kind === "setup") {
     const { back } = view;
@@ -673,6 +697,7 @@ export function FloorApp({
         onLeave={() => leave({ kind: "list" })}
         source={source}
         checkCode={checkCode}
+        poolApi={poolApi}
         requestBlock={requestBlock}
         onHostError={hostError}
         onRecorded={recorded}
@@ -706,6 +731,7 @@ export function FloorApp({
   if (view.kind === "pallet_assembly" && getBoxRegistry !== undefined) {
     return (
       <PalletAssemblyScreen
+        poolApi={poolApi}
         local={local}
         pairing={palletPairing}
         store={palletStore}

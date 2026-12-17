@@ -1,3 +1,4 @@
+import { poolSerial, consumeGrant, clearEarly, earlyLevels, activeGrant } from "../work/pool.js";
 import { buildSscc, DomainError } from "@markiro/domain";
 import { z } from "zod";
 
@@ -156,18 +157,25 @@ async function nextPalletSerial(
   context: BoxContext,
 ): Promise<{ blockId: string; serial: number } | null> {
   const { local, pairing, shift } = context;
-  const [block] = await local.query(
-    "SELECT block_id, next_serial FROM floor_sscc_blocks WHERE host_id = ? AND device_id = ? " +
-      "AND issuer_prefix = ? AND extension = ? AND next_serial <= to_serial " +
-      "ORDER BY from_serial, block_id LIMIT 1",
-    [
-      pairing.hostId,
-      pairing.deviceId,
-      shift.snapshot.issuerPrefix,
-      shift.snapshot.ssccExtensions?.pallet ?? PALLET_EXTENSION,
-    ],
-    blockRow,
-  );
+  const [block] = shift.snapshot.ssccPool
+    ? [
+        await poolSerial(
+          { local: context.local, pairing: context.pairing, shiftId: context.shift.copy.id },
+          "pallet",
+        ),
+      ]
+    : await local.query(
+        "SELECT block_id, next_serial FROM floor_sscc_blocks WHERE host_id = ? AND device_id = ? " +
+          "AND issuer_prefix = ? AND extension = ? AND next_serial <= to_serial " +
+          "ORDER BY from_serial, block_id LIMIT 1",
+        [
+          pairing.hostId,
+          pairing.deviceId,
+          shift.snapshot.issuerPrefix,
+          shift.snapshot.ssccExtensions?.pallet ?? PALLET_EXTENSION,
+        ],
+        blockRow,
+      );
   return block === undefined ? null : { blockId: block.block_id, serial: block.next_serial };
 }
 
@@ -244,25 +252,36 @@ async function closeStatements(
       boxCount: pallet.boxCount,
     },
   );
-  const settings = await readWorkstationSettings(context.local);
-  const job = await prepareLabelJob(
-    {
-      id: context.newId(),
-      shiftId: pallet.shiftId,
-      purpose: "pallet",
-      subjectId: pallet.palletId,
-      sscc: pallet.sscc,
-      fields: palletLabelData(shift, pallet, context.operatorName),
-      template: pallets.template,
-      operatorId: pallet.operatorId,
-      createdAt: pallet.closedAt,
-    },
-    settings,
-    pairing,
-    context.render,
-  );
+  const settings = shift.snapshot.ssccPool ? null : await readWorkstationSettings(context.local);
+  const job =
+    settings === null
+      ? null
+      : await prepareLabelJob(
+          {
+            id: context.newId(),
+            shiftId: pallet.shiftId,
+            purpose: "pallet",
+            subjectId: pallet.palletId,
+            sscc: pallet.sscc,
+            fields: palletLabelData(shift, pallet, context.operatorName),
+            template: pallets.template,
+            operatorId: pallet.operatorId,
+            createdAt: pallet.closedAt,
+          },
+          settings,
+          pairing,
+          context.render,
+        );
   return [
-    spendSerial(pallet.blockId, pallet.serial),
+    ...(shift.snapshot.ssccPool
+      ? [
+          consumeGrant(pallet.blockId),
+          clearEarly(
+            { local: context.local, pairing: context.pairing, shiftId: context.shift.copy.id },
+            "pallet",
+          ),
+        ]
+      : [spendSerial(pallet.blockId, pallet.serial)]),
     {
       sql: CLOSE_PALLET_SQL,
       values: [
@@ -279,7 +298,7 @@ async function closeStatements(
       expectedChanges: 1,
     },
     outboxStatement(record, pairing, pallet.closedAt),
-    job,
+    ...(job ? [job] : []),
   ];
 }
 
@@ -356,7 +375,20 @@ export async function closePalletIfFull(
   pallets: ShiftPallets,
 ): Promise<PalletCloseResult | null> {
   const open = await readOpenPallet(context.local, context.pairing, context.shift.copy.id);
-  if (open === null || open.boxCount < pallets.capacity) return null;
+  if (open === null) return null;
+  if (open.boxCount < pallets.capacity) {
+    if (!context.shift.snapshot.ssccPool) return null;
+    const scope = {
+      local: context.local,
+      pairing: context.pairing,
+      shiftId: context.shift.copy.id,
+    };
+    if (
+      !(await activeGrant(scope, "pallet")) ||
+      !(await earlyLevels(scope, { pallet: open.boxCount })).has("pallet")
+    )
+      return null;
+  }
   return closeOpenPallet(context, pallets);
 }
 

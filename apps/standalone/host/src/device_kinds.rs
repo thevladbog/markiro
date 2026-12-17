@@ -24,6 +24,8 @@ pub const ROUTE_KINDS: &[(&str, &str, &[DeviceKind])] = &[
     ("POST", "/v1/device/shifts/{id}/enter", &[Station, Handheld]),
     ("POST", "/v1/device/shifts/{id}/leave", &[Station, Handheld]),
     ("POST", "/v1/device/sscc/blocks", &[Station, Handheld]),
+    ("POST", "/v1/device/sscc/claim", &[Station, Handheld]),
+    ("GET", "/v1/device/sscc/stock/{id}", &[Station, Handheld]),
     ("POST", "/v1/device/sscc/blocks/known", &[Station, Handheld]),
     ("POST", "/v1/device/facts", &[Station, Handheld]),
     ("POST", "/v1/device/pallet-events", &[Station, Handheld]),

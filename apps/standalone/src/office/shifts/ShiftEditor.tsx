@@ -30,6 +30,7 @@ import {
   lotTemplateId,
   optionalLotNumber,
 } from "../../lib/lot-number.js";
+import { PoolPolicy } from "../../lib/pool-policy.js";
 import { shiftProductTitle } from "../../lib/shift-product.js";
 import { templateFitsSlot } from "../../lib/template-eligibility.js";
 import { useTemplateDefaults, useTemplates } from "../catalog-queries.js";
@@ -270,7 +271,10 @@ function useShiftEditor({
     formState: { errors, isDirty, isSubmitting },
   } = useForm<ShiftFields>({
     resolver: zodResolver(shiftFieldsSchema),
-    defaultValues: shift === null ? newShiftFields(today) : shiftFields(shift),
+    defaultValues: {
+      ssccPool: null,
+      ...(shift === null ? newShiftFields(today) : shiftFields(shift)),
+    },
     // The first refused field in the form's order takes the focus, selects and the date included.
     shouldFocusError: false,
   });
@@ -469,6 +473,7 @@ function useShiftEditor({
     const chosen = products.data?.find((each) => each.id === id);
     if (chosen === undefined) return;
     const choosingSet = chosen.setItems !== undefined;
+    if (chosen.demo || choosingSet) setValue("ssccPool", null, { shouldDirty: true });
     if (choosingSet !== setAssembly) {
       setValue("setAssembly", choosingSet, { shouldDirty: true });
       setValue("mode", choosingSet ? "validation" : "aggregation", { shouldDirty: true });
@@ -1107,6 +1112,31 @@ function useShiftEditor({
             )}
           />
         </>
+      )}
+      {!validation && product && !product.demo && (
+        <Controller
+          name="ssccPool"
+          control={control}
+          render={({ field }) => (
+            <>
+              <PoolPolicy
+                value={field.value}
+                onChange={field.onChange}
+                pallets={palletsEnabled}
+                disabled={modeFixed || locked}
+              />
+              {field.value && (
+                <Alert tone="info">
+                  {t(
+                    field.value.source === "general"
+                      ? "office.pools.generalHint"
+                      : "office.pools.dedicatedHint",
+                  )}
+                </Alert>
+              )}
+            </>
+          )}
+        />
       )}
     </>
   );

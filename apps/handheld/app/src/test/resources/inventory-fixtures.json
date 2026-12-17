@@ -339,6 +339,61 @@
       }
     },
     {
+      "name": "box with aim prefix and terminal GS",
+      "taskGtin14": "04600000000015",
+      "rows": [
+        {
+          "codeHash": "a3f3db78bf576dd00b60976017dbd9f3c64f606d973a47f4ad98c52a688dca9d",
+          "canonicalRaw": "010460000000001521BOX-A\u001d91KEY\u001d92SIGNATURE",
+          "gtin14": "04600000000015",
+          "serial": "BOX-A",
+          "sourceStatus": "INTRODUCED",
+          "sourceState": null,
+          "sourceProductionDate": "2026-08-10",
+          "expected": true,
+          "protected": false,
+          "parentSscc": "346006820000000014"
+        },
+        {
+          "codeHash": "ad46b81462fd64e851515d58a54943e67d0a8409e0738d681fa2fb6b0dc28ae6",
+          "canonicalRaw": "010460000000001521BOX-B\u001d91KEY\u001d92SIGNATURE",
+          "gtin14": "04600000000015",
+          "serial": "BOX-B",
+          "sourceStatus": "INTRODUCED",
+          "sourceState": null,
+          "sourceProductionDate": "2026-08-10",
+          "expected": true,
+          "protected": false,
+          "parentSscc": "346006820000000014"
+        }
+      ],
+      "claims": [],
+      "raw": "]C100346006820000000014\u001d",
+      "expected": {
+        "kind": "expected",
+        "scanKind": "known_box",
+        "sscc": "346006820000000014",
+        "children": [
+          {
+            "codeHash": "a3f3db78bf576dd00b60976017dbd9f3c64f606d973a47f4ad98c52a688dca9d",
+            "originClassification": "expected",
+            "firstWinning": null
+          },
+          {
+            "codeHash": "ad46b81462fd64e851515d58a54943e67d0a8409e0738d681fa2fb6b0dc28ae6",
+            "originClassification": "expected",
+            "firstWinning": null
+          }
+        ],
+        "originClassification": "expected"
+      },
+      "sourceDate": {
+        "kind": "single",
+        "scanKind": "known_box",
+        "productionDate": "2026-08-10"
+      }
+    },
+    {
       "name": "box with aim prefix",
       "taskGtin14": "04600000000015",
       "rows": [

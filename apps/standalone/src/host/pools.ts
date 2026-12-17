@@ -1,0 +1,101 @@
+import { z } from "zod";
+import type { HostClient } from "./client.js";
+import { ssccBlockSchema } from "./protocol.js";
+
+const kind = z.enum(["box", "pallet"]);
+const sscc = z.string().regex(/^[0-9]{18}$/u);
+const count = z.int().nonnegative();
+export const poolGrantSchema = z.object({
+  sscc,
+  kind,
+  counterpartyId: z.uuid().nullable(),
+  block: ssccBlockSchema,
+});
+export type PoolGrant = z.infer<typeof poolGrantSchema>;
+export const poolStockSchema = z.object({
+  boxes: count,
+  pallets: count,
+  assigned: z.array(poolGrantSchema),
+});
+export type PoolStock = z.infer<typeof poolStockSchema>;
+export type PoolClaim = {
+  shiftId: string | null;
+  kind: PoolGrant["kind"];
+  sscc: string;
+  requestId: string;
+  expectedCounterpartyId?: string | null;
+};
+const summary = z.object({
+  id: z.uuid(),
+  createdAt: z.string(),
+  shiftId: z.uuid().nullable(),
+  counterpartyId: z.uuid().nullable(),
+  issuerPrefix: z.string(),
+  boxExtension: count,
+  palletExtension: count,
+  boxes: count,
+  pallets: count,
+  copies: count,
+  printed: count,
+  freeBoxes: count,
+  unavailableBoxes: count.optional(),
+  freePallets: count,
+  used: count,
+});
+export const poolDetailSchema = summary.extend({
+  items: z.array(
+    z.object({
+      sscc,
+      kind,
+      position: count,
+      status: z.enum(["free", "spoiled", "claimed", "assigned", "used", "revoked", "held"]),
+      deviceId: z.uuid().nullable(),
+    }),
+  ),
+});
+export type PoolDetail = z.infer<typeof poolDetailSchema>;
+export type PoolIssue = Pick<
+  PoolDetail,
+  | "shiftId"
+  | "counterpartyId"
+  | "boxes"
+  | "pallets"
+  | "copies"
+  | "issuerPrefix"
+  | "boxExtension"
+  | "palletExtension"
+> & { requestId: string; boxStart: number; palletStart: number };
+export type PoolAction =
+  | { action: "printed"; position: number }
+  | { action: "spoil" | "reprint" | "verify"; sscc: string }
+  | { action: "assign"; deviceId: string; shiftId: string | null; from: number; to: number };
+const url = "/v1/office/sscc/pools";
+export function poolApi(client: HostClient) {
+  return {
+    listPools: (officeToken: string) =>
+      client.request("GET", url, {
+        officeToken,
+        schema: z.object({
+          pools: z.array(summary),
+          devices: z.array(
+            z.object({
+              id: z.uuid(),
+              name: z.string(),
+              kind: z.enum(["handheld", "station"]),
+              lineId: z.uuid().nullable(),
+            }),
+          ),
+        }),
+      }),
+    getPool: (officeToken: string, id: string) =>
+      client.request("GET", url + "/" + id, { officeToken, schema: poolDetailSchema }),
+    issuePool: (officeToken: string, body: PoolIssue) =>
+      client.request("POST", url, { officeToken, body, schema: poolDetailSchema }),
+    changePool: (officeToken: string, id: string, body: PoolAction) =>
+      client.request("POST", url + "/" + id, { officeToken, body, schema: poolDetailSchema }),
+    claimLabel: (body: PoolClaim) =>
+      client.request("POST", "/v1/device/sscc/claim", { body, schema: poolGrantSchema }),
+    labelStock: (id: string) =>
+      client.request("GET", "/v1/device/sscc/stock/" + id, { schema: poolStockSchema }),
+  };
+}

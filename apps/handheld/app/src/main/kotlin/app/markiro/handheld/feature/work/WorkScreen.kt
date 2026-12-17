@@ -65,6 +65,9 @@ import app.markiro.handheld.core.km.Verdict
 import app.markiro.handheld.core.util.Iso
 import app.markiro.handheld.core.util.TimeText
 import app.markiro.handheld.core.box.CloseResult
+import app.markiro.handheld.core.host.PoolError
+import app.markiro.handheld.core.host.PoolProgress
+import app.markiro.handheld.feature.shift.poolOrderText
 import app.markiro.handheld.feature.shift.label
 import app.markiro.handheld.feature.shift.ssccWarning
 import java.text.NumberFormat
@@ -75,6 +78,10 @@ data class WorkCallbacks(
     val onClose: () -> Unit = {},
     val onConflicts: () -> Unit = {},
     val onCloseBoxEarly: () -> Unit = {},
+    val onRequestEarlyBoxClose: () -> Unit = {},
+    val onConfirmEarlyBoxClose: () -> Unit = {},
+    val onCancelEarlyBoxClose: () -> Unit = {},
+    val onRefreshPool: () -> Unit = {},
     val onLabelQueue: () -> Unit = {},
     val onRequestEarlyPalletClose: () -> Unit = {},
     val onConfirmEarlyPalletClose: () -> Unit = {},
@@ -87,6 +94,8 @@ fun WorkScreen(state: WorkUi, cb: WorkCallbacks) {
     val c = MarkiroTheme.colors
     val t = MarkiroTheme.type
     var menu by remember { mutableStateOf(false) }
+    var historySheet by remember { mutableStateOf(false) }
+    var labelsSheet by remember { mutableStateOf(false) }
     var teamSheet by remember { mutableStateOf(false) }
     val numbers = NumberFormat.getIntegerInstance()
     Column(Modifier.fillMaxSize().background(c.surfacePage)) {
@@ -125,20 +134,33 @@ fun WorkScreen(state: WorkUi, cb: WorkCallbacks) {
                             cb.onConflicts()
                         },
                     )
+                    if (state.pool != null) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.pool_history)) },
+                            onClick = { menu = false; historySheet = true },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.pool_labels)) },
+                            onClick = { menu = false; labelsSheet = true; cb.onRefreshPool() },
+                        )
+                    }
                     if (state.box != null) {
                         // «Досрочно» only while the box is not full: on a full one it
                         // misleads, and on an over-full one it means nothing.
                         val early = state.box.capacity <= 0 || state.box.filled < state.box.capacity
                         DropdownMenuItem(
+                            enabled = state.pool == null || (state.pool.items > 0 && early && !state.pool.draft.finishBox &&
+                                state.pool.retrySscc == null && state.pool.rescan == null && !state.pool.checking),
                             text = { Text(stringResource(if (early) R.string.work_close_box_early else R.string.work_close_box_full, state.box.filled)) },
                             onClick = {
                                 menu = false
-                                cb.onCloseBoxEarly()
+                                if (state.pool == null) cb.onCloseBoxEarly() else cb.onRequestEarlyBoxClose()
                             },
                         )
                     }
                     if (state.pallet != null) {
                         DropdownMenuItem(
+                            enabled = state.pool?.canFinishPallet != false,
                             text = { Text(stringResource(R.string.work_close_pallet_early)) },
                             onClick = {
                                 menu = false
@@ -203,16 +225,18 @@ fun WorkScreen(state: WorkUi, cb: WorkCallbacks) {
                 if (box != null) {
                     // Aggregation: the fill grid is what the operator reads, so the last
                     // scan collapses to one line above it.
-                    LastScanStrip(state.last)
+                    if (state.pool != null) PoolHint(state.pool, box, state.pallet != null) { labelsSheet = true }
+                    if (state.pool == null || state.pool.mark?.verdict?.let { it != Verdict.OK } == true) LastScanStrip(state.last)
                     BoxHeader(
-                        stringResource(R.string.work_box_header, box.ordinal, box.filled, box.capacity),
+                        stringResource(R.string.work_box_header, box.ordinal, box.filled, box.capacity) +
+                            state.pool?.draft?.box?.let { " · …${it.takeLast(6)}" }.orEmpty(),
                         Modifier.padding(top = MarkiroSizes.sp2),
                     )
                     // The grid is the main zone in aggregation, so it takes the larger share
                     // and the recent-scan feed gives way; the strip above already carries the
                     // last verdict.
-                    BoxFill(box.filled, box.capacity, Modifier.height(maxOf(200.dp, viewportHeight * 0.62f)).padding(MarkiroSizes.sp4))
-                    state.pallet?.let { PalletStrip(it.boxCount, it.capacity) }
+                    BoxFill(box.filled, box.capacity, Modifier.height(maxOf(200.dp, viewportHeight * (if (state.pool == null) 0.62f else 0.45f))).padding(MarkiroSizes.sp4))
+                    state.pallet?.let { PalletStrip(it.boxCount, it.capacity, sscc = state.pool?.draft?.pallet) }
                 } else {
                     LastScanZone(state.last, state.duplicate,
                         Modifier.heightIn(min = maxOf(if (state.validation != null) 180.dp else 104.dp, viewportHeight * 0.4f)))
@@ -298,6 +322,64 @@ fun WorkScreen(state: WorkUi, cb: WorkCallbacks) {
             }
         }
     }
+    val progress = state.pool
+    val policy = state.shift?.ssccPool
+    if (historySheet) {
+        ModalBottomSheet(onDismissRequest = { historySheet = false }, containerColor = c.surfaceCard) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(MarkiroSizes.sp4),
+                verticalArrangement = Arrangement.spacedBy(MarkiroSizes.sp2)) {
+                Text(stringResource(R.string.pool_history), style = t.strong, color = c.fg1)
+                val entries = mutableListOf<Pair<Long, String>>()
+                state.labelFeed.forEach {
+                    val kind = stringResource(when (it.kind) {
+                        'P' -> R.string.pool_pallet
+                        'B' -> R.string.pool_box
+                        else -> R.string.pool_labels
+                    })
+                    val result = stringResource(it.error?.messageId() ?: Verdict.OK.label())
+                    entries.add(it.at to "$kind …${it.tail} · $result")
+                }
+                state.feed.forEach {
+                    val result = Verdict.fromWireOrNull(it.verdict)?.let { v -> stringResource(v.label()) }.orEmpty()
+                    entries.add((Iso.parse(it.scannedAt) ?: 0L) to "${feedTail(it.raw)} · $result")
+                }
+                if (entries.isEmpty()) Text(stringResource(R.string.work_feed_empty), style = t.body, color = c.fg2)
+                entries.sortedByDescending { it.first }.forEach { (at, text) ->
+                    Text(TimeText.hhmmss(at) + " · " + text, style = t.body, color = c.fg1)
+                }
+            }
+        }
+    }
+    if (labelsSheet && progress != null && policy != null) {
+        ModalBottomSheet(onDismissRequest = { labelsSheet = false }, containerColor = c.surfaceCard) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(MarkiroSizes.sp4), verticalArrangement = Arrangement.spacedBy(MarkiroSizes.sp2)) {
+                Text(stringResource(if (policy.source == "general") R.string.pool_general else R.string.pool_shift), style = t.strong, color = c.fg1)
+                Text(poolOrderText(policy.order), style = t.body, color = c.fg2)
+                if (progress.refreshFailed) Text(stringResource(R.string.pool_no_refresh), style = t.caption, color = c.warnFg)
+                val stock = progress.stock
+                if (stock == null) Text(stringResource(R.string.pool_count_unknown), style = t.body, color = c.warnFg)
+                else {
+                    Text(stringResource(R.string.pool_stock_boxes, stock.boxes), style = t.body, color = c.fg1)
+                    if ('P' in policy.order) Text(stringResource(R.string.pool_stock_pallets, stock.pallets), style = t.body, color = c.fg1)
+                }
+                progress.draft.box?.let { Text(stringResource(R.string.pool_box) + " · " + it, style = t.code, color = c.fg2) }
+                progress.draft.pallet?.let { Text(stringResource(R.string.pool_pallet) + " · " + it, style = t.code, color = c.fg2) }
+                PrimaryButton(stringResource(R.string.pool_refresh), cb.onRefreshPool)
+            }
+        }
+    }
+    val boxConfirm = state.boxConfirm
+    if (boxConfirm != null && progress != null) {
+        ModalBottomSheet(onDismissRequest = cb.onCancelEarlyBoxClose, containerColor = c.surfaceCard) {
+            Column(Modifier.padding(MarkiroSizes.sp4), verticalArrangement = Arrangement.spacedBy(MarkiroSizes.sp2)) {
+                Text(stringResource(R.string.pool_early), style = t.strong, color = c.fg1)
+                progress.draft.box?.let { Text(it, style = t.code, color = c.fg2) }
+                Text(stringResource(R.string.pool_early_count, boxConfirm.filled, boxConfirm.capacity), style = t.body, color = c.fg2)
+                PrimaryButton(stringResource(R.string.pool_finish_box), cb.onConfirmEarlyBoxClose)
+                MarkiroTextButton(stringResource(R.string.common_cancel), cb.onCancelEarlyBoxClose)
+            }
+        }
+    }
     if (teamSheet) {
         ModalBottomSheet(onDismissRequest = { teamSheet = false }, containerColor = c.surfaceCard) {
             Column(Modifier.padding(MarkiroSizes.sp4), verticalArrangement = Arrangement.spacedBy(MarkiroSizes.sp2)) {
@@ -332,7 +414,11 @@ fun WorkScreen(state: WorkUi, cb: WorkCallbacks) {
                     style = t.body,
                     color = c.fg2,
                 )
-                PrimaryButton(stringResource(R.string.pallet_close_confirm_confirm), cb.onConfirmEarlyPalletClose)
+                PrimaryButton(stringResource(when {
+                    progress == null -> R.string.pallet_close_confirm_confirm
+                    progress.draft.pallet == null -> R.string.pool_finish_pallet
+                    else -> R.string.pool_no_print
+                }), cb.onConfirmEarlyPalletClose)
                 MarkiroTextButton(stringResource(R.string.common_cancel), cb.onCancelEarlyPalletClose)
             }
         }
@@ -507,5 +593,59 @@ internal fun ValidationStatus(state: ValidationUi) {
         if (state.conflicts > 0) Text(stringResource(R.string.validation_conflict, state.conflicts), style = MarkiroTheme.type.caption, color = c.tone(Tone.Err).fg)
         Text(state.fetchedAt?.let { stringResource(R.string.validation_history_as_of, Iso.parse(it)?.let { at -> TimeText.ddmmHhmm(at) } ?: it) }
             ?: stringResource(R.string.validation_history_unknown), style = MarkiroTheme.type.caption, color = c.fg3)
+    }
+}
+
+internal fun PoolError.messageId() = when (this) {
+    PoolError.TAKEN -> R.string.pool_taken
+    PoolError.SPOILED -> R.string.pool_spoiled
+    PoolError.MISMATCH -> R.string.pool_mismatch
+    PoolError.OFFLINE -> R.string.pool_offline
+    PoolError.WRONG_STEP -> R.string.pool_wrong
+    PoolError.DUPLICATE -> R.string.pool_duplicate
+    PoolError.RETRY_LABEL -> R.string.pool_retry_label
+    PoolError.UNAVAILABLE -> R.string.pool_unavailable
+}
+
+@Composable
+private fun PoolHint(pool: PoolProgress, box: BoxUi, pallets: Boolean, onDetails: () -> Unit) {
+    val c = MarkiroTheme.colors
+    val t = MarkiroTheme.type
+    val empty = pool.stock?.let { (it.boxes == 0 && pool.draft.box == null) || (pallets && it.pallets == 0 && pool.draft.pallet == null) } == true
+    val tone = when {
+        pool.error != null -> Tone.Err
+        empty -> Tone.Warn
+        pool.boxClosed || pool.palletClosed -> Tone.Ok
+        else -> Tone.Info
+    }
+    val colors = c.tone(tone)
+    Column(Modifier.fillMaxWidth().padding(horizontal = MarkiroSizes.sp4).clip(RoundedCornerShape(MarkiroSizes.radius))
+        .background(colors.bg).clickable(onClick = onDetails).heightIn(min = 60.dp).padding(MarkiroSizes.sp2)) {
+        val note = when {
+            pool.checking -> stringResource(R.string.pool_checking)
+            pool.retrySscc != null -> stringResource(R.string.pool_retry_code, pool.retrySscc.takeLast(6))
+            pool.error == PoolError.TAKEN && pool.takenBy != null -> stringResource(R.string.pool_taken_by, pool.takenBy)
+            pool.error != null -> stringResource(pool.error.messageId())
+            pool.rescan != null -> stringResource(R.string.pool_restored, checkNotNull(pool.rescan).sscc.takeLast(6))
+            pool.palletClosed -> stringResource(R.string.pool_closed_pallet)
+            pool.boxClosed -> stringResource(R.string.pool_closed_box)
+            else -> null
+        }
+        note?.let { Text(it, Modifier.fillMaxWidth(), style = t.strong, color = colors.fg) }
+        Text(stringResource(when (pool.next) {
+            'P' -> R.string.pool_next_pallet
+            'B' -> R.string.pool_next_box
+            else -> R.string.pool_next_mark
+        }), Modifier.fillMaxWidth(), style = t.strong, color = colors.fg)
+        val hint = when {
+            pool.items > 0 && (pool.next != 'M' || pool.error != null) -> stringResource(R.string.pool_saved, pool.items)
+            pool.next == 'P' && pool.boxes > 0 -> stringResource(R.string.pool_saved_boxes, pool.boxes)
+            pool.next == 'M' -> stringResource(R.string.pool_remaining, box.capacity - pool.items)
+            pool.stock == null -> stringResource(R.string.pool_count_unknown)
+            pool.next == 'P' -> stringResource(R.string.pool_stock_pallets, pool.stock.pallets)
+            else -> stringResource(R.string.pool_stock_boxes, pool.stock.boxes)
+        }
+        Text(hint, Modifier.fillMaxWidth(), style = t.caption, color = c.fg2)
+        if (empty) Text(stringResource(R.string.pool_empty), style = t.caption, color = c.warnFg)
     }
 }

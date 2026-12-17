@@ -2313,6 +2313,8 @@ pub struct DeviceShiftTotals {
 #[serde(rename_all = "camelCase")]
 pub struct OfficeShift {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sscc_pool: Option<SsccPool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub set_items: Option<Vec<SetItem>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lot_number: Option<String>,
@@ -2434,6 +2436,8 @@ pub struct UnitLabelTotals {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ShiftCreate {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sscc_pool: Option<SsccPool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lot_number: Option<String>,
     pub product_id: String,
     pub line_id: String,
@@ -2478,6 +2482,8 @@ pub struct ShiftCreate {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ShiftUpdate {
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "nullable")]
+    pub sscc_pool: Option<Option<SsccPool>>,
     /// An explicit null clears the lot number; an absent field keeps it.
     #[serde(default, skip_serializing_if = "Option::is_none", with = "nullable")]
     pub lot_number: Option<Option<String>>,
@@ -2545,6 +2551,8 @@ pub struct ShiftCloseReasonSet {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceShift {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sscc_pool: Option<SsccPool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub set_items: Option<Vec<SetItem>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2617,6 +2625,8 @@ pub struct DeviceShift {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShiftSnapshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sscc_pool: Option<SsccPool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sscc_extensions: Option<crate::SsccExtensions>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2737,6 +2747,8 @@ pub struct DeviceShifts {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DeviceShiftCreate {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sscc_pool: Option<SsccPool>,
     /// The line displayed by the handheld while the operator filled the form.
     /// The host still resolves the actual assignment inside the transaction.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4119,4 +4131,12 @@ mod tests {
             "unknown device kind \"Station\""
         );
     }
+}
+
+/// One packing policy shared by all participants. Absent for print-on-close shifts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SsccPool {
+    pub source: String,
+    pub order: String,
 }

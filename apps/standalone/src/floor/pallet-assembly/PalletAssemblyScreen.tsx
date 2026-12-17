@@ -1,5 +1,19 @@
+import type { LabelTemplateSpec } from "@markiro/domain";
+import { z } from "zod";
+import type { PoolGrant } from "../../host/pools.js";
+import {
+  activeGrant,
+  cacheStock,
+  claimPoolLabel,
+  finishEarly,
+  earlyLevels,
+  clearEarly,
+  poolMessage,
+  unresolvedLabel,
+  type PoolClient,
+} from "../work/pool.js";
 import { classifyScan, isValidSscc, parseScannedSscc } from "@markiro/domain";
-import { Alert, Button, Input, type SignalTone } from "@markiro/ui";
+import { Select, Alert, Button, Input, type SignalTone } from "@markiro/ui";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -37,6 +51,7 @@ import type { PalletAssemblyPallet, PalletAssemblyStore, PalletAssemblyView } fr
 import "./pallet-assembly.css";
 
 export interface PalletAssemblyScreenProps {
+  poolApi?: PoolClient | undefined;
   local: LocalExecutor;
   store: PalletAssemblyStore;
   operator: FloorSession;
@@ -79,7 +94,36 @@ function thermalPrinter(settings: WorkstationSettings): PrinterProfile | null {
   return assigned?.paper === "a4" ? null : assigned;
 }
 
+const rollTemplate = {
+  widthMm: 58,
+  heightMm: 40,
+  dpi: 203,
+  language: "zpl",
+  elements: [
+    {
+      kind: "barcode",
+      id: "bc-sscc",
+      format: "code128",
+      data: "sscc",
+      xMm: 4,
+      yMm: 6,
+      sizeMm: 21,
+      moduleWidthMm: 0.25,
+    },
+    {
+      kind: "field",
+      id: "val-sscc",
+      field: "sscc",
+      fontSizePt: 11,
+      align: "center",
+      maxWidthMm: 54,
+      xMm: 2,
+      yMm: 29,
+    },
+  ],
+} satisfies LabelTemplateSpec;
 export function PalletAssemblyScreen({
+  poolApi,
   local,
   store,
   pairing,
@@ -104,6 +148,42 @@ export function PalletAssemblyScreen({
   const { t } = useTranslation(undefined, { keyPrefix: "floor.palletAssembly" });
   const { t: all, i18n } = useTranslation();
   const [queue] = useState(createWorkQueue);
+  const scope = { local, pairing, shiftId: "warehouse" };
+  const [mode, setMode] = useState<"auto" | "first" | "last">("auto");
+  const [held, setHeld] = useState<PoolGrant | null>(null);
+  const [scanPallet, setScanPallet] = useState(false);
+  const [retryLabel, setRetryLabel] = useState<string | null>(null);
+  useEffect(() => {
+    if (!poolApi) return;
+    const target = { local, pairing, shiftId: "warehouse" };
+    let cancelled = false;
+    void queue.run(async () => {
+      const [current, intent, early, [saved]] = await Promise.all([
+        activeGrant(target, "pallet"),
+        unresolvedLabel(target, "pallet"),
+        store.read().then((view) => earlyLevels(target, { pallet: view.open?.boxes.length ?? 0 })),
+        local.query(
+          "SELECT mode FROM floor_warehouse_roll WHERE host_id=? AND device_id=?",
+          [pairing.hostId, pairing.deviceId],
+          z.object({ mode: z.enum(["auto", "first", "last"]) }),
+        ),
+      ]);
+      if (cancelled) return;
+      setHeld(current);
+      setRetryLabel(intent?.state === "pending" ? intent.sscc : null);
+      setScanPallet(early.has("pallet"));
+      setMode(saved?.mode ?? (intent ? "first" : "auto"));
+    });
+    if (online)
+      void poolApi
+        .labelStock("warehouse")
+        .then((stock) => (cancelled ? undefined : cacheStock(target, stock)))
+        .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [poolApi, local, pairing, queue, online, store]);
+  const roll = mode !== "auto";
   const [load, setLoad] = useState<AssemblyLoad>({ kind: "loading" });
   const [panel, setPanel] = useState<Panel>({ kind: "assembly" });
   const [job, setJob] = useState<PalletAssemblyPallet | null>(null);
@@ -131,6 +211,7 @@ export function PalletAssemblyScreen({
 
   const change = useCallback(
     (next: Panel) => {
+      if (next.kind === "assembly" && latest.current.panel.kind === "assembly") return;
       epoch.current += 1;
       latest.current.panel = next;
       source.clearPendingInput();
@@ -154,14 +235,16 @@ export function PalletAssemblyScreen({
   const reread = useCallback(async () => {
     const current = latest.current.load;
     if (current.kind !== "ready") return;
-    const [next, selected] = await Promise.all([
+    const [next, selected, intent] = await Promise.all([
       store.read(),
       latest.current.job === null ? null : store.get(latest.current.job.id),
+      poolApi ? unresolvedLabel({ local, pairing, shiftId: "warehouse" }, "pallet") : null,
     ]);
     if (!alive.current) return;
+    setRetryLabel(intent?.state === "pending" ? intent.sscc : null);
     receive({ kind: "ready", data: { settings: current.data.settings, view: next } });
     if (selected !== null && selected.id === latest.current.job?.id) updateJob(selected);
-  }, [receive, store, updateJob]);
+  }, [local, pairing, poolApi, receive, store, updateJob]);
 
   const initialise = useCallback(async () => {
     const generation = ++loadGeneration.current;
@@ -247,6 +330,40 @@ export function PalletAssemblyScreen({
   }
 
   async function closePallet(pallet: PalletAssemblyPallet, settings: WorkstationSettings) {
+    if (roll) {
+      const grant = await activeGrant(scope, "pallet");
+      if (!grant) {
+        await local.transaction([finishEarly(scope, "pallet", pallet.boxes.length)]);
+        setScanPallet(true);
+        change({ kind: "assembly" });
+        setFeedback(null);
+        return;
+      }
+      const issuer = await assemblyIssuer(local);
+      if (!issuer) {
+        setFailure("issuerMissing");
+        return;
+      }
+      const result = await store.close(
+        pallet.id,
+        issuer.prefix,
+        rollTemplate,
+        pallet.boxes.map((b) => b.sscc),
+        issuer.digit,
+        grant,
+      );
+      if (result.kind !== "closed") {
+        setFailure(result.kind);
+        return;
+      }
+      await local.transaction([clearEarly(scope, "pallet")]);
+      setScanPallet(false);
+      setHeld(null);
+      callbacks.current.onRecorded();
+      change({ kind: "assembly" });
+      showFeedback({ title: all("pool.palletAccepted"), sscc: grant.sscc, tone: "ok" }, "ok");
+      return;
+    }
     const printer = thermalPrinter(settings);
     if (printer === null) {
       setFailure(
@@ -277,7 +394,7 @@ export function PalletAssemblyScreen({
     let result = await close();
     if (
       result.kind === "no_serials" &&
-      pallet.palletIssuer &&
+      (pallet.palletIssuer || poolApi) &&
       callbacks.current.online &&
       callbacks.current.onTopUp
     ) {
@@ -316,7 +433,45 @@ export function PalletAssemblyScreen({
       return;
     }
     const { sscc } = scan;
-    let result = await store.add(sscc);
+    let expectedIssuer: { owner?: string | null } = {};
+    if (roll) {
+      const current = await store.read();
+      const p = current.open;
+      const active = await activeGrant(scope, "pallet");
+      const finish =
+        (await earlyLevels(scope, { pallet: p?.boxes.length ?? 0 })).has("pallet") ||
+        !!(p && p.product.capacity !== null && p.boxes.length >= p.product.capacity);
+      if (active && finish && p) {
+        const state = latest.current.load;
+        if (state.kind === "ready") await closePallet(p, state.data.settings);
+        showFeedback({ title: all("pool.scanAgain"), sscc, tone: "warn" }, "duplicate");
+        return;
+      }
+      // An uncertain POST belongs to the original pallet. Re-read inside the
+      // scan queue so even a scan queued before the timeout retries that intent.
+      const intent = await unresolvedLabel(scope, "pallet");
+      if (!active && (intent?.state === "pending" || mode === "first" || finish)) {
+        try {
+          const grant = await claimPoolLabel(
+            scope,
+            "pallet",
+            sscc,
+            callbacks.current.online && poolApi ? poolApi.claimLabel : null,
+            p?.boxes.length ? (p.issuerCustomerId ?? null) : undefined,
+          );
+          setHeld(grant);
+          showFeedback({ title: all("pool.palletAccepted"), sscc, tone: "ok" }, "ok");
+          const state = latest.current.load;
+          if (finish && p && state.kind === "ready") await closePallet(p, state.data.settings);
+        } catch (error) {
+          showFeedback({ title: all(poolMessage(error)), tone: "error" }, "error");
+        }
+        return;
+      }
+      if (active) expectedIssuer = { owner: active.counterpartyId };
+    }
+    const add = () => (roll ? store.add(sscc, expectedIssuer) : store.add(sscc));
+    let result = await add();
     if (result.kind === "unknown_box" && callbacks.current.online) {
       let refreshed = false;
       try {
@@ -325,15 +480,15 @@ export function PalletAssemblyScreen({
       } catch {
         // The first attempt changed nothing. Keep the original result if the link goes down.
       }
-      if (refreshed && alive.current && !callbacks.current.isLeaving())
-        result = await store.add(sscc);
+      if (refreshed && alive.current && !callbacks.current.isLeaving()) result = await add();
     }
     if (result.kind === "added") {
       if (
+        !roll &&
         !result.full &&
         result.pallet.boxes.length === 1 &&
         callbacks.current.online &&
-        result.pallet.palletIssuer
+        (result.pallet.palletIssuer || poolApi)
       ) {
         void callbacks.current.onTopUp?.(result.pallet.palletIssuer).catch(() => undefined);
       }
@@ -352,7 +507,12 @@ export function PalletAssemblyScreen({
           ? t(callbacks.current.online ? "unknownOnline" : "unknownOffline")
           : null;
     showFeedback(
-      { title: t(result.kind), sscc, detail, tone },
+      {
+        title: result.kind === "wrong_issuer" ? all("pool.mismatch") : t(result.kind),
+        sscc,
+        detail,
+        tone,
+      },
       tone === "warn" ? "duplicate" : "error",
     );
   }
@@ -375,7 +535,7 @@ export function PalletAssemblyScreen({
     !hostBlocked &&
     !licenseBlocked &&
     !hasConflict &&
-    assigned?.paper !== "a4";
+    (roll || assigned?.paper !== "a4");
   const busy = pending > 0;
 
   const onScan = useRef<(raw: string) => void>(() => undefined);
@@ -644,6 +804,10 @@ export function PalletAssemblyScreen({
                   setFailure("stale");
                   return;
                 }
+                if (roll) {
+                  await local.transaction([clearEarly(scope, "pallet")]);
+                  setScanPallet(false);
+                }
                 callbacks.current.onRecorded();
                 setFeedback({ title: t("removeDone"), sscc: removeBox, tone: "info" });
                 change({ kind: "contents" });
@@ -665,7 +829,9 @@ export function PalletAssemblyScreen({
             ? t("boxCount", { count })
             : t("capacity", { current: count, capacity })}
         </p>
-        {printer !== null ? (
+        {roll ? (
+          <p>{all(held ? "pool.palletAccepted" : "pool.P")}</p>
+        ) : printer !== null ? (
           <p>{t("closeHelp", { printer: printer.name })}</p>
         ) : (
           <p>{t(assigned?.paper === "a4" ? "printerA4" : "printerMissing")}</p>
@@ -675,12 +841,20 @@ export function PalletAssemblyScreen({
     footer = (
       <>
         {scanBack}
-        {button(t("closeAndPrint"), () => run(() => closePallet(pallet, load.data.settings)), {
-          primary: true,
-          disabled:
-            count === 0 || printer === null || hasConflict || operatorBlocked || hostBlocked,
-        })}
-        {printer === null && settingsButton}
+        {button(
+          roll ? all("floor.work.closePallet") : t("closeAndPrint"),
+          () => run(() => closePallet(pallet, load.data.settings)),
+          {
+            primary: true,
+            disabled:
+              count === 0 ||
+              (!roll && printer === null) ||
+              hasConflict ||
+              operatorBlocked ||
+              hostBlocked,
+          },
+        )}
+        {!roll && printer === null && settingsButton}
       </>
     );
   } else if (panel.kind === "labels") {
@@ -920,7 +1094,7 @@ export function PalletAssemblyScreen({
           ? "registryHelp"
           : licenseBlocked
             ? "feature_disabled"
-            : assigned?.paper === "a4"
+            : !roll && assigned?.paper === "a4"
               ? "printerA4"
               : null;
     header = button(
@@ -935,6 +1109,49 @@ export function PalletAssemblyScreen({
     body = (
       <div className="pallet-assembly__split">
         <section className="pallet-assembly__surface pallet-assembly__scan">
+          {poolApi && (
+            <div className="pool-policy">
+              <Select
+                custom
+                size="floor"
+                label={all("pool.warehouse")}
+                value={mode}
+                options={[
+                  { value: "auto", label: all("pool.automatic") },
+                  { value: "first", label: all("pool.first") },
+                  { value: "last", label: all("pool.last") },
+                ]}
+                disabled={busy || !!retryLabel || !!held || scanPallet || !!open?.boxes.length}
+                onValueChange={(next) => {
+                  if (next !== "first" && next !== "last" && next !== "auto") return;
+                  run(async () => {
+                    await local.transaction([
+                      {
+                        sql: "INSERT INTO floor_warehouse_roll(host_id,device_id,mode) VALUES(?,?,?) ON CONFLICT(host_id,device_id) DO UPDATE SET mode=excluded.mode",
+                        values: [pairing.hostId, pairing.deviceId, next],
+                      },
+                    ]);
+                    setMode(next);
+                    setFeedback(null);
+                  });
+                }}
+              />
+            </div>
+          )}
+          {roll && (
+            <div className="pool-prompt" role="status">
+              <strong>
+                {all(
+                  retryLabel
+                    ? "pool.retry"
+                    : !held && (mode === "first" || scanPallet)
+                      ? "pool.P"
+                      : "pool.scanBoxes",
+                )}
+              </strong>
+              {retryLabel ? <code>{retryLabel}</code> : held && <code>{held.sscc}</code>}
+            </div>
+          )}
           {hasConflict && <Alert tone="error">{t("conflictBlock")}</Alert>}
           {readiness !== null ? (
             <Feedback
@@ -951,13 +1168,15 @@ export function PalletAssemblyScreen({
               <div role="status" aria-live="polite">
                 <Feedback
                   {...(feedback ?? {
-                    title: t("scanFirst"),
-                    detail: t("scanFirstHelp"),
+                    title: roll ? all("pool.roll") : t("scanFirst"),
+                    detail: roll
+                      ? all(mode === "first" ? "pool.first" : "pool.last")
+                      : t("scanFirstHelp"),
                     tone: "info",
                   })}
                 />
               </div>
-              {feedback !== null && (
+              {!roll && feedback !== null && (
                 <div className="pallet-assembly__next">
                   <Glyph name="barcode" size={28} />
                   <div>
@@ -977,7 +1196,7 @@ export function PalletAssemblyScreen({
         </section>
         <PalletSummary
           pallet={open}
-          disabled={busy}
+          disabled={busy || !!retryLabel}
           onContents={action(() => change({ kind: "contents" }))}
         />
       </div>
@@ -996,13 +1215,14 @@ export function PalletAssemblyScreen({
           {!knownRegistry && !hostBlocked
             ? button(t("refresh"), refreshRegistry, { primary: true, disabled: !online })
             : button(
-                t("closeAndPrint"),
+                roll ? all("floor.work.closePallet") : t("closeAndPrint"),
                 () => {
                   if (open !== null) change({ kind: "close", pallet: open });
                 },
                 {
                   primary: true,
                   disabled:
+                    !!retryLabel ||
                     (open?.boxes.length ?? 0) === 0 ||
                     hasConflict ||
                     operatorBlocked ||

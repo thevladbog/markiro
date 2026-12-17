@@ -1,3 +1,4 @@
+import { claimPoolLabel } from "../src/floor/work/pool.js";
 import { buildPalletLabelTemplates, buildSscc } from "@markiro/domain";
 import { describe, expect, it, vi } from "vitest";
 
@@ -70,6 +71,49 @@ function fixture(lots: readonly (string | null)[] = []) {
 }
 
 describe("warehouse pallet assembly", () => {
+  it("keeps a preprinted pallet with a single issuer, whichever order the boxes arrive", async () => {
+    const { db, store, load } = fixture();
+    await load();
+    db.prepare(
+      "UPDATE pallet_registry_boxes SET payload=json_set(payload,'$.counterpartyId',?,'$.palletIssuer',json(?)) WHERE sscc=?",
+    ).run(HOST_ID, JSON.stringify({ issuerPrefix: "4601234", extension: 3 }), FIRST);
+    expect(await store().add(FIRST, { owner: null })).toEqual({ kind: "wrong_issuer" });
+    expect((await store().add(FIRST, {})).kind).toBe("added");
+    expect(await store().add(SECOND, {})).toEqual({ kind: "wrong_issuer" });
+    expect((await store().read()).open?.boxes).toHaveLength(1);
+    db.close();
+  });
+  it("uses the scanned pallet, keeps automatic stock intact and queues no print", async () => {
+    const { db, store, load, local } = fixture();
+    await load();
+    const result = await store().add(FIRST);
+    if (result.kind !== "added") throw new Error(result.kind);
+    const sscc = buildSscc(1, PREFIX, 99);
+    const grant = await claimPoolLabel(
+      { shiftId: "warehouse", local, pairing: OWNER },
+      "pallet",
+      sscc,
+      async () => ({
+        sscc,
+        kind: "pallet",
+        counterpartyId: null,
+        block: {
+          id: crypto.randomUUID(),
+          extension: 1,
+          issuerPrefix: PREFIX,
+          fromSerial: 99,
+          toSerial: 99,
+        },
+      }),
+    );
+    expect(
+      await store().close(result.pallet.id, PREFIX, template.spec, [FIRST], 1, grant),
+    ).toMatchObject({ kind: "closed", pallet: { sscc, printState: "confirmed" } });
+    expect((await store().read()).pendingLabels).toHaveLength(0);
+    expect(db.prepare("SELECT next_serial FROM floor_sscc_blocks").get()).toMatchObject({
+      next_serial: 40,
+    });
+  });
   it("waits for complete, consistent issuer data and burns nothing across a partial update", async () => {
     const { db, store, load } = fixture();
     await load();

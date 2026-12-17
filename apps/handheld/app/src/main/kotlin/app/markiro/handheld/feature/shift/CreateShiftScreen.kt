@@ -48,12 +48,13 @@ import app.markiro.handheld.core.design.PrimaryButton
 import app.markiro.handheld.core.design.SecondaryButton
 import app.markiro.handheld.core.design.markiroFieldColors
 import app.markiro.handheld.core.network.host.ShiftCreateProductDto
+import app.markiro.handheld.core.network.host.SsccPoolDto
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
 
-private enum class CreatePage { PRODUCT, FORM, MODE, PLAN, BOX, PALLET, SHEET }
+private enum class CreatePage { PRODUCT, FORM, MODE, POOL, ORDER, PLAN, BOX, PALLET, SHEET }
 
 data class CreateShiftCallbacks(
     val onBack: () -> Unit = {},
@@ -106,6 +107,8 @@ fun CreateShiftScreen(state: CreateShiftUi, cb: CreateShiftCallbacks) {
 
     val title = when (page) {
         CreatePage.PRODUCT -> if (product == null) R.string.shift_create_title else R.string.shift_create_product
+        CreatePage.POOL -> R.string.pool_labels
+        CreatePage.ORDER -> R.string.pool_order
         CreatePage.MODE -> R.string.shift_create_mode
         CreatePage.PLAN -> if (product?.setItems.isNullOrEmpty()) R.string.shift_create_plan else R.string.set_plan
         CreatePage.BOX -> R.string.shift_create_box_template
@@ -165,6 +168,33 @@ fun CreateShiftScreen(state: CreateShiftUi, cb: CreateShiftCallbacks) {
                                 selected = selectedMode == mode,
                                 enabled = enabled,
                             ) { selectedMode = mode }
+                        }
+                    }
+                }
+                page == CreatePage.POOL -> {
+                    item {
+                        ChoiceField(stringResource(R.string.pool_print), selected = draft.poolOrder == null, enabled = canEdit) {
+                            cb.onEdit { it.copy(poolOrder = null) }
+                            pageOverride = null
+                        }
+                    }
+                    items(listOf("general", "shift")) { source ->
+                        ChoiceField(
+                            stringResource(if (source == "general") R.string.pool_general else R.string.pool_shift),
+                            stringResource(if (source == "general") R.string.pool_general_hint else R.string.pool_shift_hint),
+                            selected = draft.poolOrder != null && draft.poolSource == source, enabled = canEdit,
+                        ) {
+                            cb.onEdit { it.copy(poolSource = source, poolOrder = it.poolOrder ?: SsccPoolDto.orders(it.mode == CreateShiftMode.PALLETS).first()) }
+                            pageOverride = CreatePage.ORDER
+                        }
+                    }
+                }
+                page == CreatePage.ORDER -> {
+                    item { Text(stringResource(R.string.pool_order_hint), style = type.caption, color = colors.fg2) }
+                    items(SsccPoolDto.orders(draft.mode == CreateShiftMode.PALLETS)) { order ->
+                        ChoiceField(poolOrderText(order), selected = draft.poolOrder == order, enabled = canEdit) {
+                            cb.onEdit { it.copy(poolOrder = order) }
+                            pageOverride = null
                         }
                     }
                 }
@@ -278,6 +308,18 @@ fun CreateShiftScreen(state: CreateShiftUi, cb: CreateShiftCallbacks) {
                             }
                         }
                         item {
+                            if (options.ssccPoolsAllowed) {
+                                ChoiceField(stringResource(R.string.pool_labels),
+                                    stringResource(when {
+                                        draft.poolOrder == null -> R.string.pool_print
+                                        draft.poolSource == "general" -> R.string.pool_general
+                                        else -> R.string.pool_shift
+                                    }), enabled = canEdit) { pageOverride = CreatePage.POOL }
+                                draft.poolOrder?.let {
+                                    ChoiceField(stringResource(R.string.pool_order), poolOrderText(it),
+                                        enabled = canEdit) { pageOverride = CreatePage.ORDER }
+                                }
+                            }
                             ChoiceField(stringResource(R.string.shift_create_box_template),
                                 draft.template(options, "box")?.name ?: stringResource(R.string.shift_create_no_template),
                                 enabled = canEdit) { pageOverride = CreatePage.BOX }
@@ -304,7 +346,16 @@ fun CreateShiftScreen(state: CreateShiftUi, cb: CreateShiftCallbacks) {
                 state.pending -> PrimaryButton(stringResource(R.string.shift_create_retry), cb.onSubmit, !state.busy)
                 options == null -> PrimaryButton(stringResource(R.string.shift_create_retry), cb.onReload, !state.busy)
                 page == CreatePage.MODE -> PrimaryButton(stringResource(R.string.shift_create_mode_choose), {
-                    cb.onEdit { it.copy(mode = selectedMode) }
+                    cb.onEdit { draft ->
+                        val order = draft.poolOrder?.let {
+                            when (selectedMode) {
+                                CreateShiftMode.VALIDATION -> null
+                                CreateShiftMode.BOXES -> it.replace("P", "")
+                                CreateShiftMode.PALLETS -> if ('P' in it) it else "P$it"
+                            }
+                        }
+                        draft.copy(mode = selectedMode, poolOrder = order)
+                    }
                     pageOverride = null
                 }, canEdit && (selectedMode != CreateShiftMode.PALLETS || options.palletsAllowed))
                 page == CreatePage.PLAN -> PrimaryButton(stringResource(R.string.shift_create_plan_save), {

@@ -1178,6 +1178,7 @@ fn an_entered_shift_carries_its_snapshot_and_the_list_never_does() {
     let list: DeviceShifts = serde_json::from_value(fixture("device-shifts.json")).unwrap();
     assert_eq!(
         DeviceShift {
+            sscc_pool: None,
             set_items: None,
             snapshot: None,
             ..entered

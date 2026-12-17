@@ -115,17 +115,19 @@ class WarehousePallets(
      * this same pallet already holds it under.
      */
     suspend fun attach(sscc: String, operatorId: String?): AttachResult = db.recovery.exclusive {
-        lock.withLock { attachOwned(sscc, operatorId) }
+        lock.withLock { held -> attachOwned(held, sscc, operatorId) }
     }
 
-    private suspend fun attachOwned(sscc: String, operatorId: String?): AttachResult {
+    internal suspend fun attachOwned(held: PalletLock.Held, sscc: String, operatorId: String?): AttachResult {
+        lock.requireHeld(held)
         val deviceId = deviceId() ?: return AttachResult.Unavailable
-        // The registry lists boxes and never pallets, so a pallet label would
-        // otherwise read as an unknown box. Extension digit 1 is a pallet SSCC
-        // by construction; the lookup catches a pallet this device closed
-        // whose label was reprinted under some other numbering.
-        if (sscc.firstOrNull() == '1' || db.palletDao().bySscc(sscc) != null) return AttachResult.ThatIsAPallet
-        val box = db.boxRegistryDao().bySscc(sscc) ?: return AttachResult.UnknownBox
+        // The host can issue boxes with any extension, including 1. Its registry
+        // takes precedence over the legacy digit heuristic.
+        val box = db.boxRegistryDao().bySscc(sscc)
+        if (db.palletDao().bySscc(sscc) != null ||
+            (sscc.firstOrNull() == '1' && (box == null || db.deviceConfigDao().get()?.backend != "host")))
+            return AttachResult.ThatIsAPallet
+        if (box == null) return AttachResult.UnknownBox
         val open = db.palletDao().openWarehouse(deviceId)
         // A concrete foreign SSCC means another device already CLOSED a pallet
         // around this box: that is a real, already-settled conflict, and it
