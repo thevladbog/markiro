@@ -97,7 +97,7 @@ async fn concurrent_claim_has_one_winner_and_one_replay() {
         "timeZone":org["timeZone"],"expectedRev":org["rev"]
     }))).await;
     assert_eq!(status, StatusCode::CONFLICT, "{result}");
-    assert_eq!(result["details"]["constraint"], "sscc_pool");
+    assert_eq!(result["error"]["details"]["constraint"], "sscc_pool");
     let (_, roll) = admin
         .call(
             "POST",
