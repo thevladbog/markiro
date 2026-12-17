@@ -55,7 +55,7 @@ import {
   formatUpdated,
 } from "./shared.js";
 
-type Operation = "submit" | "refresh" | "receive" | "recoverReceipt";
+type Operation = "submit" | "refresh" | "receive" | "recoverReceipt" | "replay";
 type OrderNotice = { tone: "error" | "ok"; text: string };
 
 function useOrderClock(expiresAt: string | null): Date {
@@ -326,14 +326,18 @@ function OrderDetails({ order, navigation }: { order: ChzOrder; navigation: Orde
 
   const needsRecovery = needsReceiptRecovery(order);
   const canRecover = access.allowed && needsRecovery && order.orderId !== null;
+  const canReplay =
+    needsRemoteId && !access.pending && !connection && session.user.role === "admin";
 
   async function run(next: Operation) {
-    if (inFlight.current || connection === null) return;
+    if (inFlight.current || (next === "replay" ? !canReplay : connection === null)) return;
     inFlight.current = true;
     setOperation(next);
     setNotice(undefined);
     try {
       const updated = await session.call((token) => {
+        if (next === "replay") return session.api.replayChzOrder(token, order.id);
+        if (connection === null) throw new ChzError("feature_disabled");
         if (next === "submit") return session.api.submitChzOrder(token, order.id, connection);
 
         if (next === "receive") return session.api.receiveChzOrder(token, order.id, connection);
@@ -347,6 +351,9 @@ function OrderDetails({ order, navigation }: { order: ChzOrder; navigation: Orde
         );
       });
       client.setQueryData(codeOrderKey(order.id), updated);
+      if (next === "replay") {
+        setNotice({ tone: "ok", text: t("office.chzDocuments.detail.replayed") });
+      }
       if (
         next === "recoverReceipt" &&
         updated.receivedCount === order.receivedCount &&
@@ -632,7 +639,30 @@ function OrderDetails({ order, navigation }: { order: ChzOrder; navigation: Orde
           {t("office.chzDocuments.detail.receiveReconcile")}
         </Alert>
       )}
-      {needsRemoteId && (
+      {canReplay && (
+        <Alert
+          tone="warn"
+          title={t("office.chzDocuments.detail.reconcileTitle")}
+          action={
+            <Button
+              variant="secondary"
+              disabled={busy}
+              loading={operation === "replay"}
+              onClick={() => void run("replay")}
+            >
+              {t("office.chzDocuments.detail.replay")}
+            </Button>
+          }
+        >
+          {t("office.chzDocuments.detail.replayHint")}
+          {remoteId && (
+            <div>
+              {t("office.chzDocuments.detail.orderId")} {remoteId}
+            </div>
+          )}
+        </Alert>
+      )}
+      {needsRemoteId && access.allowed && connection && (
         <Alert tone="warn" title={t("office.chzDocuments.detail.reconcileTitle")}>
           <div className="chz-documents__form-block">
             <span>{t("office.chzDocuments.detail.reconcileHint")}</span>

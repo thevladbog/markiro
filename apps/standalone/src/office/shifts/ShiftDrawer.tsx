@@ -188,7 +188,7 @@ export function ShiftDrawer({ id, onClose }: ShiftDrawerProps) {
   const { t } = useTranslation();
   const canPlan = useCan("planShifts");
   const { user } = useOfficeSession();
-  const { allowed: chzAllowed } = useChzAccess();
+  const chz = useChzAccess();
   const queryClient = useQueryClient();
   const [params, setParams] = useSearchParams();
   const location = useLocation();
@@ -288,7 +288,7 @@ export function ShiftDrawer({ id, onClose }: ShiftDrawerProps) {
         title={title}
         closeLabel={t("office.shiftCard.close")}
         onClose={requestClose}
-        busy={(chzAllowed && dialog === "chz") || (editing && editStatus.sending)}
+        busy={dialog === "chz" || (editing && editStatus.sending)}
         footer={footer}
         headerActions={headerActions}
         titleExtra={titleExtra}
@@ -422,6 +422,8 @@ export function ShiftDrawer({ id, onClose }: ShiftDrawerProps) {
     );
   }
 
+  const canManageChz =
+    user.role === "admin" && current.status === "closed" && !demo && !setAssembly;
   const headerActions = (
     <RowActions className="shift-drawer__actions">
       {editable && (
@@ -442,21 +444,12 @@ export function ShiftDrawer({ id, onClose }: ShiftDrawerProps) {
           {t("office.shifts.export")}
         </Button>
       )}
-      {chzAllowed &&
-        user.role === "admin" &&
-        current.status === "closed" &&
-        current.mode === "aggregation" &&
-        !demo &&
-        !setAssembly && (
-          <Button variant="secondary" onClick={() => setDialog("chz")}>
-            {t("office.chz.action")}
-          </Button>
-        )}
-      {chzAllowed &&
-        user.role === "admin" &&
-        current.status === "closed" &&
-        !demo &&
-        !setAssembly && <ChzProductionButton shiftId={id} />}
+      {canManageChz && !chz.pending && current.mode === "aggregation" && (
+        <Button variant="secondary" onClick={() => setDialog("chz")}>
+          {t(chz.allowed ? "office.chz.action" : "office.chz.reservations")}
+        </Button>
+      )}
+      {canManageChz && chz.allowed && <ChzProductionButton shiftId={id} />}
       {user.role === "admin" && current.status === "closed" && !demo && (
         <Link {...chzDocumentsFromShift(navigationState, id)}>
           {t("office.chz.documentsFromShift")}
@@ -490,6 +483,7 @@ export function ShiftDrawer({ id, onClose }: ShiftDrawerProps) {
     <div className="office-stack">
       <ShiftStatusLine shift={current} demo={demo} showPhase={false} />
       {current.status === "closed" && !demo && <ChzCodeCheckBadge shift={current} />}
+      {canManageChz && dialog !== "chz" && !chz.pending && chz.notice}
 
       {notice && (
         <Alert tone="ok" id={noticeId} tabIndex={-1}>
@@ -560,7 +554,7 @@ export function ShiftDrawer({ id, onClose }: ShiftDrawerProps) {
           onClose={() => setForm(null)}
         />
       )}
-      {chzAllowed && dialog === "chz" && (
+      {dialog === "chz" && (
         <Suspense fallback={null}>
           <ChzAggregationDialog shift={current} onClose={() => setDialog(null)} />
         </Suspense>

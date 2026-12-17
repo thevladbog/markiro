@@ -13,6 +13,7 @@ import {
 } from "../../host/chz-aggregation.js";
 import type { OfficeShift } from "../../host/protocol.js";
 import { useOfficeQuery } from "../office-query.js";
+import { useChzAccess } from "./access.js";
 import { Contour } from "./Contour.js";
 import { useOfficeSession } from "../office-session.js";
 import { LoadError, PageLoading } from "../page-state.js";
@@ -68,6 +69,7 @@ export function ChzAggregationDialog({
   const { t } = useTranslation();
   const id = useId();
   const session = useOfficeSession();
+  const access = useChzAccess();
   const queryClient = useQueryClient();
   const settingsKey = useChzConnectionKey();
   const [connection] = useState(() => readChzConnection(settingsKey));
@@ -102,31 +104,41 @@ export function ChzAggregationDialog({
   const journalChecked = journalCheckedFor === restoreTarget;
   const canSend = noActiveReport && !restoreCheck;
   const canRelease = !restoreCheck && report?.canRelease === true;
+  const localOnly = !access.allowed && !access.pending;
+  const canReleaseOther =
+    localOnly && !otherStatus.data?.restoreCheckRequired && otherReport?.canRelease === true;
   const canRecover = canConfirmAbsence || (!canRelease && unlinkedAttempt);
   const canRefresh = report?.state === "submitted";
   const ready = view !== undefined && !status.isError && !status.isFetching;
   const unsupportedGroup = /^(tobacco|otp|ncp)$/u.test(view?.productGroup ?? "");
   const eligible =
     ready && canSend && !unsupportedGroup && Boolean(view.participantInn && view.productGroup);
-  const canContinue = ready && connection !== null && !busy;
+  const canContinue = access.allowed && ready && connection !== null && !busy;
   const levelLabel = t("office.chz." + level);
 
-  async function run(next: Operation) {
-    if (inFlight.current || connection === null) return;
+  async function run(next: Operation, releaseEnvironment = environment) {
+    if (inFlight.current || (next !== "release" && !canContinue)) return;
     inFlight.current = true;
     setOperation(next);
     setFailure(undefined);
-    setResult(undefined);
+    if (next !== "release") setResult(undefined);
     try {
       if (next === "preview") {
         const { document, productGroup } = await session.call((token) =>
           session.api.getChzAggregationPreview(token, shift.id, environment, level),
         );
         setPrepared({ document, productGroup });
-      } else if (next === "release" && report?.canRelease === true) {
-        const attemptId = report.attemptId;
+      } else if (next === "release") {
+        const reservation = releaseEnvironment === environment ? report : otherReport;
+        if (!reservation?.canRelease) return;
         await session.call((token) =>
-          session.api.releaseChzAggregation(token, shift.id, environment, level, attemptId),
+          session.api.releaseChzAggregation(
+            token,
+            shift.id,
+            releaseEnvironment,
+            level,
+            reservation.attemptId,
+          ),
         );
       } else if (next === "confirmNoDocument" && canConfirmAbsence && journalChecked) {
         setJournalCheckedFor(undefined);
@@ -140,7 +152,10 @@ export function ChzAggregationDialog({
             attemptId,
           ),
         );
-      } else if (next === "refresh" || (next === "submit" && prepared !== undefined)) {
+      } else if (
+        connection !== null &&
+        (next === "refresh" || (next === "submit" && prepared !== undefined))
+      ) {
         const response = await session.call((officeToken) => {
           const target = { ...connection, officeToken, shiftId: shift.id, level };
           if (next === "refresh") {
@@ -156,7 +171,7 @@ export function ChzAggregationDialog({
       setFailure(chzErrorCode(error));
     } finally {
       if (next !== "preview") {
-        await status.refetch();
+        await (releaseEnvironment === environment ? status : otherStatus).refetch();
         await queryClient.invalidateQueries({ queryKey: ["office", "chz-documents"] });
       }
       if (next === "submit") setPrepared(undefined);
@@ -195,10 +210,10 @@ export function ChzAggregationDialog({
               {t("office.chz.submit")}
             </Button>
           ) : canRelease ? (
-            <Button disabled={!canContinue} onClick={() => void run("release")}>
+            <Button disabled={!ready || busy} onClick={() => void run("release")}>
               {t("office.chz.release")}
             </Button>
-          ) : canSend ? (
+          ) : localOnly ? null : canSend ? (
             <Button disabled={!canContinue || !eligible} onClick={() => void run("preview")}>
               {t("office.chz.review")}
             </Button>
@@ -229,6 +244,7 @@ export function ChzAggregationDialog({
       }
     >
       <div className="office-stack">
+        {access.notice && <div inert={busy}>{access.notice}</div>}
         {prepared !== undefined ? (
           <>
             {environment === "production" && (
@@ -291,7 +307,7 @@ export function ChzAggregationDialog({
                 setResult(undefined);
               }}
             />
-            {connection === null ? (
+            {connection === null && access.allowed ? (
               <Alert tone="info">
                 {t("office.chz.connectionNeeded")}{" "}
                 <Link to="/chz" onClick={onClose}>
@@ -308,7 +324,13 @@ export function ChzAggregationDialog({
             {status.isError && (
               <LoadError error={status.error} onRetry={() => void status.refetch()} />
             )}
-            {ready && canSend && (!view.participantInn || !view.productGroup) && (
+            {localOnly && otherStatus.isError && (
+              <LoadError error={otherStatus.error} onRetry={() => void otherStatus.refetch()} />
+            )}
+            {localOnly && ready && otherStatus.isSuccess && !report && !otherReport && (
+              <Alert tone="info">{t("office.chz.noReservation")}</Alert>
+            )}
+            {access.allowed && ready && canSend && (!view.participantInn || !view.productGroup) && (
               <Alert tone="warn">{t("office.chz.missingProfile")}</Alert>
             )}
             {ready && unsupportedGroup && (
@@ -328,7 +350,7 @@ export function ChzAggregationDialog({
                 </Link>
               </>
             )}
-            {canRecover && (
+            {access.allowed && canRecover && (
               <Input
                 id={id + "-document"}
                 label={t("office.chz.findDocument")}
@@ -338,18 +360,30 @@ export function ChzAggregationDialog({
                 onChange={(event) => setDocumentId(event.target.value)}
               />
             )}
-            {canConfirmAbsence && connection !== null && documentId.trim() === "" && (
-              <Checkbox
-                label={t("office.chz.restoreJournalChecked")}
-                checked={journalChecked}
-                disabled={!canContinue}
-                onCheckedChange={(checked) =>
-                  setJournalCheckedFor(checked ? restoreTarget : undefined)
-                }
-              />
-            )}
+            {access.allowed &&
+              canConfirmAbsence &&
+              connection !== null &&
+              documentId.trim() === "" && (
+                <Checkbox
+                  label={t("office.chz.restoreJournalChecked")}
+                  checked={journalChecked}
+                  disabled={!canContinue}
+                  onCheckedChange={(checked) =>
+                    setJournalCheckedFor(checked ? restoreTarget : undefined)
+                  }
+                />
+              )}
             {otherReport != null && (
               <ReportStatus report={otherReport} environment={otherEnvironment} inactive />
+            )}
+            {canReleaseOther && (
+              <Button
+                variant="secondary"
+                disabled={busy || otherStatus.isFetching || otherStatus.isError}
+                onClick={() => void run("release", otherEnvironment)}
+              >
+                {t("office.chz.release")} · {t("office.chz." + otherEnvironment)}
+              </Button>
             )}
           </>
         )}

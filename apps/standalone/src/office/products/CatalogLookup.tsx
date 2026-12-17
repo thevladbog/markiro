@@ -230,7 +230,10 @@ function Compare({
 // The parent keys lookup by the normalized GTIN. A late reply cannot reach
 // the form after its barcode changes, even when the previous call succeeds.
 export function CatalogLookup(fields: LookupProps) {
-  return useChzAccess().allowed ? <LicensedLookup {...fields} /> : null;
+  const access = useChzAccess();
+  const session = useOfficeSession();
+  if (session.user.role !== "admin" || fields.product?.demo || access.pending) return null;
+  return access.allowed ? <LicensedLookup {...fields} /> : access.notice;
 }
 
 function LicensedLookup(fields: LookupProps) {
@@ -241,7 +244,6 @@ function LicensedLookup(fields: LookupProps) {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
   const [applied, setApplied] = useState(false);
-  if (session.user.role !== "admin" || fields.product?.demo) return null;
   if (!connection)
     return fields.product ? (
       <CatalogStatus gtin={fields.gtin} />

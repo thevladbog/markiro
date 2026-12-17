@@ -60,6 +60,7 @@ export function fakeHostApi(overrides: Partial<FakeHostApi> = {}): FakeHostApi {
       unexpected("checkChzOrderConnection"),
     ),
     submitChzOrder: vi.fn<HostApi["submitChzOrder"]>(() => unexpected("submitChzOrder")),
+    replayChzOrder: vi.fn<HostApi["replayChzOrder"]>(() => unexpected("replayChzOrder")),
     refreshChzOrder: vi.fn<HostApi["refreshChzOrder"]>(() => unexpected("refreshChzOrder")),
     receiveChzOrder: vi.fn<HostApi["receiveChzOrder"]>(() => unexpected("receiveChzOrder")),
     exportChzOrder: vi.fn<HostApi["exportChzOrder"]>(() => unexpected("exportChzOrder")),

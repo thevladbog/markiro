@@ -413,6 +413,7 @@ pub fn invoke_handler<R: tauri::Runtime>(
         chz_aggregation::chz_refresh,
         chz_orders::chz_order_check_connection,
         chz_orders::chz_order_submit,
+        chz_orders::chz_order_replay,
         chz_orders::chz_order_refresh,
         chz_orders::chz_order_receive,
         chz_orders::chz_order_export,

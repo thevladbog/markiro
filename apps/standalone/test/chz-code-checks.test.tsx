@@ -37,6 +37,9 @@ it("keeps a saved connection idle without the CHZ license and hides manual check
   expect(session.api.getLicense).toHaveBeenCalled();
   expect(session.api.runChzCodeCheck).not.toHaveBeenCalled();
   expect(within(popover).queryByRole("button", { name: "Запустить проверку" })).toBeNull();
+  expect(within(popover).getByRole("link", { name: "Лицензия" }).getAttribute("href")).toBe(
+    "/about#license",
+  );
 });
 
 it("starts from the configured office and lists only the problem codes of the selected shift", async () => {

@@ -315,6 +315,17 @@ impl Office<'_> {
         }
     }
 
+    // This command only acknowledges a journaled outcome on the paired host.
+    // An empty journal must never fall through to a fresh request to СУЗ.
+    pub(super) async fn replay_pending(&self, journal: &Journal) -> Result<Order, Error> {
+        let _operation = journal.acquire()?;
+        let mut ledger = journal.open().await?;
+        let order = self.order().await?;
+        self.replay(&mut ledger, &order.epoch)
+            .await?
+            .ok_or_else(|| "chz_order_journal_empty".into())
+    }
+
     pub(super) async fn refresh(
         &self,
         journal: &Journal,

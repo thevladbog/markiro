@@ -18,7 +18,7 @@ export function useChzAccess() {
       notice: <LoadError error={license.error} onRetry={() => void license.refetch()} />,
     };
   }
-  if (license.isPending) return { allowed: false, notice: <PageLoading /> };
+  if (license.isPending) return { allowed: false, pending: true, notice: <PageLoading /> };
   if (license.data.features.chzIntegration !== true) {
     return {
       allowed: false,
