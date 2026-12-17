@@ -317,6 +317,8 @@ function artifactEntry(
     "MKR-INS-15": ["2026.11/01", "2026-11-13"],
     "MKR-INS-16": ["2026.11/01", "2026-11-13"],
     "MKR-INS-17": ["2026.12/01", "2026-12-09"],
+    "MKR-INS-18": ["2026.12/01", "2026-12-18"],
+    "MKR-INS-19": ["2026.12/01", "2026-12-18"],
   };
   const [revision, effectiveDate] = releaseOverride ??
     INSTRUCTION_RELEASES[code] ?? ["2026.08/01", "2026-08-15"];
@@ -383,6 +385,11 @@ function validArtifacts(): {
   artifacts.push(artifactEntry("MKR-INS-16", "ru", "pdfa-2b"));
   artifacts.push(artifactEntry("MKR-INS-16", "en", "pdfa-2b"));
   artifacts.push(artifactEntry("MKR-INS-17", "ru", "pdfa-2b"));
+  artifacts.push(artifactEntry("MKR-INS-17", "en", "pdfa-2b"));
+  artifacts.push(artifactEntry("MKR-INS-18", "ru", "pdfa-2b"));
+  artifacts.push(artifactEntry("MKR-INS-18", "en", "pdfa-2b"));
+  artifacts.push(artifactEntry("MKR-INS-19", "ru", "pdfa-2b"));
+  artifacts.push(artifactEntry("MKR-INS-19", "en", "pdfa-2b"));
   for (const code of ["MKR-PD-01", "MKR-PD-02"] as const) {
     for (const locale of ["ru", "en"] as const)
       artifacts.push(artifactEntry(code, locale, "pdfa-2b", ["2026.10/01", "2026-10-30"]));
@@ -1292,9 +1299,9 @@ describe("legal artifact release generation", () => {
     );
 
     expect(beforePublishCalls).toBe(1);
-    expect(entries).toHaveLength(46);
-    expect(dependencies.converted).toHaveLength(41);
-    expect(dependencies.requests).toHaveLength(46);
+    expect(entries).toHaveLength(51);
+    expect(dependencies.converted).toHaveLength(46);
+    expect(dependencies.requests).toHaveLength(51);
     expect(
       dependencies.requests.map(
         ({ code, locale, kind, verificationUrl }) => `${code}|${locale}|${kind}|${verificationUrl}`,
@@ -1337,6 +1344,11 @@ describe("legal artifact release generation", () => {
       "MKR-INS-16|ru|legal-pdf|https://markiro.app/d/MKR-INS-16/2026.11/01/13.11.2026",
       "MKR-INS-16|en|legal-pdf|https://markiro.app/d/MKR-INS-16/2026.11/01/13.11.2026",
       "MKR-INS-17|ru|legal-pdf|https://markiro.app/d/MKR-INS-17/2026.12/01/09.12.2026",
+      "MKR-INS-17|en|legal-pdf|https://markiro.app/d/MKR-INS-17/2026.12/01/09.12.2026",
+      "MKR-INS-18|ru|legal-pdf|https://markiro.app/d/MKR-INS-18/2026.12/01/18.12.2026",
+      "MKR-INS-18|en|legal-pdf|https://markiro.app/d/MKR-INS-18/2026.12/01/18.12.2026",
+      "MKR-INS-19|ru|legal-pdf|https://markiro.app/d/MKR-INS-19/2026.12/01/18.12.2026",
+      "MKR-INS-19|en|legal-pdf|https://markiro.app/d/MKR-INS-19/2026.12/01/18.12.2026",
       "MKR-LIC-01|ru|legal-pdf|https://markiro.app/d/MKR-LIC-01/2026.10/01/30.10.2026",
       "MKR-PD-02|ru|legal-pdf|https://markiro.app/d/MKR-PD-02/2026.10/01/30.10.2026",
       "MKR-PD-02|en|legal-pdf|https://markiro.app/d/MKR-PD-02/2026.10/01/30.10.2026",
@@ -1351,12 +1363,12 @@ describe("legal artifact release generation", () => {
       new Set(["2026.08/01", "2026.10/01", "2026.10/02", "2026.11/01", "2026.12/01"]),
     );
     expect(new Set(entries.map(({ effectiveDate }) => effectiveDate))).toEqual(
-      new Set(["2026-08-15", "2026-10-29", "2026-10-30", "2026-11-13", "2026-12-09"]),
+      new Set(["2026-08-15", "2026-10-29", "2026-10-30", "2026-11-13", "2026-12-09", "2026-12-18"]),
     );
-    expect(entries.filter(({ kind }) => kind === "pdfa-2b")).toHaveLength(41);
+    expect(entries.filter(({ kind }) => kind === "pdfa-2b")).toHaveLength(46);
     expect(await readdir(path.dirname(outDir))).toEqual(["legal"]);
     expect(await readdir(outDir)).toEqual(["artifacts.json", "files"]);
-    expect(await readdir(path.join(outDir, "files"))).toHaveLength(46);
+    expect(await readdir(path.join(outDir, "files"))).toHaveLength(51);
     expect(await readFile(path.join(outDir, "artifacts.json"), "utf8")).toBe(
       canonicalArtifactManifest(entries),
     );
@@ -1472,7 +1484,7 @@ describe("legal artifact release generation", () => {
     );
     await expect(
       generateLegalArtifacts({ ...generation, check: true }, fakeGenerationDependencies()),
-    ).resolves.toHaveLength(46);
+    ).resolves.toHaveLength(51);
 
     const changed = path.join(outDir, "files", "markiro_mkr-pd-01_2026.08-01_ru.pdf");
     await writeFile(changed, "%PDF-1.7\nchanged\n%%EOF\n");

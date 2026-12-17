@@ -10,6 +10,8 @@ import { STATION_EXCEPTIONS_CONTENT } from "./documents/station-exceptions.js";
 import { STATION_OPERATOR_SHIFT_CONTENT } from "./documents/station-operator-shift.js";
 import { STATION_WORK_CYCLE_CONTENT } from "./documents/station-work-cycle.js";
 import { STANDALONE_CHESTNY_ZNAK_CONTENT } from "./documents/standalone-chestny-znak.js";
+import { STANDALONE_SSCC_POOLS_CONTENT } from "./documents/standalone-sscc-pools.js";
+import { STANDALONE_SSCC_EXTENSION_DIGITS_CONTENT } from "./documents/standalone-sscc-extension-digits.js";
 import { STANDALONE_BACKUPS_CONTENT } from "./documents/standalone-backups.js";
 import { STANDALONE_MARKED_SETS_CONTENT } from "./documents/standalone-marked-sets.js";
 import { STANDALONE_WAREHOUSE_CONTENT } from "./documents/standalone-warehouse.js";
@@ -51,6 +53,8 @@ const LEGAL_DOCUMENT_CODES = [
   "MKR-INS-15",
   "MKR-INS-16",
   "MKR-INS-17",
+  "MKR-INS-18",
+  "MKR-INS-19",
 ] as const;
 const LEGAL_DOCUMENT_STATUSES = ["draft", "active", "superseded", "withdrawn"] as const;
 
@@ -76,6 +80,8 @@ export const LEGAL_DOCUMENT_KIND_BY_CODE = {
   "MKR-INS-15": "instruction",
   "MKR-INS-16": "instruction",
   "MKR-INS-17": "instruction",
+  "MKR-INS-18": "instruction",
+  "MKR-INS-19": "instruction",
 } as const satisfies Record<LegalDocumentCode, LegalDocumentKind>;
 
 export function legalDocumentKind(code: LegalDocumentCode): LegalDocumentKind {
@@ -97,6 +103,9 @@ const INSTRUCTION_EN_PUBLISHED: ReadonlySet<LegalDocumentCode> = new Set([
   "MKR-INS-14",
   "MKR-INS-15",
   "MKR-INS-16",
+  "MKR-INS-17",
+  "MKR-INS-18",
+  "MKR-INS-19",
 ]);
 
 const RUSSIAN_ONLY_LEGAL: ReadonlySet<LegalDocumentCode> = new Set([
@@ -301,7 +310,26 @@ export const LEGAL_RELEASES = [
     effectiveDate: "2026-12-09",
     status: "active",
     operatorProfileId: "operator-2026-10-30",
-    routes: { ru: "/instruktsii/chestny-znak/" },
+    routes: { ru: "/instruktsii/chestny-znak/", en: "/en/instructions/chestny-znak/" },
+  },
+  {
+    code: "MKR-INS-18",
+    revision: "2026.12/01",
+    effectiveDate: "2026-12-18",
+    status: "active",
+    operatorProfileId: "operator-2026-10-30",
+    routes: { ru: "/instruktsii/puly-sscc/", en: "/en/instructions/sscc-pools/" },
+  },
+  {
+    code: "MKR-INS-19",
+    revision: "2026.12/01",
+    effectiveDate: "2026-12-18",
+    status: "active",
+    operatorProfileId: "operator-2026-10-30",
+    routes: {
+      ru: "/instruktsii/tsifry-rasshireniya-sscc/",
+      en: "/en/instructions/sscc-extension-digits/",
+    },
   },
   {
     code: "MKR-LIC-01",
@@ -394,6 +422,8 @@ export const LEGAL_DOCUMENTS: readonly LegalDocumentSource[] = [
   { releaseKey: "MKR-INS-15/2026.11/01", content: STANDALONE_WAREHOUSE_CONTENT },
   { releaseKey: "MKR-INS-16/2026.11/01", content: STANDALONE_MARKED_SETS_CONTENT },
   { releaseKey: "MKR-INS-17/2026.12/01", content: STANDALONE_CHESTNY_ZNAK_CONTENT },
+  { releaseKey: "MKR-INS-18/2026.12/01", content: STANDALONE_SSCC_POOLS_CONTENT },
+  { releaseKey: "MKR-INS-19/2026.12/01", content: STANDALONE_SSCC_EXTENSION_DIGITS_CONTENT },
 ];
 
 function compareLegalRevisions(left: LegalRevision, right: LegalRevision): number {

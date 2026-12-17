@@ -147,6 +147,9 @@ describe("rendered legal pages", () => {
         "MKR-INS-14",
         "MKR-INS-15",
         "MKR-INS-16",
+        "MKR-INS-17",
+        "MKR-INS-18",
+        "MKR-INS-19",
       ];
       const expectedCodes =
         route === "/legal/"
@@ -160,7 +163,6 @@ describe("rendered legal pages", () => {
               "MKR-PD-01",
               "MKR-PUB-01",
               ...instructions,
-              "MKR-INS-17",
             ]
           : ["MKR-DPA-01", "MKR-BRD-01", "MKR-PD-02", "MKR-PD-01", ...instructions];
       expect(codes).toEqual(expectedCodes);
@@ -234,9 +236,9 @@ describe("rendered legal pages", () => {
   it("lists all localized immutable artifacts in each registry", () => {
     for (const route of ["/legal/", "/en/legal/"] as const) {
       const document = documents.get(route);
-      // The Chestny Znak guide and several legal documents are published only in Russian.
-      const pdfCount = route === "/legal/" ? 21 : 16;
-      const shaCount = route === "/legal/" ? 24 : 18;
+      // Several legal documents are published only in Russian.
+      const pdfCount = route === "/legal/" ? 23 : 19;
+      const shaCount = route === "/legal/" ? 26 : 21;
       expect(document?.querySelectorAll('a[download$=".pdf"]')).toHaveLength(pdfCount);
       expect(document?.querySelectorAll('a[download$=".docx"]')).toHaveLength(
         route === "/legal/" ? 3 : 2,

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "releaseId": "MKR-LEGAL-2026.12-46-2026-12-09",
-  "manifestSha256": "6ee5ad1b83a8859c421a1644e6ea31b8390880387090a2a1b508743cf7f34fb0",
+  "releaseId": "MKR-LEGAL-2026.12-51-2026-12-18",
+  "manifestSha256": "1de6f361c4c34024e5e2a464743c595d19191267bf349d8bd0c781bed2bfe004",
   "pdfs": [
     {
       "fileName": "markiro_mkr-adv-01_2026.10-01_ru.pdf",
@@ -120,8 +120,28 @@
       "sha256": "ae55aded038519016912b68967a7958366cd1ddedb75d44d813f07673db627da"
     },
     {
+      "fileName": "markiro_mkr-ins-17_2026.12-01_en.pdf",
+      "sha256": "a771431712c43f7055e68218ac5a626a86d59eea01f3642bf31002fdbf0d61d0"
+    },
+    {
       "fileName": "markiro_mkr-ins-17_2026.12-01_ru.pdf",
       "sha256": "ea78c0181a59c4674d81a3b6c0ec1226ac232b757bd1fd00a7540a84ad586d8f"
+    },
+    {
+      "fileName": "markiro_mkr-ins-18_2026.12-01_en.pdf",
+      "sha256": "57e9335c7fe5945454caf054bbcc031ec162afe41b8381ce5b968343d80994f0"
+    },
+    {
+      "fileName": "markiro_mkr-ins-18_2026.12-01_ru.pdf",
+      "sha256": "f8ab06e40f9f8ee91bc6b4936942b071facce30c4fcb66a75c5074cb1d828f26"
+    },
+    {
+      "fileName": "markiro_mkr-ins-19_2026.12-01_en.pdf",
+      "sha256": "6e91583e1bb9896f5ad3fc564713fb40aa4886ca6e3ca008cd8aa8cfad160f95"
+    },
+    {
+      "fileName": "markiro_mkr-ins-19_2026.12-01_ru.pdf",
+      "sha256": "a3572a1ca289de381aa230145dbd57da1aac8e033825a969e824ff413b8c4b83"
     },
     {
       "fileName": "markiro_mkr-lic-01_2026.10-01_ru.pdf",

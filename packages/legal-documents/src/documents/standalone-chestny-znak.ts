@@ -204,4 +204,208 @@ export const STANDALONE_CHESTNY_ZNAK_CONTENT = {
       },
     ],
   },
+  en: {
+    locale: "en",
+    title: "Chestny ZNAK: setup and documents",
+    summary:
+      "This is an informational translation. The Russian edition is authoritative. Connect a signing token to Markiro Autonom, check marking codes, submit documents and order codes for printing.",
+    sections: [
+      {
+        id: "certificate",
+        heading: "1. Connect your signing token",
+        blocks: [
+          {
+            kind: "paragraph",
+            text: "This guide is for office administrators. Use a Windows PC with internet access, CryptoPro CSP and a valid qualified electronic signature (УКЭП) on a USB token. When updating Autonom, update the host first and then the office app. The screenshots show the Russian interface. The steps quote the controls you need.",
+          },
+          {
+            kind: "step",
+            title: "Check the token and certificate",
+            text: "Connect the token to the office PC. If Windows cannot detect it, install the manufacturer's driver. Sign in to Windows with the account you use to run Autonom. In CryptoPro CSP, check that the certificate is in the current user's personal store and that its private key is accessible on the token.",
+          },
+          {
+            kind: "step",
+            title: "Select the certificate in Autonom",
+            text: "Check the tax ID (ИНН) in the organization profile. Go to «Сервис» → «Честный знак» (Service → Chestny ZNAK). Choose «Тестовый» (Test), click «Обновить список сертификатов» (Refresh certificates) and select your certificate. If you sign under a machine-readable power of attorney, enable «Войти от имени организации по МЧД». Click «Проверить подключение» (Test connection). Enter the PIN in the CryptoPro window if prompted.",
+            image: {
+              id: "chz-settings",
+              caption: "Certificate and connection settings in the office app",
+            },
+            expected:
+              "Autonom displays «Вход в выбранный контур выполнен» (Signed in to the selected environment).",
+          },
+          {
+            kind: "step",
+            title: "Set up the order management system (СУЗ)",
+            text: "Open «Устройства» (Devices) in the order management system for the selected environment. Copy the OMS ID and connection ID into «Подключение к СУЗ». Click «Проверить СУЗ» (Test connection), wait for confirmation and click «Сохранить» (Save). Before submitting live documents, select «Рабочий» (Production), enter the production credentials, repeat both checks and save.",
+          },
+          {
+            kind: "callout",
+            tone: "info",
+            text: "Autonom saves connection settings for your profile on this PC and signs documents here. To submit from another PC, configure the connection and signing token on that PC.",
+          },
+        ],
+      },
+      {
+        id: "checks",
+        heading: "2. Check the product and shift codes",
+        blocks: [
+          {
+            kind: "step",
+            title: "Check the product in the National Catalogue",
+            text: "Open «Национальный каталог» in the product card and click «Проверить в ЧЗ» (Check in Chestny ZNAK). Check the publication status, eligibility for code issuance or introduction into circulation, and the time of the check. Autonom also requests product details when you place an order.",
+            image: {
+              id: "product-catalog",
+              caption: "Catalogue status and eligibility for code issuance",
+            },
+          },
+          {
+            kind: "step",
+            title: "Check marking codes after closing the shift",
+            text: "Autonom queues a check when the shift closes. Keep the Windows office app open with an active administrator session and a configured connection. If the check has not run or CryptoPro needs a PIN, click the «ЧЗ» badge in the shift list or shift card and choose «Запустить проверку» (Run check).",
+          },
+          {
+            kind: "unordered-list",
+            items: [
+              "Green «ЧЗ · проверено» means all checked codes are within their expiry dates and their statuses allow you to proceed with registration.",
+              "Red «ЧЗ · есть проблемы» opens the list filtered to codes with issues. Each row shows the status, reason and expiry date if available. Click «Все коды смены» to see all codes in the shift.",
+              "A grey badge indicates a queued, running, incomplete or failed check, or an empty shift. Open the badge to see the reason and retry.",
+            ],
+          },
+        ],
+      },
+      {
+        id: "aggregation",
+        heading: "3. Submit an aggregation report or check package contents",
+        blocks: [
+          {
+            kind: "step",
+            title: "Register items in boxes before registering boxes on pallets",
+            text: "In the closed shift card, open «Агрегация в Честном знаке». Select «Коды в короба» (Items into boxes) and click «Продолжить» (Continue). Check the shift, environment, tax ID and number of items. Click «Подписать и отправить» (Sign and send), then «Проверить статус в ЦРПТ» (Check status). Before submitting «Короба на палеты» (Boxes onto pallets), wait for the registration of a report covering all the boxes on those pallets in the same environment. Refresh older reports to retrieve their contents.",
+          },
+          {
+            kind: "step",
+            title: "Compare contents and report changes",
+            text: "On a closed box or pallet, click «Сверить состав» (Compare contents). Compare «Только в Автономе» (Only in Autonom) with «Только в Честном знаке» (Only in Chestny ZNAK). For packages from a closed shift you can report added or removed items. After local disassembly, «Расформировать упаковку в ЧЗ» creates a separate disassembly document. For a warehouse pallet assembled from existing boxes, you can compare contents.",
+          },
+          {
+            kind: "callout",
+            tone: "info",
+            text: "Use the separate report format in Chestny ZNAK for tobacco, alternative tobacco and nicotine-containing products.",
+          },
+        ],
+      },
+      {
+        id: "production",
+        heading: "4. Report code application or introduction into circulation",
+        blocks: [
+          {
+            kind: "paragraph",
+            text: "Open «Документы производства» (Production documents) in the closed shift card. Autonom supports this submission for the cosmetics, household chemicals and personal hygiene product group.",
+          },
+          {
+            kind: "step",
+            title: "Complete and sign the document",
+            text: "For a code application report, configure СУЗ, use full marking codes including the cryptographic suffix, and enter the product expiry date and actual ethyl alcohol content by volume. For «Ввод в оборот · Производство РФ» (Introduction into circulation for Russian production), use individual item codes. Provide the EAEU commodity code (ТН ВЭД ЕАЭС) and any required authorization document. Before signing, check the code count, production date and environment.",
+            image: {
+              id: "production-document",
+              caption: "Introducing goods into circulation from a closed shift",
+            },
+          },
+          {
+            kind: "step",
+            title: "Check the result",
+            text: "Open the submitted document and click «Обновить статус» (Refresh status). If processing fails, read the СУЗ receipt before retrying. For a partial result, check the accepted and rejected codes against the receipt and correct the rejected codes in СУЗ.",
+          },
+        ],
+      },
+      {
+        id: "registry",
+        heading: "5. Find and import documents",
+        blocks: [
+          {
+            kind: "step",
+            title: "Find a document by type, status or number",
+            text: "Go to «Производство» → «Документы ЧЗ» (Production → Chestny ZNAK documents). Select a tab and filter by environment, status or update period. Search by document number, external ID, GTIN or source shift number. Open a row for submission details, results and errors. If the document originated in a shift, you can open the shift from here.",
+            image: {
+              id: "chz-documents",
+              caption: "Document tabs and filters in the register",
+            },
+          },
+          {
+            kind: "step",
+            title: "Import documents from Chestny ZNAK",
+            text: "Click «Загрузить из ЧЗ», choose the product group and direction, then «Загрузить документы» (Load documents). «Загрузить ещё» loads the next page. If interrupted, retry after reconnecting. Imported records stay in the list. «Отменён» means Chestny ZNAK recorded a cancellation.",
+          },
+        ],
+      },
+      {
+        id: "orders",
+        heading: "6. Order and export marking codes",
+        blocks: [
+          {
+            kind: "step",
+            title: "Create a code order",
+            text: "Go to «Документы ЧЗ» → «Заказы кодов» → «Новый заказ». Select a dairy, cosmetics or household chemicals product, quantity, issuance method, serial number source and payment option. Follow the format hint. Enter custom serial numbers one per line.",
+          },
+          {
+            kind: "step",
+            title: "Check the order and deadlines",
+            text: "Click «Проверить заказ». Check product, quantity and environment. Click «Подписать и отправить», then «Проверить статус». Once issued, click «Получить коды» and check how many were saved. Check retrieval and application report deadlines where shown. For partial retrieval, review each block.",
+          },
+          {
+            kind: "step",
+            title: "Export TXT or CSV",
+            text: "Click «Выгрузить коды». «С криптохвостом» keeps full codes and separators. «Без криптохвоста» keeps the GTIN and serial number. Save the file and open its folder from the order.",
+          },
+        ],
+      },
+      {
+        id: "print",
+        heading: "7. Print labels or save a PDF",
+        blocks: [
+          {
+            kind: "step",
+            title: "Choose the range and label size",
+            text: "Click «Печать этикеток». To print codes 1–300, enter 1 in «С какого кода» and 300 in «Количество этикеток» (limit 500). Preview «Код и товар» (58 × 40 mm) or «Только код» (30 × 20 mm, 20 mm square or 20 mm round).",
+            image: {
+              id: "print-labels",
+              caption: "Code range, template and first label preview",
+            },
+          },
+          {
+            kind: "step",
+            title: "Print and confirm the actual range",
+            text: "Select «На принтер» and a Windows queue. Set the media size in the driver and click «Отправить на печать». Under «Печать» → «Задания» → «Подтвердить печать», confirm the range actually printed. Check the queue before resuming after a failure. «По кодам» retains the first confirmed print date after reprints.",
+          },
+          {
+            kind: "step",
+            title: "Save a PDF at the selected size",
+            text: "Select «В PDF», the range and template, then «Сохранить PDF». Each page holds one label. History shows «PDF сохранён» (PDF saved).",
+          },
+        ],
+      },
+      {
+        id: "recovery",
+        heading: "8. Reconcile results after a failure",
+        blocks: [
+          {
+            kind: "step",
+            title: "Locate the original submission",
+            text: "Find the aggregation report in the correct Chestny ZNAK log. In the source shift report, enter its ID and click «Сверить и привязать» (Reconcile and link). For production or package changes, first click «Обновить статус» on the sending PC. Link the ID found in Chestny ZNAK or СУЗ in the document card.",
+          },
+          {
+            kind: "step",
+            title: "Check the order or code retrieval",
+            text: "On the sending PC, open the order and click «Сверить заказ» (Check order) or «Сверить получение» (Check retrieval). Use the product and order time to look it up in СУЗ.",
+          },
+          {
+            kind: "step",
+            title: "Reconcile from another PC or after a restore",
+            text: "Quit Autonom on the sending PC. After a restore, quit it on every PC used for submissions. Check affected shifts and packages in the correct environment's log and confirm the result in Autonom.",
+          },
+        ],
+      },
+    ],
+  },
 } as const satisfies LegalDocumentSource["content"];

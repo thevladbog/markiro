@@ -1,4 +1,8 @@
 import {
+  boxLabelFields,
+  palletLabelFields,
+  type MonoBitmap,
+  type LabelFieldData,
   encodeMonoRaster,
   labelTemplateSpecStrictSchema,
   renderMonoLabel,
@@ -8,11 +12,14 @@ import {
 } from "@markiro/domain";
 import type { WindowsPrinting } from "../../hardware/hardware.js";
 import { rasterizeDriverText } from "../../labels/rasterizer.js";
-import type { PoolDetail } from "../../host/pools.js";
+import { labelLogo, logoFromWire } from "../../labels/logo.js";
+import type { PoolDetail, PoolShiftLabel } from "../../host/pools.js";
 
 export function sameRoll(pool: PoolDetail, fresh: PoolDetail) {
   return (
     fresh.id === pool.id &&
+    fresh.shiftId === pool.shiftId &&
+    JSON.stringify(fresh.shiftLabel) === JSON.stringify(pool.shiftLabel) &&
     fresh.printed === pool.printed &&
     fresh.copies === pool.copies &&
     fresh.items.length === pool.items.length &&
@@ -30,7 +37,11 @@ export function sameRoll(pool: PoolDetail, fresh: PoolDetail) {
 }
 
 // A roll can be issued before the product, production date and package contents are known.
-export function poolTemplate(input: unknown): LabelTemplateSpec | null {
+export function poolTemplate(
+  input: unknown,
+  kind?: Kind,
+  shift?: PoolShiftLabel | null,
+): LabelTemplateSpec | null {
   const result = labelTemplateSpecStrictSchema.safeParse(input);
   if (!result.success) return null;
   const { elements } = result.data;
@@ -40,13 +51,15 @@ export function poolTemplate(input: unknown): LabelTemplateSpec | null {
       case "barcode":
         return e.format === "code128" && e.data === "sscc";
       case "field":
-        return e.field === "sscc";
+        if (e.field === "sscc") return true;
+        if (!shift || e.field === "km.code" || e.field === "operator") return false;
+        return e.field !== "qty.boxes" || kind === "pallet";
       case "line":
       case "box":
       case "text":
         return true;
       case "organization_logo":
-        return false;
+        return !!shift;
     }
   })
     ? result.data
@@ -88,10 +101,16 @@ export function simpleSscc(wide: boolean): LabelTemplateSpec {
   };
 }
 
-export function renderPoolLabel(spec: LabelTemplateSpec, dpi: 203 | 300, sscc: string) {
-  return renderMonoLabel(
-    withPrinterDpi(spec, dpi),
-    {
+export type Kind = RollPosition["kind"];
+export interface PoolLayout {
+  spec: LabelTemplateSpec;
+  fields: LabelFieldData;
+  logo: MonoBitmap | null;
+}
+
+export function poolFields(shift: PoolShiftLabel | null, kind: Kind, sscc: string): LabelFieldData {
+  if (!shift)
+    return {
       sscc,
       "product.name": "",
       "product.printName": "",
@@ -105,8 +124,46 @@ export function renderPoolLabel(spec: LabelTemplateSpec, dpi: 203 | 300, sscc: s
       "qty.boxes": "",
       operator: "",
       "counterparty.name": "",
-    },
+    };
+  const { product } = shift;
+  const fields = {
+    sscc,
+    productName: product.name,
+    productPrintName: product.printName,
+    gtin14: product.gtin14,
+    egaisCode: product.egaisCode ?? null,
+    shelfLifeDays: product.shelfLifeDays,
+    operatorName: null,
+    counterpartyName: shift.counterpartyName,
+    // Preprinted packaging has no close time. Only the declared date applies.
+    closedAt: "",
+    productionDate: shift.productionDate,
+    shiftNumber: shift.number,
+    lotNumber: shift.lotNumber ?? null,
+  };
+  if (kind === "box") return boxLabelFields({ ...fields, itemCount: shift.boxCapacity });
+  const boxCount = shift.palletBoxCapacity;
+  if (!boxCount) throw new Error("Missing pallet capacity");
+  return palletLabelFields({ ...fields, boxCount, itemCount: boxCount * shift.boxCapacity });
+}
+
+export async function prepareLayout(
+  spec: LabelTemplateSpec,
+  shift: PoolShiftLabel | null,
+  sample: RollPosition,
+): Promise<PoolLayout> {
+  const logo = spec.elements.some((e) => e.kind === "organization_logo")
+    ? await labelLogo(shift?.logo ? logoFromWire(shift.logo) : null)
+    : null;
+  return { spec, fields: poolFields(shift, sample.kind, sample.sscc), logo };
+}
+
+export function renderPoolLabel(layout: PoolLayout, dpi: 203 | 300, sscc: string) {
+  return renderMonoLabel(
+    withPrinterDpi(layout.spec, dpi),
+    { ...layout.fields, sscc },
     rasterizeDriverText,
+    { logo: layout.logo },
   );
 }
 
@@ -115,7 +172,7 @@ export type RollDelivery = { sent: number; stoppedAt?: number; uncertain?: boole
 export async function sendRoll(
   labels: RollPosition[],
   queue: string,
-  spec: LabelTemplateSpec,
+  layouts: Record<Kind, PoolLayout | undefined>,
   dpi: 203 | 300,
   send: WindowsPrinting["printWindowsRaster"],
   progress: (count: number) => void,
@@ -126,7 +183,9 @@ export async function sendRoll(
     if (stop()) return { sent, stoppedAt: label.position };
     let page: Uint8Array;
     try {
-      page = encodeMonoRaster(await renderPoolLabel(spec, dpi, label.sscc));
+      const layout = layouts[label.kind];
+      if (!layout) return { sent, stoppedAt: label.position };
+      page = encodeMonoRaster(await renderPoolLabel(layout, dpi, label.sscc));
     } catch {
       return { sent, stoppedAt: label.position };
     }

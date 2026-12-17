@@ -1,4 +1,4 @@
-import { encodeMonoRaster, type RollPosition } from "@markiro/domain";
+import { encodeMonoRaster, type MonoRaster, type RollPosition } from "@markiro/domain";
 import { Alert, Button, Input, Select } from "@markiro/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
@@ -10,7 +10,9 @@ import {
   createTauriWindowsPrinting,
 } from "../../hardware/hardware.js";
 import { chzOrderPrint, MAX_PRINT_CODES } from "../../host/chz-order-print.js";
-import type { PoolDetail } from "../../host/pools.js";
+import { fittingTemplates } from "../template-options.js";
+import type { LabelTemplateSummary } from "../../host/protocol.js";
+import type { PoolDetail, PoolShiftLabel } from "../../host/pools.js";
 import { paintMonoRaster } from "../../labels/sheet-render.js";
 import { useTemplates, useTemplateLayout } from "../catalog-queries.js";
 import { FormDialog } from "../FormDialog.js";
@@ -18,6 +20,8 @@ import { useOfficeSession } from "../office-session.js";
 import { fieldNumber, poolError, poolName, printable } from "./pool-model.js";
 import {
   poolTemplate,
+  prepareLayout,
+  type Kind,
   renderPoolLabel,
   sameRoll,
   sendRoll,
@@ -27,6 +31,86 @@ import {
 
 const printers = createTauriHardware();
 const windows = createTauriWindowsPrinting();
+
+// Both hooks stay mounted so narrowing a range and widening it again keeps
+// each choice. Only kinds still going to the printer need a layout and proof.
+function usePoolTemplate(
+  kind: Kind,
+  labels: RollPosition[],
+  pool: PoolDetail,
+  shift: PoolShiftLabel | null,
+  templates: LabelTemplateSummary[] | undefined,
+  queue: string,
+  dpi: 203 | 300 | undefined,
+) {
+  const { t } = useTranslation();
+  const sample = labels.find((label) => label.kind === kind);
+  const [selected, select] = useState<string>();
+  const saved = shift
+    ? fittingTemplates(templates, kind, shift.product.chzProductGroupCode)
+    : (templates ?? []).filter((s) => s.enabled && s.purpose === kind);
+  const preferred = kind === "box" ? shift?.boxTemplateId : shift?.palletTemplateId;
+  const template = selected ?? saved.find((s) => s.id === preferred)?.id ?? "compact";
+  const chosen = sample ? saved.find((s) => s.id === template) : undefined;
+  const layout = useTemplateLayout(chosen ?? { id: "", rev: 0 }, !!chosen);
+  const spec =
+    template === "compact" || template === "wide"
+      ? simpleSscc(template === "wide")
+      : layout.data?.enabled && layout.data.purpose === kind && layout.data.rev === chosen?.rev
+        ? poolTemplate(layout.data.spec, kind, shift)
+        : null;
+  const proof = useQuery({
+    queryKey: [
+      "office",
+      "pool-preview",
+      pool.id,
+      kind,
+      sample?.sscc,
+      shift,
+      template,
+      chosen?.rev,
+      queue,
+      dpi,
+    ],
+    enabled: !!(sample && queue && dpi && spec),
+    retry: false,
+    gcTime: 0,
+    queryFn: async () => {
+      if (!sample || !spec || !dpi) throw new Error("invalid preview");
+      const prepared = await prepareLayout(spec, shift, sample);
+      const image = await renderPoolLabel(prepared, dpi, sample.sscc);
+      await chzOrderPrint.checkLabel(queue, bytesToBase64(encodeMonoRaster(image)));
+      return { image, prepared };
+    },
+  });
+  const title = t(kind === "box" ? "office.pools.boxTemplate" : "office.pools.palletTemplate");
+  const options = [
+    { value: "compact", label: "SSCC · 58 × 40 " + t("office.pools.mm") },
+    { value: "wide", label: "SSCC · 100 × 60 " + t("office.pools.mm") },
+    ...saved.map((s) => ({ value: s.id, label: s.name })),
+  ];
+  return {
+    kind,
+    title,
+    options,
+    template,
+    select,
+    chosen,
+    sample,
+    incompatible: !spec && !layout.isFetching,
+    failed: proof.isError,
+    ready: !!spec && proof.isSuccess && !proof.isFetching,
+    preview: spec ? proof.data : undefined,
+  };
+}
+
+function LabelPreview({ image, title }: { image: MonoRaster; title: string }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    if (canvas.current) paintMonoRaster(canvas.current, image, 1);
+  }, [image]);
+  return <canvas className="pool-print-preview" ref={canvas} role="img" aria-label={title} />;
+}
 
 interface Props {
   pool: PoolDetail;
@@ -45,7 +129,6 @@ export function PoolPrint({ pool, positions, from, repeat, onClose, onDelivered 
     String(repeat?.position ?? Math.min(positions.length, from + MAX_PRINT_CODES - 1)),
   );
   const [printer, setPrinter] = useState<string>();
-  const [template, setTemplate] = useState("compact");
   const [failure, setFailure] = useState("");
   const [sent, setSent] = useState<number | null>(null);
   const cancel = useRef(false);
@@ -65,7 +148,6 @@ export function PoolPrint({ pool, positions, from, repeat, onClose, onDelivered 
   const labels = valid
     ? positions.slice(start - 1, end).filter((label) => !excluded.has(label.sscc))
     : [];
-  const sample = labels[0];
 
   const support = useQuery({
     queryKey: ["local", "chz-print", "windows"],
@@ -91,48 +173,24 @@ export function PoolPrint({ pool, positions, from, repeat, onClose, onDelivered 
   });
   const dpi = resolution.data;
   const templates = useTemplates();
-  const saved = (templates.data ?? []).filter(
-    (s) => s.enabled && s.purpose !== "product_duplicate",
-  );
-  const chosen = saved.find((s) => s.id === template);
-  const layout = useTemplateLayout(chosen ?? { id: "", rev: 0 }, !!chosen);
-  const spec =
-    template === "compact" || template === "wide"
-      ? simpleSscc(template === "wide")
-      : layout.data?.enabled && layout.data.rev === chosen?.rev
-        ? poolTemplate(layout.data.spec)
-        : null;
-  const proof = useQuery({
-    queryKey: ["office", "pool-preview", pool.id, sample?.sscc, template, chosen?.rev, queue, dpi],
-    enabled: !!(sample && queue && dpi && spec),
-    retry: false,
-    gcTime: 0,
-    queryFn: async () => {
-      if (!sample || !spec || !dpi) throw new Error("invalid preview");
-      const image = await renderPoolLabel(spec, dpi, sample.sscc);
-      await chzOrderPrint.checkLabel(queue, bytesToBase64(encodeMonoRaster(image)));
-      return image;
-    },
-  });
-  const canvas = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
-    if (canvas.current && proof.data) paintMonoRaster(canvas.current, proof.data, 1);
-  }, [proof.data]);
+  const shift = pool.shiftId ? (pool.shiftLabel ?? null) : null;
+  const box = usePoolTemplate("box", labels, pool, shift, templates.data, queue, dpi);
+  const pallet = usePoolTemplate("pallet", labels, pool, shift, templates.data, queue, dpi);
+  const slots = [box, pallet].filter((slot) => slot.sample);
   const ready = !!(
-    sample &&
-    spec &&
+    slots.length &&
+    slots.every((slot) => slot.ready) &&
+    !templates.isFetching &&
     support.data &&
     queue &&
     dpi &&
     resolution.isSuccess &&
     queues.isSuccess &&
     !queues.isFetching &&
-    !resolution.isFetching &&
-    proof.isSuccess &&
-    !proof.isFetching
+    !resolution.isFetching
   );
   async function submit() {
-    if (!ready || busy || !dpi || !spec || !sample) return;
+    if (!ready || busy || !dpi) return;
     setFailure("");
     setSent(0);
     cancel.current = false;
@@ -142,7 +200,8 @@ export function PoolPrint({ pool, positions, from, repeat, onClose, onDelivered 
         setFailure("office.pools.printChanged");
         return;
       }
-      if (chosen) {
+      for (const { chosen } of slots) {
+        if (!chosen) continue;
         const current = await session.call((token) => session.api.getTemplate(token, chosen.id));
         if (!current.enabled || current.rev !== chosen.rev) {
           setFailure("office.pools.printChanged");
@@ -157,7 +216,7 @@ export function PoolPrint({ pool, positions, from, repeat, onClose, onDelivered 
       const result = await sendRoll(
         labels,
         queue,
-        spec,
+        { box: box.preview?.prepared, pallet: pallet.preview?.prepared },
         dpi,
         windows.printWindowsRaster,
         setSent,
@@ -179,7 +238,7 @@ export function PoolPrint({ pool, positions, from, repeat, onClose, onDelivered 
       onClose={onClose}
       onSubmit={submit}
     >
-      <div className="pool-fields">
+      <div className={repeat ? "pool-fields" : "pool-fields pool-printer-range"}>
         <Select
           label={t("office.chzDocuments.print.queue")}
           value={queue}
@@ -188,19 +247,25 @@ export function PoolPrint({ pool, positions, from, repeat, onClose, onDelivered 
           disabled={busy || !options.length}
           onValueChange={setPrinter}
         />
-        <Select
-          label={t("office.chzDocuments.print.template")}
-          value={template}
-          disabled={busy}
-          onValueChange={setTemplate}
-          options={[
-            { value: "compact", label: "SSCC · 58 × 40 " + t("office.pools.mm") },
-            { value: "wide", label: "SSCC · 100 × 60 " + t("office.pools.mm") },
-            ...saved.map((s) => ({ value: s.id, label: s.name })),
-          ]}
-        />
+        {!repeat && (
+          <>
+            <Input
+              label={t("office.pools.first")}
+              inputMode="numeric"
+              value={first}
+              disabled={busy}
+              onChange={(event) => setFirst(event.target.value)}
+            />
+            <Input
+              label={t("office.pools.last")}
+              inputMode="numeric"
+              value={last}
+              disabled={busy}
+              onChange={(event) => setLast(event.target.value)}
+            />
+          </>
+        )}
       </div>
-      {dpi && <span className="office-note">{t("office.chzDocuments.print.driver", { dpi })}</span>}
       {support.isError ||
       support.data === false ||
       queues.isError ||
@@ -234,46 +299,63 @@ export function PoolPrint({ pool, positions, from, repeat, onClose, onDelivered 
           )}
         </Alert>
       ) : null}
-      {!repeat && (
-        <div className="pool-fields">
-          <Input
-            label={t("office.pools.first")}
-            inputMode="numeric"
-            value={first}
-            disabled={busy}
-            onChange={(event) => setFirst(event.target.value)}
-          />
-          <Input
-            label={t("office.pools.last")}
-            inputMode="numeric"
-            value={last}
-            disabled={busy}
-            onChange={(event) => setLast(event.target.value)}
-          />
-        </div>
-      )}
       {!valid ? (
         <Alert tone="warn">
           {t("office.pools.printRange", { max: positions.length, limit: MAX_PRINT_CODES })}
         </Alert>
       ) : (
-        <strong>{t("office.pools.toPrint", { count: labels.length })}</strong>
+        <div className="pool-line pool-line--split">
+          {" "}
+          <strong>{t("office.pools.toPrint", { count: labels.length })}</strong>{" "}
+          {dpi && (
+            <span className="office-note">{t("office.chzDocuments.print.driver", { dpi })}</span>
+          )}
+        </div>
       )}
       {valid && labels.length < end - start + 1 && (
         <Alert tone="warn">{t("office.pools.skip")}</Alert>
       )}
-      {templates.isError && <Alert tone="warn">{t("office.pools.templatesFailed")}</Alert>}
-      {!spec && !layout.isFetching && <Alert tone="warn">{t("office.pools.incompatible")}</Alert>}
-      {proof.isError && <Alert tone="error">{t("office.pools.checkPrinter")}</Alert>}
-      {proof.data && (
-        <canvas
-          className="pool-print-preview"
-          ref={canvas}
-          role="img"
-          aria-label={t("office.chzDocuments.print.preview")}
-        />
+      {shift && (
+        <div className="pool-preview-context">
+          <strong>
+            {t("office.pools.shift", { number: shift.number })} ·{" "}
+            {shift.product.printName ?? shift.product.name}
+          </strong>
+          <div className="office-note">
+            {t("office.pools.plannedBoxCapacity", { units: shift.boxCapacity })}
+            {pallet.sample &&
+              t("office.pools.palletCapacity", {
+                boxes: shift.palletBoxCapacity,
+                units: shift.boxCapacity * (shift.palletBoxCapacity ?? 0),
+              })}
+          </div>
+        </div>
       )}
-      {template === "compact" && <p className="office-note">{t("office.pools.trial")}</p>}
+      {templates.isError && <Alert tone="warn">{t("office.pools.templatesFailed")}</Alert>}
+      {pool.shiftId && !shift && <Alert tone="warn">{t("office.pools.noShiftData")}</Alert>}
+      <div className="pool-fields pool-templates">
+        {slots.map((slot) => (
+          <div key={slot.kind} className="pool-template">
+            <Select
+              label={slot.title}
+              value={slot.template}
+              disabled={busy}
+              onValueChange={slot.select}
+              options={slot.options}
+            />
+            {slot.incompatible && (
+              <Alert tone="warn">
+                {t(shift ? "office.pools.shiftIncompatible" : "office.pools.incompatible")}
+              </Alert>
+            )}
+            {slot.failed && <Alert tone="error">{t("office.pools.checkPrinter")}</Alert>}
+            {slot.preview && <LabelPreview image={slot.preview.image} title={slot.title} />}
+          </div>
+        ))}
+      </div>
+      {slots.some((slot) => slot.template === "compact") && (
+        <p className="office-note">{t("office.pools.trial")}</p>
+      )}
       {(repeat || pool.printed >= start || pool.used > 0) && (
         <Alert tone="warn">{t("office.pools.repeatHint")}</Alert>
       )}
