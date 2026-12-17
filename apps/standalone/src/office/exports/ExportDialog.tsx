@@ -34,6 +34,7 @@ import {
 } from "./export-checks.js";
 import { useExportPlan, yieldToUi } from "./export-plan.js";
 import { isAssembledSet, setExportRefusal } from "./export-source.js";
+import { ActualRoll } from "./ActualRoll.js";
 import { SetClipboardDialog } from "./SetClipboardDialog.js";
 import { OfficeFilesError, type SavedFolder } from "./office-files.js";
 import { storeExportFiles } from "./stored-files.js";
@@ -838,6 +839,27 @@ export function ExportDialog({
       <form id={formId} className="standalone-form" onSubmit={submit} noValidate aria-busy={busy}>
         {content()}
       </form>
+      {sourceKind === "native" &&
+        !setMode &&
+        !demo &&
+        palletId === undefined &&
+        shift.mode === "aggregation" &&
+        rows &&
+        source.isSuccess &&
+        (rows.shift.status === "closed" ? (
+          <ActualRoll
+            rows={rows}
+            disabled={busy || !ready}
+            clear={unreviewed.isSuccess && unreviewed.data.total === 0}
+            refresh={() => {
+              void source.refetch();
+              void unreviewed.refetch();
+              void queryClient.invalidateQueries({ queryKey: officeKeys.shift(shift.id) });
+            }}
+          />
+        ) : (
+          <Alert tone="warn">{t("office.pools.preliminary")}</Alert>
+        ))}
     </Modal>
   );
 }

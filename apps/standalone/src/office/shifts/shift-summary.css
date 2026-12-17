@@ -3,6 +3,26 @@
 }
 .shift-drawer .mk-side-panel__header {
   align-items: center;
+  flex-wrap: wrap;
+}
+.shift-drawer .mk-side-panel__header > :first-child {
+  flex: 1 1 280px;
+}
+.shift-drawer .mk-side-panel__header-actions {
+  max-width: 100%;
+  margin-left: auto;
+}
+.shift-drawer .mk-side-panel__title,
+.shift-drawer__actions {
+  min-width: 0;
+  max-width: 100%;
+}
+.shift-drawer__number,
+.shift-drawer__lot {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .shift-summary__product {
   display: flex;

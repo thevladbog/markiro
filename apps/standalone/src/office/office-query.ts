@@ -37,6 +37,8 @@ export const officeKeys = {
   warehousePalletIssues: ["office", "warehouse-pallet-close-issues"],
   warehousePallet: (id: string) => ["office", "warehouse-pallet", id],
   sscc: ["office", "sscc"],
+  pools: ["office", "sscc-pools"],
+  pool: (id: string) => ["office", "sscc-pool", id],
   users: ["office", "users"],
   devices: ["office", "devices"],
   counterparties: ["office", "counterparties"],

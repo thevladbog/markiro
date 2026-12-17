@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { useSearchParams } from "react-router";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -6,12 +7,14 @@ import {
   Alert,
   Badge,
   Card,
+  DataTabs,
   DefinitionGrid,
   PageHeader,
   StatusChip,
   type TableColumn,
 } from "@markiro/ui";
 
+import { Pools } from "./Pools.js";
 import { RowActionBar } from "../list/RowActionBar.js";
 import { PagedTable } from "../paging/PagedTable.js";
 import type { SsccCounter, SsccState } from "../../host/protocol.js";
@@ -47,10 +50,26 @@ function replaceCounter(state: SsccState, updated: SsccCounter): SsccState {
 /** SSCC counters and block sizes (spec §4.3, §5.5): administrators change them, technologists read them. */
 export function SsccPage() {
   const { t } = useTranslation();
+  const canPlan = useCan("planShifts");
+  const [params, setParams] = useSearchParams();
+  const active = canPlan && params.get("tab") === "pools" ? "pools" : "settings";
   return (
     <>
       <PageHeader title={t("office.sscc.title")} description={t("office.sscc.subtitle")} />
-      <SsccContent />
+      {canPlan && (
+        <DataTabs
+          label={t("office.sscc.title")}
+          activeId={active}
+          onChange={(id) => setParams(id === "pools" ? { tab: id } : {}, { replace: true })}
+          items={[
+            { id: "settings", label: t("office.pools.settings"), panelId: "sscc-panel" },
+            { id: "pools", label: t("office.pools.title"), panelId: "sscc-panel" },
+          ]}
+        />
+      )}
+      <div id="sscc-panel" role="tabpanel" className="office-stack">
+        {active === "pools" ? <Pools /> : <SsccContent />}
+      </div>
     </>
   );
 }
