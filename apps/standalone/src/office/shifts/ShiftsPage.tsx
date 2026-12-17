@@ -780,17 +780,7 @@ export function ShiftsPage() {
         <div className="office-list-notes">
           <p className="office-list-note" aria-live="polite">
             {periodNote}
-            {history.isPending
-              ? " " + t("office.cloudShifts.reading")
-              : asked === null && imported.length > 0
-                ? " " + t("office.cloudShifts.window")
-                : null}
           </p>
-          {filtered.length > local.length && (
-            <p className="office-list-note">
-              {t("office.cloudShifts.separate", { count: filtered.length - local.length })}
-            </p>
-          )}
           {beyond.length > 0 && (
             <p className="office-list-note" aria-live="polite">
               {t("office.shifts.period.reasonMissingBeyond", { number: beyond.length })}
@@ -799,12 +789,17 @@ export function ShiftsPage() {
           {shifts.isSuccess && (
             // What the filters keep, however many pages: the figures of the period.
             <p className="office-list-note shift-totals" aria-live="polite">
-              {t("office.shifts.totalsRow.line", {
-                shifts: UNITS.format(totals.shifts),
-                units: UNITS.format(totals.units),
-                boxes: UNITS.format(totals.boxes),
-                pallets: UNITS.format(totals.pallets),
-              })}
+              {t(
+                filtered.length > local.length
+                  ? "office.shifts.totalsRow.local"
+                  : "office.shifts.totalsRow.line",
+                {
+                  shifts: UNITS.format(totals.shifts),
+                  units: UNITS.format(totals.units),
+                  boxes: UNITS.format(totals.boxes),
+                  pallets: UNITS.format(totals.pallets),
+                },
+              )}
             </p>
           )}
         </div>

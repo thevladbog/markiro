@@ -91,8 +91,10 @@ it("merges imported pages into the shift list, keeping identity, search and acti
   const row = link.closest("tr");
   if (!row) throw new Error("Expected shift row");
   expect(within(row).getByText("Из облака")).toBeTruthy();
-  expect(screen.getByText(/Вся импортированная история/)).toBeTruthy();
-  expect(screen.getByText(/Из облака · 2/)).toBeTruthy();
+  const notes = document.querySelector(".office-list-notes");
+  if (!notes) throw new Error("Missing period and totals");
+  expect(notes.textContent).not.toMatch(/облак|импортирован|по местным сменам/iu);
+  expect(screen.getByText(/Автоном · смен 1 · выпуск 0/)).toBeTruthy();
   expect(within(row).queryAllByRole("button")).toHaveLength(0);
   expect(screen.getByText(PLANNED.number)).toBeTruthy();
   expect(screen.getByText("CLOUD-003")).toBeTruthy();
@@ -105,12 +107,10 @@ it("keeps local work available and retries a failed archive read separately", as
   const session = shiftsSession([PLANNED]);
   session.api.listCloudShifts.mockRejectedValueOnce(new Error("offline"));
   renderOffice(session, { initialPath: "/shifts" });
-  expect(await screen.findByText(/Не удалось загрузить импортированные смены/)).toBeTruthy();
+  expect(await screen.findByText(/Не удалось загрузить часть смен/)).toBeTruthy();
   expect(await screen.findByText(PLANNED.number)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Повторить" }));
-  await waitFor(() =>
-    expect(screen.queryByText(/Не удалось загрузить импортированные смены/)).toBeNull(),
-  );
+  await waitFor(() => expect(screen.queryByText(/Не удалось загрузить часть смен/)).toBeNull());
   expect(session.api.listCloudShifts).toHaveBeenCalledTimes(2);
   expect(session.api.listShifts).toHaveBeenCalledTimes(1);
 });
