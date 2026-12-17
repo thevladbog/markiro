@@ -74,6 +74,8 @@ export interface ListFiltersProps {
   resetLabel?: string;
   /** Buttons of the aside that come before «Сбросить» (a search form's submit). */
   actions?: ReactNode;
+  /** Full-width controls below the first row and its result count. */
+  secondRow?: ReactNode;
   children: ReactNode;
 }
 
@@ -87,6 +89,7 @@ export function ListFilters({
   onReset,
   resetLabel,
   actions,
+  secondRow,
   children,
 }: ListFiltersProps) {
   const { t } = useTranslation();
@@ -108,6 +111,7 @@ export function ListFilters({
           </Button>
         )}
       </div>
+      {secondRow && <FilterRow>{secondRow}</FilterRow>}
     </div>
   );
 }

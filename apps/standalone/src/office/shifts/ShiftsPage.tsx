@@ -710,6 +710,30 @@ export function ShiftsPage() {
               ? t("office.shifts.found", { shown: found.length, total: allRows.length })
               : ""
           }
+          secondRow={
+            <>
+              <DateRange
+                label={t("office.shifts.period.productionLabel")}
+                fromLabel={t("office.shifts.period.from")}
+                toLabel={t("office.shifts.period.to")}
+                from={from}
+                to={to}
+                onFrom={setFrom}
+                onTo={setTo}
+                error={periodError}
+              />
+              <DateRange
+                label={t("office.shifts.period.plannedLabel")}
+                fromLabel={t("office.shifts.period.plannedFrom")}
+                toLabel={t("office.shifts.period.plannedTo")}
+                from={plannedFrom}
+                to={plannedTo}
+                onFrom={setPlannedFrom}
+                onTo={setPlannedTo}
+                error={plannedPeriodError}
+              />
+            </>
+          }
           onReset={filtersOn ? resetFilters : undefined}
         >
           <Input
@@ -749,26 +773,6 @@ export function ShiftsPage() {
             onValueChange={(value) => {
               setLineId(value);
             }}
-          />
-          <DateRange
-            label={t("office.shifts.period.productionLabel")}
-            fromLabel={t("office.shifts.period.from")}
-            toLabel={t("office.shifts.period.to")}
-            from={from}
-            to={to}
-            onFrom={setFrom}
-            onTo={setTo}
-            error={periodError}
-          />
-          <DateRange
-            label={t("office.shifts.period.plannedLabel")}
-            fromLabel={t("office.shifts.period.plannedFrom")}
-            toLabel={t("office.shifts.period.plannedTo")}
-            from={plannedFrom}
-            to={plannedTo}
-            onFrom={setPlannedFrom}
-            onTo={setPlannedTo}
-            error={plannedPeriodError}
           />
         </ListFilters>
       )}
