@@ -34,6 +34,7 @@ const heavyJobs = [
   ["standalone-windows-build", "standalone_windows_build"],
   // The Windows tests run beside the installer job, gated by the same output.
   ["standalone-windows-tests", "standalone_windows_build"],
+  ["standalone-windows-host", "standalone_windows_build"],
   ["standalone-app-tests", "standalone_app_tests"],
   ["landing-browser", "landing_browser"],
   ["landing-lighthouse", "landing_lighthouse"],
@@ -308,7 +309,7 @@ test("both standalone cargo test steps report every failing test binary in one r
   const expected = {
     "standalone-rust": /--manifest-path apps\/standalone\/Cargo\.toml --workspace --no-fail-fast$/,
     "standalone-windows-tests":
-      /--manifest-path apps\/standalone\/Cargo\.toml --workspace --exclude markiro-loadtest --no-fail-fast$/,
+      /--manifest-path apps\/standalone\/Cargo\.toml --workspace --exclude markiro-loadtest --exclude markiro-host --no-fail-fast$/,
   };
   for (const [name, pattern] of Object.entries(expected)) {
     const commands = workflow.jobs[name].steps
@@ -931,4 +932,17 @@ test("the deploy/platform contracts run on two shards that together cover every 
       (step.run ?? "").includes("deploy/platform/test/"),
     ),
   );
+});
+
+test("every Windows host shard is mandatory and runs alongside the shell", () => {
+  const job = workflow.jobs["standalone-windows-host"];
+  assert.equal(job?.["runs-on"], "windows-latest");
+  assert.equal(job.strategy["fail-fast"], false);
+  assert.deepEqual(job.strategy.matrix.shard, [1, 2, 3]);
+  assert.ok(
+    job.steps.some((step) => step.run === "node tools/ci/windows-host.mjs ${{ matrix.shard }}"),
+  );
+  assert.equal(job.environment, undefined);
+  assert.equal(job.permissions, undefined);
+  assert.doesNotMatch(JSON.stringify(job), /secrets\.|github\.token|upload-artifact/i);
 });

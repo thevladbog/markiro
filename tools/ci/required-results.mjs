@@ -11,7 +11,7 @@ import { HEAVY_JOBS } from "./affected.mjs";
 // feed the job that accepts their evidence together.
 const SHARED_OUTPUT_JOBS = Object.freeze({
   platform_forward_recovery: ["platform-forward-recovery-scenario"],
-  standalone_windows_build: ["standalone-windows-tests"],
+  standalone_windows_build: ["standalone-windows-tests", "standalone-windows-host"],
 });
 
 // Every job ci-required needs besides the classifier, in its `needs:` order,

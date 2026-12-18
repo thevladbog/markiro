@@ -768,3 +768,16 @@ test("cleanup records only its exact owned step without reading caller diagnosti
   }
   assert.equal(rehearsalCleanupStep({ cleanupStep: "remove-volume" }), null);
 });
+
+test("use copy-on-write only for the hosted Linux forward rehearsal", async () => {
+  const { rehearsalDriver } = await import("../upgrade-ci.mjs");
+  const runner = {
+    GITHUB_ACTIONS: "true",
+    RUNNER_OS: "Linux",
+    RUNNER_ENVIRONMENT: "github-hosted",
+  };
+  assert.equal(rehearsalDriver(true, runner), "overlay2");
+  assert.equal(rehearsalDriver(false, runner), "vfs");
+  assert.equal(rehearsalDriver(true, {}), "vfs");
+  assert.equal(rehearsalDriver(true, { ...runner, RUNNER_ENVIRONMENT: "self-hosted" }), "vfs");
+});
