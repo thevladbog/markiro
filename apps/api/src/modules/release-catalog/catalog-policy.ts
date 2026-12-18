@@ -47,3 +47,7 @@ export function canonicalPublicationDigest(input: unknown): string {
     .update(canonicalJson({ schema: 1, ...request, files }))
     .digest("hex");
 }
+
+export function platformCatalogFingerprint(userId: string) {
+  return createHash("sha256").update(`release-catalog:platform:${userId}`).digest("hex");
+}

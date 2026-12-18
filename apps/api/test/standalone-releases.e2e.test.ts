@@ -1,3 +1,8 @@
+import * as approval from "../src/modules/release-catalog/standalone-recovery-approval";
+import {
+  standaloneInstallerFileName,
+  standaloneManifestFileName,
+} from "@markiro/platform-contracts";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, mkdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -8,7 +13,7 @@ import { Test } from "@nestjs/testing";
 import { Reflector } from "@nestjs/core";
 import type { INestApplication } from "@nestjs/common";
 import request from "supertest";
-import { beforeAll, afterAll, describe, it, expect } from "vitest";
+import { beforeAll, afterAll, describe, it, expect, vi } from "vitest";
 import { CatalogService } from "../src/modules/release-catalog/catalog-service";
 import { CatalogRepository } from "../src/modules/release-catalog/catalog-repository";
 import { CatalogLedger } from "../src/modules/release-catalog/catalog-ledger";
@@ -399,6 +404,124 @@ describe.skipIf(!url)(
         expect(result.body).toMatchObject({ outcome: "registered", release: { version: "2.3.0" } });
       } finally {
         elapsedMs = 0;
+      }
+    });
+    it("finishes only the reviewed expired publisher upload, without moving stable or changing ownership", async () => {
+      const version = "2.4.0",
+        bytes = Buffer.from("installer " + version),
+        proof = manifest(version, bytes);
+      const machine = { fingerprint: "a".repeat(64), tokenHash: "b".repeat(64) };
+      const installer = standaloneInstallerFileName(version),
+        jws = standaloneManifestFileName(version);
+      const op = randomUUID();
+      const f = await repo.reserveIntent(machine, op, {
+        identity: { product: "standalone", channel: "stable", version },
+        sourceSha: "0123456789abcdef0123456789abcdef01234567",
+        files: [
+          {
+            name: installer,
+            sha256: sha(bytes),
+            sizeBytes: bytes.length,
+            contentType: "application/octet-stream",
+          },
+          {
+            name: jws,
+            sha256: sha(proof),
+            sizeBytes: proof.length,
+            contentType: "application/octet-stream",
+          },
+        ],
+        evidence: { kind: "standalone", manifestName: jws },
+      });
+      const prefix = "standalone/_uploads/" + f.id + "/";
+      const exeId = putVersion(prefix + installer, bytes),
+        jwsId = putVersion(prefix + jws, proof);
+      const scope = { product: "standalone", channel: "stable" } as const;
+      if (!(await repo.readChannel(scope)).publicationId) {
+        const previous = await upload("2.3.1");
+        await register(previous.intentId).expect(200);
+        await move("2.3.1", "0").expect(200);
+      }
+      const before = await repo.readChannel(scope);
+      if (!before.publicationId) throw Error("missing stable predecessor");
+      const grant = {
+        ...approval.reviewedRecovery(),
+        intentId: f.id,
+        version,
+        ownerFingerprint: f.ownerFingerprint,
+        operationHash: sha(Buffer.from(op)),
+        requestDigest: f.requestDigest,
+        revision: before.revision,
+        publicationId: before.publicationId,
+        installerVersionHash: sha(Buffer.from(exeId)),
+        manifestVersionHash: sha(Buffer.from(jwsId)),
+      };
+      const review = vi.spyOn(approval, "reviewedRecovery").mockReturnValue(grant);
+      const pending = async () =>
+        (await request(app.getHttpServer()).get(base).set("Cookie", cookie).expect(200)).body
+          .channels[0].pending;
+      try {
+        await register(f.id).expect(403);
+        elapsedMs = 16 * 60 * 1000;
+        for (const invalid of [
+          { ownerFingerprint: "0".repeat(64) },
+          { operationHash: "0".repeat(64) },
+          { requestDigest: "0".repeat(64) },
+          { revision: "0" },
+          { publicationId: randomUUID() },
+        ]) {
+          review.mockReturnValue({ ...grant, ...invalid });
+          await register(f.id).expect(403);
+          expect(await pending()).not.toContainEqual({ intentId: f.id, version });
+        }
+        review.mockReturnValue(grant);
+        expect(await pending()).toContainEqual({ intentId: f.id, version });
+        for (const key of [prefix + installer, prefix + jws]) {
+          const head = heads.get(key);
+          if (!head) throw Error("missing head");
+          heads.set(key, { ...head, versionId: randomUUID() });
+          await register(f.id).expect(409);
+          heads.set(key, head);
+        }
+        expect(await repo.publicationByIntent(f.id)).toBeNull();
+        failAudit = true;
+        await register(f.id).expect(503);
+        failAudit = false;
+        expect(await repo.publicationByIntent(f.id)).toBeNull();
+        // Even after the durable receipt exists, an unrelated HEAD must fail closed.
+        const pinned = heads.get(prefix + installer);
+        if (!pinned) throw Error("missing installer");
+        heads.set(prefix + installer, { ...pinned, versionId: randomUUID() });
+        await register(f.id).expect(409);
+        heads.set(prefix + installer, pinned);
+        const result = await register(f.id).expect(200);
+        await register(f.id).expect(403);
+        expect(result.body).toMatchObject({ outcome: "registered", release: { version } });
+        expect(await pending()).not.toContainEqual({ intentId: f.id, version });
+        expect(await repo.readChannel(scope)).toEqual(before);
+        expect((await repo.getIntent(machine, f.id)).ownerFingerprint).toBe(machine.fingerprint);
+        const row = await repo.publicationByIntent(f.id);
+        expect(row?.files.map((file) => file.versionId).sort()).toEqual([exeId, jwsId].sort());
+        const events = await pool.query(
+          "SELECT actor_platform_user_id,actor_role,tenant_id,reason,after FROM platform_audit_events WHERE target_id=$1 AND action='release_catalog.publication.register' AND outcome='success'",
+          [row?.publication.id],
+        );
+        expect(events.rows).toEqual([
+          expect.objectContaining({
+            actor_platform_user_id: users.admin,
+            actor_role: "platform_admin",
+            tenant_id: null,
+            reason: "publisher_receipt_recovery",
+            after: expect.objectContaining({
+              recoveredIntentId: f.id,
+              publisherFingerprint: machine.fingerprint,
+            }),
+          }),
+        ]);
+      } finally {
+        elapsedMs = 0;
+        failAudit = false;
+        review.mockRestore();
       }
     });
   },

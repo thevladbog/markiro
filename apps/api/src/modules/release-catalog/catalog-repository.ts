@@ -1,3 +1,5 @@
+import { reviewedRecovery } from "./standalone-recovery-approval";
+import { assertReviewedVersions } from "./standalone-recovery";
 import { catalogPointerBytes } from "./catalog-receipts";
 import { publicCatalogRoute, type CatalogReadSnapshot } from "./catalog-read";
 import { createHash, randomUUID } from "node:crypto";
@@ -19,7 +21,12 @@ import type {
   PlatformAuditEvent,
   PlatformAuditService,
 } from "../../platform-auth/platform-audit.service";
-import { canonicalPublicationDigest, derivePublicPath, deriveUploadKey } from "./catalog-policy";
+import {
+  platformCatalogFingerprint,
+  canonicalPublicationDigest,
+  derivePublicPath,
+  deriveUploadKey,
+} from "./catalog-policy";
 import { CatalogFault, type PinnedObject, type VerifiedReceipt } from "./catalog-types";
 
 const {
@@ -248,6 +255,59 @@ export class CatalogRepository {
       return view(row);
     });
   }
+  // The original owner stays immutable. No upload URLs or channel rights are delegated.
+  private async canRecover(tx: Tx, principal: CatalogPrincipal, actor: Actor, row: IntentRow) {
+    const grant = reviewedRecovery();
+    if (
+      !actor.actorPlatformUserId ||
+      actor.actorRole !== "platform_admin" ||
+      principal.tokenHash !== undefined ||
+      principal.fingerprint !== platformCatalogFingerprint(actor.actorPlatformUserId) ||
+      row.id !== grant.intentId ||
+      row.product !== "standalone" ||
+      row.channel !== "stable" ||
+      row.version !== grant.version ||
+      row.ownerFingerprint !== grant.ownerFingerprint ||
+      row.expiresAt.getTime() > this.now() ||
+      !["pending", "verified"].includes(row.state) ||
+      createHash("sha256").update(row.idempotencyKey).digest("hex") !== grant.operationHash ||
+      row.requestDigest !== grant.requestDigest ||
+      canonicalPublicationDigest(row.request) !== grant.requestDigest
+    )
+      return false;
+    const [binding] = await tx
+      .select({ id: oidcBindings.intentId })
+      .from(oidcBindings)
+      .where(
+        and(
+          eq(oidcBindings.intentId, row.id),
+          eq(oidcBindings.principalHash, row.ownerFingerprint),
+        ),
+      )
+      .limit(1);
+    if (!binding) return false;
+    const [channel] = await tx
+      .select()
+      .from(channels)
+      .where(scopeWhere(channels, { product: "standalone", channel: "stable" }))
+      .for("share");
+    return (
+      channel?.readable === true &&
+      channel.revision.toString() === grant.revision &&
+      channel.publicationId === grant.publicationId
+    );
+  }
+  async pendingRecovery(principal: CatalogPrincipal, actor: Actor) {
+    return this.transaction(async (tx) => {
+      const [row] = await tx
+        .select()
+        .from(intents)
+        .where(eq(intents.id, reviewedRecovery().intentId));
+      if (!row || !(await this.canRecover(tx, principal, actor, row))) return null;
+      await this.epoch(tx, { product: "standalone", channel: "stable" }, row.epochId);
+      return view(row);
+    });
+  }
   private async addReceipt(tx: Tx, receipt: VerifiedReceipt, kind: "publication" | "channel") {
     const r = parse(receiptSchema, receipt);
     await tx.insert(receipts).values({
@@ -297,14 +357,21 @@ export class CatalogRepository {
     receipt: VerifiedReceipt,
     actor: Actor,
     beforeCommit?: (registered: PublicationRow[]) => void,
-    options: { finishStagedStandalone?: boolean } = {},
+    options: { finishStagedStandalone?: boolean; reviewedRecovery?: boolean } = {},
   ): Promise<{ outcome: "registered" | "unchanged"; publication: PublicationRow }> {
     const intentId = parse(releaseOperationIdSchema, id),
       expected = parse(releaseOperationIdSchema, epoch);
     return this.transaction(async (tx) => {
       const [initial] = await tx.select().from(intents).where(eq(intents.id, intentId));
       if (!initial) throw new CatalogFault("not_found");
-      owner(principal, initial);
+      if (!options.reviewedRecovery) owner(principal, initial);
+      if (
+        options.reviewedRecovery &&
+        (initial.id !== reviewedRecovery().intentId ||
+          initial.requestDigest !== reviewedRecovery().requestDigest ||
+          canonicalPublicationDigest(initial.request) !== initial.requestDigest)
+      )
+        throw new CatalogFault("forbidden");
       const request = this.validateObjects(initial, input);
       await this.lock(tx, `${initial.product}/${initial.channel}`);
       await this.epoch(tx, request.identity, expected);
@@ -315,6 +382,16 @@ export class CatalogRepository {
         .where(eq(intents.id, intentId))
         .for("update");
       if (!intent) throw new CatalogFault("not_found");
+      if (options.reviewedRecovery) {
+        if (
+          intent.epochId !== expected ||
+          receipt.operationId !== intent.id ||
+          !(await this.canRecover(tx, principal, actor, intent))
+        )
+          throw new CatalogFault("forbidden");
+        this.validateObjects(intent, input);
+        assertReviewedVersions(input.objects);
+      }
       await this.bindToken(tx, principal, intent.id);
       const [existing] = await tx
         .select()
@@ -370,7 +447,7 @@ export class CatalogRepository {
         tenantId: null,
         targetType: "release_catalog_publication",
         targetId: publication.id,
-        reason: null,
+        reason: options.reviewedRecovery ? "publisher_receipt_recovery" : null,
         before: null,
         after: {
           identity: request.identity,
@@ -378,6 +455,15 @@ export class CatalogRepository {
           sourceSha: request.sourceSha,
           fileCount: request.files.length,
           principalFingerprint: principal.fingerprint,
+          ...(options.reviewedRecovery
+            ? {
+                recoveredIntentId: intent.id,
+                publisherFingerprint: intent.ownerFingerprint,
+                publisherRunId: reviewedRecovery().runId,
+                receiptArtifactId: reviewedRecovery().artifactId,
+                receiptArchiveSha256: reviewedRecovery().archiveSha256,
+              }
+            : {}),
         },
       });
       await tx.update(intents).set({ state: "committed" }).where(eq(intents.id, intentId));
