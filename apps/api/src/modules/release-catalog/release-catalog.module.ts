@@ -1,6 +1,6 @@
 import { CatalogResolver } from "./catalog-resolver";
 import { CatalogResolverController } from "./catalog-resolver.controller";
-import { createHash } from "node:crypto";
+import { platformCatalogFingerprint } from "./catalog-policy";
 import { Module, type DynamicModule } from "@nestjs/common";
 import { schema, type Db } from "@markiro/db";
 import { and, eq } from "drizzle-orm";
@@ -18,9 +18,7 @@ import { CatalogLedger } from "./catalog-ledger";
 import { VerifiedCache } from "./catalog-cache";
 import { S3CatalogStore } from "./catalog-store";
 import { CatalogFault } from "./catalog-types";
-export function platformCatalogFingerprint(userId: string) {
-  return createHash("sha256").update(`release-catalog:platform:${userId}`).digest("hex");
-}
+export { platformCatalogFingerprint };
 export async function recheckCatalogCaller(db: Db, caller: CatalogCaller) {
   if (caller.machine) {
     const legacyProduct =

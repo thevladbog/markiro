@@ -1,3 +1,5 @@
+import { reviewedRecovery } from "./standalone-recovery-approval";
+import { assertReviewedVersions } from "./standalone-recovery";
 import { z } from "zod";
 import type { StandaloneUpdateKeyset } from "@markiro/domain";
 import {
@@ -144,13 +146,28 @@ export class CatalogService {
       await this.options.repository.reserveIntent(caller.principal, idempotencyKey, request),
     );
   }
-  async getIntent(caller: CatalogCaller, id: string) {
-    await this.authorize(caller, { product: caller.product }, "read");
+  async pendingStandaloneRecovery(caller: CatalogCaller) {
+    await this.authorize(caller, { product: "standalone", channel: "stable" }, "read");
+    if (caller.machine) throw new CatalogFault("forbidden");
+    const row = await this.options.repository.pendingRecovery(caller.principal, caller.actor);
+    return row ? this.intentView(row) : null;
+  }
+  private async publicationIntent(caller: CatalogCaller, id: string) {
+    if (!caller.machine && caller.product === "standalone" && id === reviewedRecovery().intentId) {
+      const intent = await this.options.repository.pendingRecovery(caller.principal, caller.actor);
+      if (!intent || intent.id !== id) throw new CatalogFault("forbidden");
+      return { intent, recovery: true };
+    }
     const intent = await this.options.repository.getIntent(
       caller.principal,
       id,
       this.intentScope(caller),
     );
+    return { intent, recovery: false };
+  }
+  async getIntent(caller: CatalogCaller, id: string) {
+    await this.authorize(caller, { product: caller.product }, "read");
+    const { intent } = await this.publicationIntent(caller, id);
     this.live(caller, intent);
     return this.intentView(intent);
   }
@@ -240,7 +257,7 @@ export class CatalogService {
     const uploaded = parse(publicationCommitRequestSchema, input);
     await this.authorize(caller, { product: caller.product }, "publish");
     const { repository, ledger, bucket } = this.options;
-    const intent = await repository.getIntent(caller.principal, id, this.intentScope(caller)),
+    const { intent, recovery } = await this.publicationIntent(caller, id),
       request = intent.request;
     this.live(caller, intent);
     if (
@@ -250,14 +267,15 @@ export class CatalogService {
       throw new CatalogFault("conflict");
     const existing = await repository.publicationByIntent(id);
     if (existing) {
+      if (recovery) throw new CatalogFault("conflict");
       await ledger.confirmCommitted(existing.publication.receiptId, {
         kind: "publication",
         publicationId: existing.publication.id,
       });
       return this.result(existing.publication.id);
     }
-    // The upload deadline limits new PUT grants. A current SaaS administrator
-    // can finish their own staged Standalone intent after its URLs expire.
+    // Expired PUT grants cannot be renewed here. Besides an administrator's own
+    // staged files, only a reviewed recovery can reach this point as a non-owner.
     const finishStagedStandalone = !caller.machine && intent.product === "standalone";
     if (
       (!finishStagedStandalone && intent.expiresAt.getTime() <= this.now()) ||
@@ -266,6 +284,20 @@ export class CatalogService {
     )
       throw new CatalogFault("not_ready");
     const prepared = await this.loadPrepared(id);
+    const uploadedObjects: PinnedObject[] = request.files.map((f) => {
+      const upload = uploaded.files.find((u) => u.name === f.name);
+      if (!upload) throw new CatalogFault("conflict");
+      return {
+        publicPath: derivePublicPath(request.identity, f.name),
+        bucket,
+        key: deriveUploadKey(intent.product, id, f.name),
+        versionId: upload.versionId,
+        sha256: f.sha256,
+        sizeBytes: f.sizeBytes,
+        contentType: f.contentType,
+      };
+    });
+    if (recovery) assertReviewedVersions(uploadedObjects);
     let objects: PinnedObject[];
     if (prepared) {
       if (
@@ -276,21 +308,10 @@ export class CatalogService {
         semantic(prepared.identity) !== semantic(request.identity)
       )
         throw new CatalogFault("conflict");
+      if (recovery && semantic(prepared.files) !== semantic(uploadedObjects))
+        throw new CatalogFault("conflict");
       objects = prepared.files;
-    } else
-      objects = request.files.map((f) => {
-        const upload = uploaded.files.find((u) => u.name === f.name);
-        if (!upload) throw new CatalogFault("conflict");
-        return {
-          publicPath: derivePublicPath(request.identity, f.name),
-          bucket,
-          key: deriveUploadKey(intent.product, id, f.name),
-          versionId: upload.versionId,
-          sha256: f.sha256,
-          sizeBytes: f.sizeBytes,
-          contentType: f.contentType,
-        };
-      });
+    } else objects = uploadedObjects;
     const accepted = await this.verify(request, objects);
     const receipt = await ledger.prepare({
       schema: 1,
@@ -328,7 +349,7 @@ export class CatalogService {
             throw new CatalogFault("conflict");
         }
       },
-      { finishStagedStandalone },
+      { finishStagedStandalone, ...(recovery ? { reviewedRecovery: true } : {}) },
     );
     await ledger.confirmCommitted(receipt.operationId, {
       kind: "publication",

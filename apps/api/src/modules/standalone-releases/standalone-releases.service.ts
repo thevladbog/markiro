@@ -167,6 +167,10 @@ export class StandaloneReleasesService {
         ),
       )
       .limit(1001);
+    if (channel === "stable") {
+      const recovery = await catalog.pendingStandaloneRecovery(caller);
+      if (recovery) pending.push({ intentId: recovery.id, version: recovery.identity.version });
+    }
     if (pending.length > 1000) throw new CatalogFault("not_ready");
     const latest =
       snapshot.readable && snapshot.publicationId
