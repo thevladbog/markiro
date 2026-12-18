@@ -69,3 +69,46 @@ its passphrase available to the recovery operator outside Timeweb.
    Verify the SHA-256 once more on the recovery host. Then use the original
    rollback procedure for that rollout. Keep the independent database
    restore checks from that procedure.
+
+## Digest-only images and offline worker archives
+
+Inventory must include digest-only images. Docker's default listing can omit
+them even when containers reference their IDs. The full inventory does not
+expand eligibility. Only exact images from verified older rollouts can pass
+the retention checks. Check `belowTarget` after maintenance. Before publishing
+a release, allow for the live catalogue's disk reserve, the largest object
+and temporary staging space, including after pulling images.
+
+For the December 2026 capacity incident, inactive worker archives may have
+a sibling `.zst` and `.sha256` instead of the uncompressed file. The scope is
+the historical recovery artifacts 12271872083 and 12261897782 (ZIP and TAR)
+and the returned upgrade 082e8b8c (TAR). The SHA-256 files name the original
+paths relative to `/opt/markiro-platform`. Keep both compressed copies and
+checksums on the host. No automatic extraction occurs.
+
+Before replaying a historical operation, restore its archives while deployment
+and recovery are idle. Run once per compressed file as root with enough space
+for the original. Set `f` to the original relative path without the .zst suffix.
+
+```bash
+(
+  set -euo pipefail
+  umask 077
+  cd /opt/markiro-platform
+  test ! -e state/.deploy.lock
+  test -n "$f"
+  test ! -e "$f"
+  test ! -L "$f"
+  tmp=$(mktemp "$(dirname "$f")/.restore.XXXXXXXX")
+  zstd -qdc -- "$f.zst" > "$tmp"
+  hash=$(sha256sum "$tmp" | cut -d' ' -f1)
+  test "$(cat "$f.sha256")" = "$hash  $f"
+  sync -f "$tmp"
+  ln -- "$tmp" "$f"
+  unlink -- "$tmp"
+  sha256sum -c "$f.sha256"
+)
+```
+
+Check the TAR digest against the original worker metadata before use. Keep
+the original manifest, deployment journal and normal recovery checks in place.

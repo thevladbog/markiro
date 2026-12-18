@@ -134,7 +134,7 @@ def local_inventory(active):
     if not set(active.values()) <= running:
         raise ValueError('healthy deployment is not running')
     used = {container['Image'] for container in containers}
-    image_ids = set(command('image', 'ls', '-q', '--no-trunc').splitlines())
+    image_ids = set(command('image', 'ls', '--all', '--digests', '-q', '--no-trunc').splitlines())
     local = json.loads(command('image', 'inspect', *sorted(image_ids))) if image_ids else []
     local_by_id = {image['Id']: image for image in local}
     return used, local_by_id
