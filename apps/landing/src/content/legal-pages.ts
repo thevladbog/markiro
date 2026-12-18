@@ -103,7 +103,15 @@ const DESCRIPTION_BY_CODE = {
   },
   "MKR-INS-17": {
     ru: "Инструкция для офиса Маркиро Автоном. Подключение токена УКЭП, проверка кодов, документы Честного знака, заказ и печать кодов.",
-    en: "Markiro Autonom office guide in Russian covering signing, Chestny Znak documents, code orders and label printing.",
+    en: "Connect a signing token in Markiro Autonom, check marking codes, submit Chestny ZNAK documents, order codes and print labels.",
+  },
+  "MKR-INS-18": {
+    ru: "Как в Маркиро Автоном выпустить пул SSCC до начала смены, выбрать шаблоны короба и палеты, напечатать рулон и продолжить печать после остановки.",
+    en: "Create an SSCC pool in Markiro Autonom, choose separate box and pallet templates, print labels and resume an interrupted print run.",
+  },
+  "MKR-INS-19": {
+    ru: "Как в Маркиро Автоном задать цифры расширения SSCC для коробов и палет организации и контрагентов, проверить счётчики и вернуться к прежней нумерации.",
+    en: "Set SSCC extension digits for boxes and pallets in Markiro Autonom, configure counterparty numbering and check the next serial when switching digits.",
   },
 } as const satisfies Record<LegalDocumentCode, Record<LegalLocale, string>>;
 

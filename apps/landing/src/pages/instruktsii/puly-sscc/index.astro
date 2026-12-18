@@ -1,0 +1,19 @@
+---
+import boxes from "@markiro/legal-documents/assets/instructions/mkr-ins-18/ru/boxes.png?url";
+import issue from "@markiro/legal-documents/assets/instructions/mkr-ins-18/ru/issue.png?url";
+import receipt from "@markiro/legal-documents/assets/instructions/mkr-ins-18/ru/receipt.png?url";
+import roll from "@markiro/legal-documents/assets/instructions/mkr-ins-18/ru/roll.png?url";
+import templates from "@markiro/legal-documents/assets/instructions/mkr-ins-18/ru/templates.png?url";
+import InstructionDocument from "../../../components/InstructionDocument.astro";
+import { getLegalDocumentPage } from "../../../content/legal-pages";
+
+const images = {
+  issue: { src: issue, width: 1280, height: 840 },
+  templates: { src: templates, width: 688, height: 696 },
+  boxes: { src: boxes, width: 688, height: 696 },
+  roll: { src: roll, width: 1280, height: 840 },
+  receipt: { src: receipt, width: 528, height: 472 },
+};
+---
+
+<InstructionDocument page={getLegalDocumentPage("MKR-INS-18", "ru")} images={images} />

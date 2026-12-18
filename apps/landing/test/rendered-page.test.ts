@@ -1539,10 +1539,21 @@ describe("rendered landing page", () => {
     const ruInstructionLinks = [...ruInstructions.querySelectorAll("[data-hub-item] a[href]")].map(
       (a) => a.getAttribute("href"),
     );
-    expect(ruInstructionLinks).toHaveLength(13);
+    expect(ruInstructionLinks).toHaveLength(15);
+    expect(ruInstructionLinks).toContain("/instruktsii/tsifry-rasshireniya-sscc/");
+    for (const slug of ["chestny-znak", "sscc-pools", "sscc-extension-digits"]) {
+      expect(
+        enInstructions.querySelector(`[data-hub-item] a[href="/en/instructions/${slug}/"]`),
+      ).not.toBeNull();
+    }
+    expect(
+      ruInstructions.querySelector(
+        '#hub-group-office [data-hub-item] a[href="/instruktsii/puly-sscc/"]',
+      ),
+    ).not.toBeNull();
     expect(ruInstructionLinks).toContain("/instruktsii/chestny-znak/");
     expect(ruInstructionLinks.every((href) => href?.startsWith("/instruktsii/"))).toBe(true);
-    expect([...enInstructions.querySelectorAll("[data-hub-item] a[href]")]).toHaveLength(12);
+    expect([...enInstructions.querySelectorAll("[data-hub-item] a[href]")]).toHaveLength(15);
 
     for (const hub of [ruArticles, enArticles, ruInstructions, enInstructions]) {
       expect(hub.querySelectorAll("h1")).toHaveLength(1);
@@ -1685,10 +1696,25 @@ describe("rendered landing page", () => {
   });
 
   it("describes every published instruction edition using its visible content and PDF", () => {
-    const bilingualCodes = ["01", "02", "03", "04", "08", "09", "10", "12", "13", "14", "15", "16"];
+    const codes = [
+      "01",
+      "02",
+      "03",
+      "04",
+      "08",
+      "09",
+      "10",
+      "12",
+      "13",
+      "14",
+      "15",
+      "16",
+      "17",
+      "18",
+      "19",
+    ];
     for (const locale of ["ru", "en"]) {
       const hubRoute = locale === "ru" ? "/instruktsii/" : "/en/instructions/";
-      const codes = locale === "ru" ? [...bilingualCodes, "17"] : bilingualCodes;
       const links = instructionRoutes(hubRoute);
       expect(links, hubRoute).toHaveLength(codes.length);
       const foundCodes: string[] = [];

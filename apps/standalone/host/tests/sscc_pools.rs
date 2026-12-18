@@ -21,6 +21,7 @@ async fn issue_is_retry_safe_and_boxes_only_leaves_pallet_counter_untouched() {
     assert_eq!(status, StatusCode::OK, "{roll}");
     let year = &roll["createdAt"].as_str().unwrap()[2..4];
     assert_eq!(roll["number"], format!("P{year}001"));
+    assert!(roll.get("shiftLabel").is_none());
     assert_eq!(roll["items"].as_array().unwrap().len(), 120);
     assert_eq!(admin.call("POST", path, Some(body)).await.1, roll);
     let after = counters().await.1;
@@ -304,6 +305,14 @@ async fn dedicated_roll_copies_spoilage_and_exclusive_offline_stock() {
         .as_array()
         .unwrap_or_else(|| panic!("{issued}"));
     assert_eq!(items.len(), 114);
+    let label = &issued["shiftLabel"];
+    assert_eq!(label["number"], shift["number"]);
+    assert_eq!(label["productionDate"], "2026-10-08");
+    assert_eq!(label["boxCapacity"], 12);
+    assert_eq!(label["palletBoxCapacity"], 40);
+    assert_eq!(label["product"]["printName"], "Молоко 3,2%");
+    assert_eq!(label["product"]["gtin14"], "04600682000013");
+    assert_eq!(label["palletTemplateId"], template);
     assert_eq!(items[0]["kind"], "pallet");
     assert_eq!(items[1]["position"], 3);
     assert_eq!(items[57]["position"], 59);
@@ -342,6 +351,15 @@ async fn dedicated_roll_copies_spoilage_and_exclusive_offline_stock() {
     )
     .await;
     assert_eq!(entered.0, StatusCode::OK, "{entered:?}");
+    // A catalog edit after opening must not change the data on a new roll.
+    sqlx::query("UPDATE products SET print_name='Другой товар', shelf_life_days=3 WHERE id=?")
+        .bind(&setup.product)
+        .execute(&admin.app.state.pool)
+        .await
+        .unwrap();
+    let detail = admin.call("GET", &path, None).await.1;
+    assert_eq!(detail["shiftLabel"], *label);
+    assert_eq!(label["product"]["shelfLifeDays"], 10);
     let stock = device_call(
         &admin,
         &admin.key,

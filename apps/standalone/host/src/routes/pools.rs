@@ -404,6 +404,68 @@ struct Item {
     status: String,
     device_id: Option<String>,
 }
+// Only a dedicated roll has a product. Read it in the same transaction as
+// the roll, without loading the shift's scans or exposing its full snapshot.
+async fn shift_label(c: &mut Db, id: &str) -> Result<Value, E> {
+    #[derive(sqlx::FromRow)]
+    struct Plan {
+        number_month_key: String,
+        number_seq: i64,
+        number_origin: String,
+        production_date: String,
+        lot_number: Option<String>,
+        box_capacity: u32,
+        pallet_box_capacity: Option<u32>,
+        box_template_id: String,
+        pallet_template_id: Option<String>,
+        snapshot: Option<String>,
+        status: String,
+    }
+    let plan = sqlx::query_as::<_, Plan>(
+        "SELECT number_month_key, number_seq, number_origin, production_date, lot_number,
+                box_capacity, pallet_box_capacity, box_template_id, pallet_template_id,
+                snapshot, status FROM shifts WHERE id=?",
+    )
+    .bind(id)
+    .fetch_one(&mut *c)
+    .await
+    .map_err(E::internal)?;
+    let origin = plan.number_origin.parse().map_err(E::internal)?;
+    let number = crate::shifts::format_number(&plan.number_month_key, plan.number_seq, origin);
+    let mut label = json!({
+        "number":number, "productionDate":plan.production_date, "lotNumber":plan.lot_number,
+        "boxCapacity":plan.box_capacity, "palletBoxCapacity":plan.pallet_box_capacity,
+        "boxTemplateId":plan.box_template_id, "palletTemplateId":plan.pallet_template_id,
+    });
+    if let Some(raw) = plan.snapshot {
+        let frozen: markiro_proto::ShiftSnapshot =
+            serde_json::from_str(&raw).map_err(E::internal)?;
+        label["product"] = json!(frozen.product);
+        label["counterpartyName"] = json!(frozen.counterparty_name);
+        label["logo"] = json!(frozen.organization.and_then(|org| org.logo));
+    } else if plan.status == "planned" {
+        let (product, customer): (String, Option<String>) = sqlx::query_as(
+            "SELECT json_object('id',p.id,'name',p.name,'printName',p.print_name,
+                     'gtin14',p.gtin14,'egaisCode',p.egais_code,
+                     'chzProductGroupCode',p.chz_group_code,'shelfLifeDays',p.shelf_life_days),
+                    cp.name
+             FROM shifts s JOIN products p ON p.id=s.product_id
+             LEFT JOIN counterparties cp ON cp.id=s.counterparty_id WHERE s.id=?",
+        )
+        .bind(id)
+        .fetch_one(&mut *c)
+        .await
+        .map_err(E::internal)?;
+        label["product"] = serde_json::from_str(&product).map_err(E::internal)?;
+        label["counterpartyName"] = json!(customer);
+        label["logo"] = json!(super::org_logo::read_logo(c).await?);
+    } else {
+        // Never reconstruct a historical shift from today's catalog.
+        return Ok(Value::Null);
+    }
+    Ok(label)
+}
+
 async fn read(c: &mut Db, id: &str) -> Response {
     let roll = sqlx::query_as::<_, Pool>("SELECT * FROM sscc_pool_summary WHERE id=?")
         .bind(id)
@@ -420,10 +482,13 @@ async fn read(c: &mut Db, id: &str) -> Response {
  LEFT JOIN sscc_blocks b ON b.id=i.block_id WHERE i.pool_id=? ORDER BY i.position",
     )
     .bind(id)
-    .fetch_all(c)
+    .fetch_all(&mut *c)
     .await
     .map_err(E::internal)?;
     let mut v = json!(roll);
+    if let Some(shift_id) = &roll.shift_id {
+        v["shiftLabel"] = shift_label(c, shift_id).await?;
+    }
     v["items"] = json!(items);
     Ok(Json(v))
 }

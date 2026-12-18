@@ -1,6 +1,11 @@
 import { z } from "zod";
 import type { HostClient } from "./client.js";
-import { ssccBlockSchema } from "./protocol.js";
+import {
+  ssccBlockSchema,
+  officeShiftSchema,
+  shiftSnapshotProductSchema,
+  shiftSnapshotOrganizationSchema,
+} from "./protocol.js";
 
 const kind = z.enum(["box", "pallet"]);
 const sscc = z.string().regex(/^[0-9]{18}$/u);
@@ -46,7 +51,25 @@ const summary = z.object({
   freePallets: count,
   used: count,
 });
+// Returned only for dedicated pools. Older hosts support SSCC-only printing.
+export const poolShiftLabelSchema = z.object({
+  number: officeShiftSchema.shape.number,
+  productionDate: officeShiftSchema.shape.productionDate,
+  lotNumber: officeShiftSchema.shape.lotNumber,
+  boxCapacity: officeShiftSchema.shape.boxCapacity,
+  palletBoxCapacity: officeShiftSchema.shape.palletBoxCapacity,
+  boxTemplateId: officeShiftSchema.shape.boxTemplateId,
+  palletTemplateId: officeShiftSchema.shape.palletTemplateId,
+  // A planned shift still reads the editable catalog, where the group can be cleared.
+  product: shiftSnapshotProductSchema.extend({
+    chzProductGroupCode: shiftSnapshotProductSchema.shape.chzProductGroupCode.nullable(),
+  }),
+  counterpartyName: z.string().nullable(),
+  logo: shiftSnapshotOrganizationSchema.shape.logo,
+});
+export type PoolShiftLabel = z.infer<typeof poolShiftLabelSchema>;
 export const poolDetailSchema = summary.extend({
+  shiftLabel: poolShiftLabelSchema.nullish(),
   items: z.array(
     z.object({
       sscc,

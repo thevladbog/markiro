@@ -523,11 +523,91 @@
     "code": "MKR-INS-17",
     "revision": "2026.12/01",
     "effectiveDate": "2026-12-09",
+    "locale": "en",
+    "kind": "pdfa-2b",
+    "fileName": "markiro_mkr-ins-17_2026.12-01_en.pdf",
+    "bytes": 653782,
+    "sha256": "a771431712c43f7055e68218ac5a626a86d59eea01f3642bf31002fdbf0d61d0",
+    "mediaType": "application/pdf",
+    "generator": {
+      "docx": "9.7.1",
+      "libreOffice": "26.2.5",
+      "veraPdf": "1.30.2"
+    }
+  },
+  {
+    "code": "MKR-INS-17",
+    "revision": "2026.12/01",
+    "effectiveDate": "2026-12-09",
     "locale": "ru",
     "kind": "pdfa-2b",
     "fileName": "markiro_mkr-ins-17_2026.12-01_ru.pdf",
     "bytes": 657732,
     "sha256": "ea78c0181a59c4674d81a3b6c0ec1226ac232b757bd1fd00a7540a84ad586d8f",
+    "mediaType": "application/pdf",
+    "generator": {
+      "docx": "9.7.1",
+      "libreOffice": "26.2.5",
+      "veraPdf": "1.30.2"
+    }
+  },
+  {
+    "code": "MKR-INS-18",
+    "revision": "2026.12/01",
+    "effectiveDate": "2026-12-18",
+    "locale": "en",
+    "kind": "pdfa-2b",
+    "fileName": "markiro_mkr-ins-18_2026.12-01_en.pdf",
+    "bytes": 421470,
+    "sha256": "57e9335c7fe5945454caf054bbcc031ec162afe41b8381ce5b968343d80994f0",
+    "mediaType": "application/pdf",
+    "generator": {
+      "docx": "9.7.1",
+      "libreOffice": "26.2.5",
+      "veraPdf": "1.30.2"
+    }
+  },
+  {
+    "code": "MKR-INS-18",
+    "revision": "2026.12/01",
+    "effectiveDate": "2026-12-18",
+    "locale": "ru",
+    "kind": "pdfa-2b",
+    "fileName": "markiro_mkr-ins-18_2026.12-01_ru.pdf",
+    "bytes": 421812,
+    "sha256": "f8ab06e40f9f8ee91bc6b4936942b071facce30c4fcb66a75c5074cb1d828f26",
+    "mediaType": "application/pdf",
+    "generator": {
+      "docx": "9.7.1",
+      "libreOffice": "26.2.5",
+      "veraPdf": "1.30.2"
+    }
+  },
+  {
+    "code": "MKR-INS-19",
+    "revision": "2026.12/01",
+    "effectiveDate": "2026-12-18",
+    "locale": "en",
+    "kind": "pdfa-2b",
+    "fileName": "markiro_mkr-ins-19_2026.12-01_en.pdf",
+    "bytes": 297605,
+    "sha256": "6e91583e1bb9896f5ad3fc564713fb40aa4886ca6e3ca008cd8aa8cfad160f95",
+    "mediaType": "application/pdf",
+    "generator": {
+      "docx": "9.7.1",
+      "libreOffice": "26.2.5",
+      "veraPdf": "1.30.2"
+    }
+  },
+  {
+    "code": "MKR-INS-19",
+    "revision": "2026.12/01",
+    "effectiveDate": "2026-12-18",
+    "locale": "ru",
+    "kind": "pdfa-2b",
+    "fileName": "markiro_mkr-ins-19_2026.12-01_ru.pdf",
+    "bytes": 297662,
+    "sha256": "a3572a1ca289de381aa230145dbd57da1aac8e033825a969e824ff413b8c4b83",
     "mediaType": "application/pdf",
     "generator": {
       "docx": "9.7.1",

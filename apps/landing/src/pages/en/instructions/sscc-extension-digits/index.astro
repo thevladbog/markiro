@@ -1,0 +1,15 @@
+---
+import digits from "@markiro/legal-documents/assets/instructions/mkr-ins-19/en/digits.png?url";
+import serial from "@markiro/legal-documents/assets/instructions/mkr-ins-19/en/serial.png?url";
+import partner from "@markiro/legal-documents/assets/instructions/mkr-ins-19/en/partner.png?url";
+import InstructionDocument from "../../../../components/InstructionDocument.astro";
+import { getLegalDocumentPage } from "../../../../content/legal-pages";
+
+const images = {
+  digits: { src: digits, width: 1366, height: 900 },
+  serial: { src: serial, width: 524, height: 402 },
+  partner: { src: partner, width: 664, height: 1088 },
+};
+---
+
+<InstructionDocument page={getLegalDocumentPage("MKR-INS-19", "en")} images={images} />

@@ -32,6 +32,8 @@ describe("legal document registry", () => {
       "MKR-INS-15",
       "MKR-INS-16",
       "MKR-INS-17",
+      "MKR-INS-18",
+      "MKR-INS-19",
       "MKR-LIC-01",
       "MKR-PD-02",
       "MKR-ADV-01",
@@ -151,13 +153,26 @@ describe("legal document registry", () => {
     expect(findLegalRelease("MKR-INS-12").effectiveDate).toBe("2026-11-13");
     expect(findLegalRelease("MKR-INS-13").effectiveDate).toBe("2026-10-30");
     expect(findLegalRelease("MKR-INS-14").effectiveDate).toBe("2026-11-13");
-    expect(new Set(LEGAL_RELEASES.flatMap(({ routes }) => Object.values(routes))).size).toBe(41);
+    expect(new Set(LEGAL_RELEASES.flatMap(({ routes }) => Object.values(routes))).size).toBe(46);
     expect(findLegalRelease("MKR-INS-15").effectiveDate).toBe("2026-11-13");
     expect(findLegalRelease("MKR-INS-16").effectiveDate).toBe("2026-11-13");
+    expect(findLegalRelease("MKR-INS-19")).toMatchObject({
+      effectiveDate: "2026-12-18",
+      revision: "2026.12/01",
+      routes: {
+        ru: "/instruktsii/tsifry-rasshireniya-sscc/",
+        en: "/en/instructions/sscc-extension-digits/",
+      },
+    });
+    expect(findLegalRelease("MKR-INS-18")).toMatchObject({
+      effectiveDate: "2026-12-18",
+      revision: "2026.12/01",
+      routes: { ru: "/instruktsii/puly-sscc/", en: "/en/instructions/sscc-pools/" },
+    });
     expect(findLegalRelease("MKR-INS-17")).toMatchObject({
       effectiveDate: "2026-12-09",
       revision: "2026.12/01",
-      routes: { ru: "/instruktsii/chestny-znak/" },
+      routes: { ru: "/instruktsii/chestny-znak/", en: "/en/instructions/chestny-znak/" },
     });
     expect(findLegalRelease("MKR-PD-02").revision).toBe("2026.10/01");
     expect(findLegalRelease("MKR-PD-02", "2026.08/01")).toBe(LEGAL_RELEASES[1]);
@@ -277,18 +292,27 @@ describe("legal document registry", () => {
     expect(legalReleaseLocales("MKR-INS-13")).toEqual(["ru", "en"]);
     expect(legalDocumentKind("MKR-INS-14")).toBe("instruction");
     expect(legalReleaseLocales("MKR-INS-14")).toEqual(["ru", "en"]);
-    expect(legalReleaseLocales("MKR-INS-17")).toEqual(["ru"]);
+    expect(legalReleaseLocales("MKR-INS-17")).toEqual(["ru", "en"]);
+    expect(legalReleaseLocales("MKR-INS-18")).toEqual(["ru", "en"]);
+    expect(legalReleaseLocales("MKR-INS-19")).toEqual(["ru", "en"]);
   });
 
   it("requires paired routes for every published instruction and for legal releases", () => {
     // Every published instruction is in
     // INSTRUCTION_EN_PUBLISHED, so each one now carries the same paired-route
-    // obligation as a legal document. MKR-INS-17 exercises the Russian-only branch.
+    // obligation as a legal document.
     const ruOnlyLegal = cloneReleases();
     delete (ruOnlyLegal[0] as { routes: { en?: string } }).routes.en;
     expect(() => validateLegalRegistry(ruOnlyLegal)).toThrow(/must define routes exactly for/);
 
-    for (const code of ["MKR-INS-01", "MKR-INS-09", "MKR-INS-10"] as const) {
+    for (const code of [
+      "MKR-INS-01",
+      "MKR-INS-09",
+      "MKR-INS-10",
+      "MKR-INS-17",
+      "MKR-INS-18",
+      "MKR-INS-19",
+    ] as const) {
       const releases = cloneReleases();
       const release = releases.find((entry) => entry.code === code);
       delete (release as unknown as { routes: { en?: string } }).routes.en;

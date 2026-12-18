@@ -112,7 +112,7 @@ describe("SEO generators", () => {
     expect(sitemap).toContain('hreflang="ru"');
     expect(sitemap).toContain('hreflang="en"');
     expect(sitemap).toContain('hreflang="x-default"');
-    expect(sitemap.match(/<url>/g)).toHaveLength(77);
+    expect(sitemap.match(/<url>/g)).toHaveLength(82);
   });
 
   it("publishes an experimental content map without ranking claims", () => {
@@ -213,6 +213,11 @@ describe("SEO generators", () => {
       "/legal/newsletter-data-consent/",
       "/legal/logo-and-review/",
       "/instruktsii/chestny-znak/",
+      "/instruktsii/puly-sscc/",
+      "/instruktsii/tsifry-rasshireniya-sscc/",
+      "/en/instructions/chestny-znak/",
+      "/en/instructions/sscc-pools/",
+      "/en/instructions/sscc-extension-digits/",
       "/en/legal/",
       "/en/privacy/",
       "/en/personal-data-consent/",
@@ -227,7 +232,7 @@ describe("SEO generators", () => {
         llms.split("\n").filter((line) => line.includes(`](https://markiro.app${route}):`)),
       ).toHaveLength(1);
     }
-    expect(sitemap.match(/<url>/g)).toHaveLength(77);
+    expect(sitemap.match(/<url>/g)).toHaveLength(82);
     expect(sitemap).toMatch(
       /<loc>https:\/\/markiro\.app\/privacy\/<\/loc>[\s\S]*?<lastmod>2026-10-30<\/lastmod>/,
     );
@@ -385,7 +390,7 @@ describe("SEO generators", () => {
       .sort()
       .at(-1);
 
-    expect(newest).toBe("2026-12-09");
+    expect(newest).toBe("2026-12-18");
     expect(sitemap).toMatch(
       new RegExp(`<loc>https://markiro\\.app/legal/</loc>[\\s\\S]*?<lastmod>${newest}</lastmod>`),
     );
