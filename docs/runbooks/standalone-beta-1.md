@@ -52,7 +52,8 @@ Windows. Поэтому первая проверка ищет не мелкие
 ## 2. Что не проверялось ни разу
 
 - **Windows вообще.** Установщик, хуки NSIS, `smoke.ps1`, служба, `icacls`, брандмауэр, DPAPI, киоск-режим.
-  Задания CI `standalone-windows-tests` (тесты Windows-путей) и `standalone-windows-build` (установщик и
+  Задания CI `standalone-windows-tests` (оболочка), `standalone-windows-host` (хост) и
+  `standalone-windows-build` (установщик и
   его дымовая проверка на раннере) на этом коде не запускались: ветка не отправлялась. Их первый зелёный
   прогон — условие проверки, а не её итог. Тесты нагрузочного инструмента на Windows не запускаются: задание
   установщика лишь проверяет, что крейт `markiro-loadtest` компилируется (`cargo check`).
@@ -77,7 +78,9 @@ Zebra или TSC и сканера; второй ПК нужен для шаго
 1. **Сборка и установка из артефакта CI.**
    - Задание `standalone-windows-build` запускается по пулл-реквесту или вручную (workflow_dispatch: тогда
      CI идёт целиком). Шаг «Install, crash, reinstall and uninstall on this runner» (`smoke.ps1`) должен
-     быть зелёным, как и параллельное задание `standalone-windows-tests` (тесты cargo для Windows).
+     пройти успешно. Перед установкой проверьте в том же запуске CI, из которого взят артефакт,
+     что успешно завершились `standalone-windows-build`, `standalone-windows-tests` и все три группы
+     `standalone-windows-host`. Если хотя бы одна проверка пропущена, отменена или упала, установку отложите.
    - Артефакт `standalone-installer-<коммит>` (хранится 30 дней): установщик
      `markiro-standalone-<версия>-windows-x86_64-setup.exe`, `release-evidence.json`, `SHA256SUMS`. В
      пулл-реквесте имя артефакта несёт коммит слияния, а коммит исходников — `release-evidence.json`.

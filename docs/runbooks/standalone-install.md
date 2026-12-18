@@ -696,9 +696,13 @@ SHA-256 установщика). Пока владелец не внёс в сб
 ## Что проверяет CI и чего он не проверяет
 
 Задание `standalone-windows-build` (раннер `windows-latest`, Windows Server) собирает хост и установщик и
-запускает `tools/standalone-release/smoke.ps1`. Тесты cargo для Windows идут параллельно в отдельном
-задании `standalone-windows-tests` (оно исключает крейт нагрузочного теста `markiro-loadtest`; его компиляцию на
-Windows — `cargo check --tests`, без запуска — делает последний шаг задания `standalone-windows-build`). Скрипт проверяет:
+запускает `tools/standalone-release/smoke.ps1`. Параллельно идут тесты оболочки и общих библиотек
+(`standalone-windows-tests`) и три группы тестов хоста (`standalone-windows-host`). Перед установкой
+проверьте, что сборка и все эти задания успешно завершились в том же запуске CI, откуда взят установщик.
+Для `markiro-loadtest` последний шаг `standalone-windows-build` проверяет компиляцию тестов на Windows
+(`cargo check --tests`) без их запуска.
+
+Скрипт проверяет:
 
 - тихую установку трёх ролей и отказ без роли, точный текст `installation.json`, `/ROLE=HOST`;
 - службу: учётную запись, автозапуск, действия при сбое и их сброс через сутки, перезапуск в новом

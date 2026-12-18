@@ -290,6 +290,18 @@ export async function restoreRehearsalDatabase({ postgresId, sql, nested }) {
   assert.equal(await authority(), before);
 }
 
+// The hosted Linux runner backs the isolated daemon's named volume with
+// a native filesystem. Avoid deep-copying the entire image for every probe.
+// Local Docker installations may themselves use an overlay backing store.
+export function rehearsalDriver(forward, env) {
+  return forward &&
+    env.GITHUB_ACTIONS === "true" &&
+    env.RUNNER_OS === "Linux" &&
+    env.RUNNER_ENVIRONMENT === "github-hosted"
+    ? "overlay2"
+    : "vfs";
+}
+
 export async function rehearseUpgrade(
   argv,
   { writeResult = async () => {}, forwardScenario } = {},
@@ -434,6 +446,7 @@ export async function rehearseUpgrade(
       owned,
     );
   try {
+    const driver = rehearsalDriver(Boolean(forwardScenario), process.env);
     const daemon = await inspectOuter("image", rehearsalImages.daemon);
     validateRehearsalImage(daemon);
     assertFreshRehearsalName(name, {
@@ -465,7 +478,7 @@ export async function rehearseUpgrade(
         rehearsalImages.daemon,
         "dockerd",
         "--host=unix:///var/run/docker.sock",
-        "--storage-driver=vfs",
+        `--storage-driver=${driver}`,
       ])
     ).stdout.trim();
     owned = captureRehearsalResources({
@@ -521,6 +534,7 @@ export async function rehearseUpgrade(
     isolated = true;
     const info = JSON.parse((await nested(["info", "--format", "{{json .}}"])).stdout);
     assert.equal(info.OSType, "linux");
+    assert.equal(info.Driver, driver);
     assert.ok(["x86_64", "amd64"].includes(info.Architecture));
     evidence.daemon = { id: info.ID, architecture: info.Architecture };
     const probe = `const net=require('node:net');const s=net.connect({host:'1.1.1.1',port:443});s.setTimeout(5000,()=>process.exit(3));s.once('connect',()=>process.exit(4));s.once('error',e=>{if(!['ENETUNREACH','EHOSTUNREACH'].includes(e.code))process.exit(5);process.stdout.write(e.code);});`;

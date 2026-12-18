@@ -24,6 +24,7 @@ const jobPairs = [
   ["standalone_windows_build", "standalone-windows-build"],
   // The Windows test half of the standalone build shares the installer half's output.
   ["standalone_windows_build", "standalone-windows-tests"],
+  ["standalone_windows_build", "standalone-windows-host"],
   ["standalone_app_tests", "standalone-app-tests"],
   ["landing_browser", "landing-browser"],
   ["landing_lighthouse", "landing-lighthouse"],
@@ -296,4 +297,19 @@ test("CLI publishes a false result and summary when selected work was skipped", 
   assert.equal(readFileSync(outputPath, "utf8"), "result=false\n");
   assert.match(readFileSync(summaryPath, "utf8"), /Required CI result: `false`/);
   assert.match(readFileSync(summaryPath, "utf8"), /selected job signer-rust finished with skipped/);
+});
+
+test("Windows host matrix cannot be skipped or fail when the installer is selected", () => {
+  for (const result of ["failure", "cancelled", "skipped"]) {
+    assert.throws(
+      () =>
+        assertRequiredResults(
+          needsFixture({
+            selected: ["standalone_windows_build"],
+            results: { "standalone-windows-host": result },
+          }),
+        ),
+      /selected job standalone-windows-host/,
+    );
+  }
 });

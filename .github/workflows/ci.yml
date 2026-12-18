@@ -1286,11 +1286,8 @@ jobs:
     needs: classify-changes
     if: needs.classify-changes.outputs.standalone_windows_build == 'true'
     runs-on: windows-latest
-    # Measured on real runs after the split (PRs #779/#780): the job 41-48 min,
-    # of which `cargo test (Windows paths)` 36-42 min (cold debug build plus
-    # ~1900 tests), setup with pnpm install ~5 min. The load-test compile (3.5
-    # min, 208-213 s) now runs in the installer job. 65 leaves ~17 min over the
-    # slowest measured run for a slow runner.
+    # Keep the publisher's exact job name. The host suite has its own
+    # required matrix below, selected by the same classifier output.
     timeout-minutes: 65
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -1309,9 +1306,8 @@ jobs:
       # The export tool compares its SSCC rules with packages/domain, built
       # by the step above (the test skips without it).
       - run: pnpm test:standalone-export
-      # The Windows service entry point and its installer seam only compile on
-      # Windows, so this job (with the installer job's release build) is the
-      # only one that exercises them. `--no-fail-fast` as in standalone-rust:
+      # The shell and installer seam compile on Windows. The separate host
+      # matrix covers the Windows service. `--no-fail-fast` as in standalone-rust:
       # every Windows-only failure in one run.
       # The load-test crate (apps/standalone/loadtest, ~170 tests that start real
       # in-process hosts) is a dev/acceptance tool and added ~5.5 minutes to this
@@ -1323,7 +1319,28 @@ jobs:
       # section 14, workflow standalone-load.yml) or compile-checked by the
       # installer job, not by this job.
       - name: cargo test (Windows paths)
-        run: cargo test --manifest-path apps/standalone/Cargo.toml --workspace --exclude markiro-loadtest --no-fail-fast
+        run: cargo test --manifest-path apps/standalone/Cargo.toml --workspace --exclude markiro-loadtest --exclude markiro-host --no-fail-fast
+
+  # Split host integration binaries across isolated runners using Cargo metadata.
+  # Host tests do not require the Tauri webview build.
+  standalone-windows-host:
+    needs: classify-changes
+    if: needs.classify-changes.outputs.standalone_windows_build == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
+      - run: node tools/ci/windows-host.mjs ${{ matrix.shard }}
 
   handheld-android:
     needs: classify-changes
@@ -1366,6 +1383,7 @@ jobs:
       - standalone-rust
       - standalone-windows-build
       - standalone-windows-tests
+      - standalone-windows-host
       - standalone-app-tests
       - landing-browser
       - landing-lighthouse
