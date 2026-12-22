@@ -20,14 +20,10 @@ interface Props {
   metadata: PageMetadata;
   graph: PageGraph;
   noindex?: boolean;
-  /**
-   * "auto" pages (the standalone home, /skachat/, /stoimost/) follow the visitor's choice
-   * of system, light or dark theme; the older pages keep the theme they were designed in.
-   */
   theme?: "auto" | "dark" | "light";
 }
 
-const { metadata: page, graph, noindex = false, theme = "dark" } = Astro.props;
+const { metadata: page, graph, noindex = false, theme = "auto" } = Astro.props;
 const canonicalUrl = new URL(page.path, Astro.site);
 const socialImageUrl = new URL(page.socialImage, Astro.site);
 const socialImageSize = socialImageDimensions(page.socialImage);
@@ -62,7 +58,7 @@ const jsonLd = serializeJsonLd(
         type="font/woff2"
         href={href}
         crossorigin
-        media={page.path === "/" ? "(min-width: 701px)" : undefined}
+        media={page.path === "/" || page.path === "/en/" ? "(min-width: 701px)" : undefined}
       />
     ))}
     <meta name="description" content={page.description} />

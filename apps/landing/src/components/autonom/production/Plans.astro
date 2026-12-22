@@ -1,24 +1,32 @@
 ---
 import { icons } from "./icons";
+import { homeLocale } from "../../../content/home-locale";
+import { RU_PAGES_NOTE } from "../../../content/autonom-en";
 import { invoiceHref } from "../../../content/autonom";
-import { money, EXTRAS, SETUP, TARIFFS } from "../../../content/pricing";
+import { EXTRAS, SETUP } from "../../../content/pricing";
+
+interface Props {
+  locale: "ru" | "en";
+}
+const { locale } = Astro.props;
+const { t, en, money, tariffs: TARIFFS } = homeLocale(locale);
 ---
 
-<section class="cost" id="tseny" aria-labelledby="pricingTitle">
+<section class="cost" id={t("tseny", "pricing")} aria-labelledby="pricingTitle">
   <div id="prices" class="inner">
     <div class="section-title">
-      <h2 id="pricingTitle">Тарифы на одну площадку</h2>
-      <p>Одно рабочее место — станция на ПК или ТСД. <br />Пользователи офиса входят в тариф.</p>
+      <h2 id="pricingTitle">{t("Тарифы на одну площадку", "Plans for one site")}</h2>
+      <p>{t("Одно рабочее место — станция на ПК или ТСД.", "One workstation is a PC station or a handheld.")} <br />{t("Пользователи офиса входят в тариф.", "Office users are included.")}</p>
     </div>
-    <nav class="planIndex" aria-label="Перейти к тарифу">
-      <a href="#plan-start">Старт</a>
-      <a href="#plan-line">Линия</a>
-      <a href="#plan-workshop">Цех</a>
-      <a href="#plan-plant">Завод</a>
+    {en && <p class="access">{RU_PAGES_NOTE}</p>}
+    <nav class="planIndex" aria-label={t("Перейти к тарифу", "Jump to plan")}>
+      <a href="#plan-start">{t("Старт", "Start")}</a>
+      <a href="#plan-line">{t("Линия", "Line")}</a>
+      <a href="#plan-workshop">{t("Цех", "Workshop")}</a>
+      <a href="#plan-plant">{t("Завод", "Plant")}</a>
     </nav>
     <p class="access">
-      Проверка кодов, агрегация и файлы есть во всех тарифах. Для прямого обмена с ЧЗ выберите
-      «Старт» с опцией или «Линию» и выше.
+      {t("Проверка кодов, агрегация и файлы есть во всех тарифах. Для прямого обмена с ЧЗ выберите «Старт» с опцией или «Линию» и выше.", "All plans include code checks, aggregation and file exports. For direct Chestny ZNAK integration, choose Start with the add-on or any higher plan.")}
     </p>
     <div class="planGrid">
       {
@@ -28,7 +36,7 @@ import { money, EXTRAS, SETUP, TARIFFS } from "../../../content/pricing";
             id={`plan-${plan.code}`}
             data-tariff={plan.code}
           >
-            {plan.recommended && <span class="badge">Для ПК и ТСД</span>}
+            {plan.recommended && <span class="badge">{t("Для ПК и ТСД", "PC + handheld")}</span>}
             <h3>
               {plan.name}
               <Fragment set:html={icons[plan.code]} />
@@ -36,10 +44,10 @@ import { money, EXTRAS, SETUP, TARIFFS } from "../../../content/pricing";
             <p>{plan.audience}</p>
             <div>
               <span class="amount">
-                {plan.pricePerYear === null ? "По запросу" : money(plan.pricePerYear)}
+                {plan.pricePerYear === null ? t("По запросу", "On request") : money(plan.pricePerYear)}
               </span>
               <span class="unit">
-                {plan.pricePerYear === null ? "расчёт для вашей площадки" : "в год за площадку"}
+                {plan.pricePerYear === null ? t("расчёт для вашей площадки", "custom site quote") : t("в год за площадку", "per site per year")}
               </span>
             </div>
             <ul>
@@ -51,7 +59,7 @@ import { money, EXTRAS, SETUP, TARIFFS } from "../../../content/pricing";
                       <span>
                         {feature}{" "}
                         <strong>
-                          С обменом — {money(plan.priceFrom + EXTRAS.exchange)}{" "}
+                          {t("С обменом —", "Total")} {money(plan.priceFrom + EXTRAS.exchange)}{" "}
                           <Fragment set:html={icons.arrow} />
                         </strong>
                       </span>
@@ -71,18 +79,18 @@ import { money, EXTRAS, SETUP, TARIFFS } from "../../../content/pricing";
             </button>
             <div class="plainLinks">
               {plan.pricePerYear === null ? (
-                <a href="#demo">Обсудить с командой</a>
+                <a href="#demo">{t("Обсудить с командой", "Contact us")}</a>
               ) : (
                 <>
                   <a
-                    href={`/skachat/?tariff=${plan.code}`}
+                    href={`/skachat/?tariff=${plan.code}`} hreflang={en ? "ru" : undefined}
                     data-analytics="landing_download_click"
                     data-placement={`plan_${plan.code}`}
                   >
-                    Попробовать 14 дней
+                    {t("Попробовать 14 дней", "Try for 14 days")}
                   </a>
-                  <a data-invoice-tariff={plan.code} href={invoiceHref(plan.code)}>
-                    Получить счёт
+                  <a data-invoice-tariff={plan.code} href={invoiceHref(plan.code)} hreflang={en ? "ru" : undefined}>
+                    {t("Получить счёт", "Request invoice")}
                   </a>
                 </>
               )}
@@ -93,16 +101,15 @@ import { money, EXTRAS, SETUP, TARIFFS } from "../../../content/pricing";
     </div>
     <div class="costNote">
       <p>
-        Цены за год без НДС. Оборудование покупают отдельно. Логотип на этикетках коробов и бланках
-        входит в «Цех».<br /> На «Линии» его можно добавить за {money(EXTRAS.logo)} в год.
+        {t("Цены за год без НДС. Оборудование покупают отдельно. Логотип на этикетках коробов и бланках входит в «Цех».", "Annual prices exclude VAT. Equipment sold separately. Workshop includes your logo on case labels and forms.")}<br /> {t("На «Линии» его можно добавить за", "Add it to Line for")} {money(EXTRAS.logo)} {t("в год.", "per year.")}
       </p>
       <p>
-        Самостоятельный запуск бесплатный. За помощь с запуском платят один раз.<br /> Удалённо — {
+        {t("Самостоятельный запуск бесплатный. За помощь с запуском платят один раз.", "Set up on your own for free or pay once for assistance.")}<br /> {t("Удалённо —", "Remote setup costs")} {
           money(SETUP[1])
-        }, с выездом — {money(SETUP[2])} плюс дорога.
+        }{t(", с выездом —", ", on-site setup costs")} {money(SETUP[2])} {t("плюс дорога.", "plus travel.")}
       </p>
-      <a class="anchor" href="/stoimost/"
-        >Все условия и дополнительные места <Fragment set:html={icons.arrow} /></a
+      <a class="anchor" href="/stoimost/" hreflang={en ? "ru" : undefined}
+        >{t("Все условия и дополнительные места", "All terms and extra workstations")} <Fragment set:html={icons.arrow} /></a
       >
     </div>
   </div>

@@ -23,7 +23,9 @@ export function buildV4ProductGraph(page: PageMetadata, shared: PageGraph["@grap
   const startExchange = {
     addOn: {
       "@type": "Offer",
-      name: "Прямой обмен с «Честным знаком» на год",
+      name: en
+        ? "Direct Chestny ZNAK integration for one year"
+        : "Прямой обмен с «Честным знаком» на год",
       price: EXTRAS.exchange,
       priceCurrency: "RUB",
       url: origin + "/stoimost/#exchange",
@@ -66,7 +68,7 @@ export function buildV4ProductGraph(page: PageMetadata, shared: PageGraph["@grap
               price: tariff.pricePerYear,
               priceCurrency: "RUB",
               seller: ref(`${origin}/#organization`),
-              ...(!en && tariff.code === "start" ? startExchange : {}),
+              ...(tariff.code === "start" ? startExchange : {}),
               description: en
                 ? "Annual licence for one production site. Prices exclude VAT."
                 : "Годовая лицензия на одну площадку. Цены без НДС.",
@@ -84,7 +86,10 @@ export function buildV4ProductGraph(page: PageMetadata, shared: PageGraph["@grap
       },
       featureList: [
         ...(en
-          ? []
+          ? [
+              "Direct Chestny ZNAK integration for supported product categories",
+              "CSV export of case and pallet contents for 1C:UNF",
+            ]
           : [
               "Прямой обмен с «Честным знаком» для поддерживаемых товарных групп при подключённой интеграции",
               "Выгрузка состава коробов и палет в CSV для 1С:УНФ",

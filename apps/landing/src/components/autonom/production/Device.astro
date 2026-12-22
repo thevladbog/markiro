@@ -4,9 +4,11 @@ import type { ImageMetadata } from "astro";
 import { geometry, type DemoScreen } from "./screens";
 interface Props {
   item: DemoScreen;
+  locale: "ru" | "en";
   hero?: boolean;
 }
-const { item, hero = false } = Astro.props;
+const { item, hero = false, locale } = Astro.props;
+const en = locale === "en";
 const { device, img, alt, title } = item;
 const { w, h, width, height, style } = geometry(device);
 const previews = import.meta.glob<{ default: ImageMetadata }>("../../../assets/production/*.webp", {
@@ -44,7 +46,8 @@ const label =
 <button
   type="button"
   class:list={["device", device, { cider: img === "cider" }]}
-  aria-label={`Увеличить ${label}`}
+  style={{ aspectRatio: `${w} / ${h}` }}
+  aria-label={en ? `Enlarge ${title}` : `Увеличить ${label}`}
   aria-description={alt}
   aria-haspopup="dialog"
   data-screen={img}

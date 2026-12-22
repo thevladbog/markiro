@@ -399,6 +399,11 @@ test.describe("standalone lead forms", () => {
     await page.goto("/stoimost/");
     await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
     await expect(page.locator('[data-tariff="line"]')).toHaveClass(/ax-plan--recommended/u);
+    for (const path of ["/stati/", "/en/instructions/handheld-terminal/", "/legal/"]) {
+      await page.goto(path);
+      await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+      await expect(page.locator(".production-header")).toBeVisible();
+    }
   });
 });
 
@@ -479,8 +484,8 @@ test("article hero keeps a clear heading hierarchy", async ({ page }) => {
 for (const [route, wordmark, headerTheme, footerTheme] of [
   ["/", "маркиро", "light", "light"],
   ["/en/", "MARKIRO", "light", "light"],
-  ["/sscc-i-agregatsiya/", "маркиро", "dark", "dark"],
-  ["/en/sscc-and-aggregation/", "MARKIRO", "dark", "dark"],
+  ["/sscc-i-agregatsiya/", "маркиро", "light", "light"],
+  ["/en/sscc-and-aggregation/", "MARKIRO", "light", "light"],
 ] as const) {
   test(`${route} renders the localized exact brand in its header and footer`, async ({ page }) => {
     await page.goto(route);
@@ -942,7 +947,7 @@ test.describe("header", () => {
         .filter((item) => item.past > 0);
       const wrapped = [
         ...header.querySelectorAll(
-          ".landing-nav a, .landing-header__cta, .ax-nav a, .ax-header__cta > span:first-child",
+          ".language-switch a, .ax-nav a, .ax-header__cta > span:first-child",
         ),
       ]
         .filter(shown)

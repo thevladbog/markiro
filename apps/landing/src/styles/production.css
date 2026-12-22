@@ -3,6 +3,8 @@
   --muted: color-mix(in srgb, var(--fg-2) 70%, #527e74);
   --green: color-mix(in srgb, var(--accent-strong) 18%, #006254);
   --lime: #96f4bc;
+  --action: #00694f;
+  --control-hover: #dcf0e7;
   --tint: #ebf7f2;
   --wash: #f3f7f5;
   --inner: 1248px;
@@ -569,12 +571,13 @@
   border-bottom: 1px solid var(--line);
 }
 .production .logos {
-  gap: clamp(65px, 8vw, 123px);
+  gap: clamp(38px, 5vw, 88px);
+  flex: none;
 }
-.production .logos img:first-child {
+.production .logos span:first-child {
   width: 145px;
 }
-.production .logos img:last-child {
+.production .logos span:last-child {
   width: 78px;
 }
 .production .partners h2 {
@@ -643,6 +646,21 @@
 }
 body:has(.production dialog[open]) {
   overflow: hidden;
+}
+/* Only extend the plain strip between the boxes and printer. The two
+   outer slices keep their native scale even on an ultrawide display. */
+@media (min-width: 1673px) {
+  .production .hero .wall {
+    display: none;
+  }
+  .production .hero .wallFrame::before {
+    content: "";
+    position: absolute;
+    inset: auto 0 0;
+    height: 941px;
+    mask-image: linear-gradient(transparent, black 150px);
+    border-image: url("../assets/production/scene.webp") 0 520 fill / 0 520px stretch;
+  }
 }
 @media (min-width: 1601px) {
   .production .hero .wall {
@@ -932,12 +950,12 @@ body:has(.production dialog[open]) {
     font-size: 23px;
   }
   .production .logos {
-    gap: 48px;
+    gap: 32px;
   }
-  .production .logos img:first-child {
+  .production .logos span:first-child {
     width: 109px;
   }
-  .production .logos img:last-child {
+  .production .logos span:last-child {
     width: 60px;
   }
   .production .qa summary {
@@ -1098,7 +1116,8 @@ body:has(.production dialog[open]) {
   color: white;
 }
 .production .modes button[aria-pressed="false"]:hover {
-  background: #e2eee8;
+  background: var(--control-hover);
+  color: var(--ink);
 }
 .production .reports strong {
   font-weight: 600;
@@ -2747,7 +2766,7 @@ body:has(.production dialog[open]) {
 }
 .production .counter {
   border-radius: 12px;
-  box-shadow: 0 0 0 1px #98b3aa;
+  border: 1px solid #98b3aa;
   background: var(--wash);
   flex: none;
 }
@@ -3066,7 +3085,7 @@ body:has(.production dialog[open]) {
 }
 .production #handView {
   width: 23%;
-  max-width: min(147px, 47cqh);
+  max-width: min(147px, 46cqh);
 }
 .production [data-view="pc"] #deskView {
   width: 98%;
@@ -3075,13 +3094,15 @@ body:has(.production dialog[open]) {
 }
 .production [data-view="tsd"] #handView {
   width: auto;
-  max-width: none;
+  max-width: 100%;
   height: 100%;
+  aspect-ratio: 416 / 900;
   margin: auto;
 }
-.production [data-view="tsd"] .device {
+.production .device:is(.tsd, .tsd-long) .case {
+  position: absolute;
+  inset: 0;
   height: 100%;
-  width: auto;
 }
 .production #viewActions,
 .production .palletLinks {
@@ -3578,114 +3599,8 @@ html:has(.production) {
   scroll-behavior: auto;
   scroll-padding-top: 14px;
 }
-.v4 .ax-header.production-header {
-  position: relative;
-  background: var(--surface-card);
-  border: 0;
-}
-.v4 .production-header .ax-header__bar {
-  background: var(--surface-card);
-  min-height: 78px;
-  width: min(1248px, 89.2%);
-  gap: 14px;
-}
-.production-header .ax-header__brand {
-  display: flex;
-  align-items: center;
-}
-.production-header .brand-mark__symbol {
-  width: 36px;
-  height: 36px;
-}
-.production-header .ax-nav a {
-  font: 500 16px/1.35 var(--font-ui);
-  color: var(--fg-1);
-}
-.v4 .production-header .ax-nav {
-  gap: clamp(12px, 1.35vw, 23px);
-}
-.v4 .production-header .ax-header__cta {
-  font: 600 15px/1.3 var(--font-ui);
-  background: var(--surface-card);
-  border: 1px solid var(--line-strong);
-  color: var(--fg-1);
-  border-radius: 10px;
-  padding-inline: 16px;
-  box-shadow: none;
-}
-.v4 .production-header .ax-header__cta:hover {
-  background: var(--surface-panel);
-}
-@media (max-width: 1300px) {
-  .v4 .production-header .ax-header__bar {
-    width: calc(100% - 44px);
-  }
-  .production-header .ax-nav a {
-    font-size: 14px;
-  }
-}
-@media (min-width: 1024px) and (max-width: 1160px) {
-  .v4 .production-header .ax-header__menu-trigger {
-    display: none !important;
-  }
-  .v4 .production-header .ax-nav {
-    display: flex;
-    gap: 12px;
-  }
-  .v4 .production-header .ax-header__cta {
-    padding-inline: 10px;
-    font-size: 14px;
-  }
-}
-@media (max-width: 1023px) {
-  .v4 .production-header .ax-header__bar {
-    min-height: 66px;
-  }
-  .production-header .brand-mark__symbol {
-    width: 28px;
-    height: 28px;
-  }
-  .production-header .brand-mark__word {
-    font-size: 16px;
-  }
-  .v4 .production-header .ax-header__menu-trigger {
-    display: flex !important;
-    gap: 9px;
-    padding: 0 12px;
-    width: auto;
-    border: 1px solid var(--line);
-    border-radius: 12px;
-    color: var(--fg-1);
-    background: var(--surface-card);
-  }
-  .production-header .ax-header__menu-trigger::before {
-    content: "Меню";
-    font: 500 15px var(--font-ui);
-  }
-  .v4 .production-header .ax-menu.is-open {
-    z-index: 0;
-    padding-top: 74px;
-  }
-  .production-header .ax-header__bar {
-    position: relative;
-    z-index: 1;
-  }
-}
-@media (max-width: 400px) {
-  .v4 .production-header .ax-header__bar {
-    width: calc(100% - 28px);
-    gap: 4px;
-  }
-  .production-header .ax-header__call {
-    display: none !important;
-  }
-}
-@media (max-width: 365px) {
-  .production-header .ax-header__menu-trigger::before {
-    display: none;
-  }
-}
 .production .logos img {
+  width: 100%;
   height: auto;
 }
 .production .support {
@@ -3741,6 +3656,7 @@ html:has(.production) {
 .production .hero {
   color-scheme: light;
   --green: #00694f;
+  --wash: #e1f3eb;
   --ink: #0e2722;
   --muted: #496059;
   --surface-card: #fff;
@@ -3750,6 +3666,7 @@ html:has(.production) {
   --ink: var(--fg-1);
   --muted: var(--fg-2);
   --green: #82e6ba;
+  --control-hover: #285348;
   --tint: #193d34;
   --wash: var(--surface-panel);
 }
@@ -3759,9 +3676,7 @@ html:has(.production) {
     .cta:not(.soft),
     .modes [aria-pressed="true"],
     #launchModes [aria-pressed="true"],
-    #proof [aria-pressed="true"],
-    #peer [aria-pressed="true"],
-    #handParts [aria-pressed="true"]
+    #proof [aria-pressed="true"]
   ) {
   background: #00694f;
   color: white;
@@ -3777,42 +3692,10 @@ html:has(.production) {
   color: var(--ink);
 }
 
-@media (max-height: 590px) and (max-width: 380px) {
-  .v4 .production-header .ax-header__bar {
-    min-height: 58px;
-  }
-}
-.v4 .production-header .brand-mark__symbol {
-  width: 36px;
-  height: 36px;
-}
-@media (max-width: 1023px) {
-  .v4 .production-header .brand-mark__symbol {
-    width: 28px;
-    height: 28px;
-  }
-}
-
 .production strong,
 .production b {
   font-weight: 600;
 }
-@media (max-width: 1499px) {
-  .v4 .production-header .ax-header__phone {
-    display: none;
-  }
-}
-@media (min-width: 1220px) and (max-width: 1499px) {
-  .v4 .production-header .ax-header__call {
-    display: inline-grid;
-  }
-}
-@media (min-width: 1500px) {
-  .v4 .production-header:has(.ax-header__phone) .ax-header__bar {
-    width: min(1440px, 96%);
-  }
-}
-
 /* Reserve the mobile link grid while the footer is off screen. Its two headings
    are the only text on the home page that needs the bold font files. */
 @media screen and (max-width: 700px) {

@@ -1,13 +1,22 @@
 import { $, all, dismiss, openDialog } from "./dialogs";
-import { findTariff, TARIFFS, EXTRAS, SETUP, money, type Tariff } from "../../content/pricing";
+import { homeLocale } from "../../content/home-locale";
+import { EXTRAS, SETUP, type Tariff } from "../../content/pricing";
 import { SITE_CONTACTS } from "../../content/contacts";
 import { quote } from "../../lib/landing-quote";
 import { icons } from "../../components/autonom/production/icons";
 
+const locale = document.documentElement.lang === "en" ? "en" : "ru";
+const { t, en, tariffs: TARIFFS, findTariff, money } = homeLocale(locale);
+
 type Estimate = ReturnType<typeof quote>;
-const plantBody =
-  "Прошу рассчитать тариф «Завод» с прямым обменом с «Честным знаком» и запуск на площадке.\nКоличество линий — ";
-const inquiry = "Прошу уточнить, какие операции с «Честным знаком» поддерживает Маркиро Автоном.";
+const plantBody = t(
+  "Прошу рассчитать тариф «Завод» с прямым обменом с «Честным знаком» и запуск на площадке.\nКоличество линий — ",
+  "Please quote for the Plant plan with Chestny ZNAK integration and on-site setup.\nNumber of lines — ",
+);
+const inquiry = t(
+  "Прошу уточнить, какие операции с «Честным знаком» поддерживает Маркиро Автоном.",
+  "Which Chestny ZNAK operations does Markiro support for my product category?",
+);
 let selectedMode = 0,
   lastOption = false;
 const savedSeats = new Map<string, Estimate>();
@@ -18,13 +27,15 @@ function showSelection(p: Tariff, estimate: Estimate) {
   const changed = estimate && (estimate.extra || estimate.more || estimate.logo);
   status.hidden = !changed;
   status.textContent = changed
-    ? "Ваш расчёт" +
-      (estimate.extra ? " с ЧЗ" : " · " + estimate.quantity + " " + placeLabel(estimate.quantity)) +
+    ? t("Ваш расчёт", "Your estimate") +
+      (estimate.extra
+        ? t(" с ЧЗ", " with integration")
+        : " · " + estimate.quantity + " " + placeLabel(estimate.quantity)) +
       " · " +
       money(estimate.annual) +
-      "/год"
+      t("/год", "/year")
     : "";
-  button.textContent = changed ? "Открыть расчёт" : p.action;
+  button.textContent = changed ? t("Открыть расчёт", "View estimate") : p.action;
   if (changed) button.setAttribute("aria-describedby", status.id);
   else button.removeAttribute("aria-describedby");
 }
@@ -32,7 +43,12 @@ let currentEstimate: Estimate | null;
 function approvalState(done = false) {
   $("#approval span").hidden = done;
   $("#approvalDone").hidden = !done;
-  $("#approved").textContent = done ? "Расчёт скопирован без ИНН и запроса счёта." : "";
+  $("#approved").textContent = done
+    ? t(
+        "Расчёт скопирован без ИНН и запроса счёта.",
+        "Estimate copied without tax ID or invoice request.",
+      )
+    : "";
 }
 const setting = $<HTMLSelectElement>("#setup"),
   request = $<HTMLDialogElement>("#request"),
@@ -56,12 +72,18 @@ function openRequest(plan?: Tariff, quote?: Estimate) {
     mail = $<HTMLAnchorElement>("#email"),
     field = $<HTMLTextAreaElement>("#copyText"),
     status = $("#notice");
-  const normal = "Отправьте письмо из своей почты или сохраните текст на потом.";
+  const normal = t(
+    "Отправьте письмо из своей почты или сохраните текст на потом.",
+    "Send the email from your own account or save the text for later.",
+  );
   const invalid = () =>
     !ask &&
     clean($<HTMLInputElement>("#inn")) !== "" &&
     !/^([0-9]{10}|[0-9]{12})$/.test(clean($<HTMLInputElement>("#inn")));
-  const action = ask || plant ? "Скопировать запрос" : "Скопировать заявку";
+  const action =
+    ask || plant
+      ? t("Скопировать запрос", "Copy request")
+      : t("Скопировать заявку", "Copy request");
   const invalidLine = () =>
     plant &&
     clean(op) !== "" &&
@@ -77,43 +99,62 @@ function openRequest(plan?: Tariff, quote?: Estimate) {
   };
   if (plan && !plant && !quote) throw new Error("Missing licence estimate");
   const subject = ask
-    ? "Операции ЧЗ для моей товарной группы"
+    ? t("Операции ЧЗ для моей товарной группы", "Chestny ZNAK operations for my product category")
     : plant
-      ? "Расчёт тарифа «Завод»"
+      ? t("Расчёт тарифа «Завод»", "Plant plan estimate")
       : (quote?.subject ?? "");
-  $("#draftLabel").textContent = ask || plant ? "Текст запроса" : "Текст заявки";
+  $("#draftLabel").textContent =
+    ask || plant ? t("Текст запроса", "Enquiry") : t("Текст заявки", "Request");
   $("#requestTitle").textContent = ask
-    ? "Обмен с ЧЗ"
+    ? t("Обмен с ЧЗ", "Chestny ZNAK integration")
     : plant
-      ? "Условия «Завода»"
-      : "Черновик запроса";
+      ? t("Условия «Завода»", "Plant plan")
+      : t("Черновик запроса", "Draft request");
   $("#requestIntro").textContent = ask
-    ? "Укажите товар и нужную операцию. Мы уточним, что доступно для вашей группы."
+    ? t(
+        "Укажите товар и нужную операцию. Мы уточним, что доступно для вашей группы.",
+        "Tell us your product and the operation you need. We will check availability for your category.",
+      )
     : plant
-      ? "Укажите товарную группу и число линий, чтобы обсудить условия для площадки."
+      ? t(
+          "Укажите товарную группу и число линий, чтобы обсудить условия для площадки.",
+          "Enter your product category and number of lines to discuss terms for your site.",
+        )
       : quote
         ? "«" +
           plan.name +
           "» · " +
           (quote.more
-            ? "рабочих мест — " + quote.quantity + ". Лицензия на год"
+            ? t("рабочих мест — ", "workstations — ") +
+              quote.quantity +
+              t(". Лицензия на год", ". Annual licence")
             : quote.extra
-              ? "лицензия и обмен с ЧЗ"
-              : "лицензия на год") +
+              ? t("лицензия и обмен с ЧЗ", "licence and integration")
+              : t("лицензия на год", "annual licence")) +
           " — " +
           money(quote.annual) +
           ". " +
-          (quote.once ? "Запуск — " + money(quote.once) + quote.travel + " отдельно. " : "") +
-          "Для запроса отправьте письмо."
+          (quote.once
+            ? t("Запуск — ", "Setup — ") +
+              money(quote.once) +
+              quote.travel +
+              t(" отдельно. ", " billed separately. ")
+            : "") +
+          t("Для запроса отправьте письмо.", "Send the email to request an invoice.")
         : "";
   $<HTMLButtonElement>("#copy").textContent = action;
   $("#identity").hidden = ask;
   $("#documentLabel").hidden = !ask && !plant;
   const label = $("#documentLabel").firstChild;
-  if (label) label.nodeValue = plant ? "Количество линий" : "Нужная операция или документ";
+  if (label)
+    label.nodeValue = plant
+      ? t("Количество линий", "Number of lines")
+      : t("Нужная операция или документ", "Operation or document");
   const op = $<HTMLInputElement>("#operation");
   op.inputMode = plant ? "numeric" : "text";
-  op.placeholder = plant ? "Например, 5" : "Например, ввод в оборот";
+  op.placeholder = plant
+    ? t("Например, 5", "For example, 5")
+    : t("Например, ввод в оборот", "For example, commissioning");
   op.value = plant ? op.dataset.lines || "" : op.dataset.operation || "";
   $("#returnCalc").hidden = ask;
   $<HTMLAnchorElement>("#siteForm").hidden = !quote?.form;
@@ -131,10 +172,17 @@ function openRequest(plan?: Tariff, quote?: Estimate) {
       problem = $("#innError");
     const lineError = $("#lineError");
     lineError.hidden = !badLine;
-    lineError.textContent = badLine ? "Укажите целое число от 1 или оставьте поле пустым." : "";
+    lineError.textContent = badLine
+      ? t(
+          "Укажите целое число от 1 или оставьте поле пустым.",
+          "Enter a whole number above zero or leave this blank.",
+        )
+      : "";
     op.setAttribute("aria-invalid", String(badLine));
     problem.hidden = !invalid();
-    problem.textContent = invalid() ? "Введите 10 или 12 цифр или очистите поле." : "";
+    problem.textContent = invalid()
+      ? t("Введите 10 или 12 цифр или очистите поле.", "Enter 10 or 12 digits or leave this blank.")
+      : "";
     $<HTMLInputElement>("#inn").setAttribute("aria-invalid", String(invalid()));
     $<HTMLButtonElement>("#copy").disabled = bad;
     $<HTMLButtonElement>("#copy").textContent = action;
@@ -147,18 +195,34 @@ function openRequest(plan?: Tariff, quote?: Estimate) {
     hint.textContent = hint.hidden
       ? ""
       : count === 4
-        ? "Четыре линии и шесть мест на «Цехе» — " +
+        ? t(
+            "Четыре линии и шесть мест на «Цехе» — ",
+            "Workshop with four lines and six seats costs ",
+          ) +
           money(findTariff("workshop").priceFrom + EXTRAS.line) +
-          " в год. Для индивидуальных условий оставьте запрос на «Завод»."
+          t(
+            " в год. Для индивидуальных условий оставьте запрос на «Завод».",
+            " per year. Request a Plant quote for custom terms.",
+          )
         : count === 1
-          ? "Для одной линии можно сравнить «Старт» и «Линию». Запрос на «Завод» тоже можно отправить."
-          : "Для двух или трёх линий подойдёт и «Цех». Запрос на «Завод» тоже можно отправить.";
+          ? t(
+              "Для одной линии можно сравнить «Старт» и «Линию». Запрос на «Завод» тоже можно отправить.",
+              "Compare Start and Line for a single line. You can also request a Plant quote.",
+            )
+          : t(
+              "Для двух или трёх линий подойдёт и «Цех». Запрос на «Завод» тоже можно отправить.",
+              "Workshop also covers two or three lines. You can still request a Plant quote.",
+            );
     const body = ask
-      ? inquiry + "\nТоварная группа — " + product + "\nОперация или документ — " + task
+      ? inquiry +
+        t("\nТоварная группа — ", "\nProduct category — ") +
+        product +
+        t("\nОперация или документ — ", "\nOperation or document — ") +
+        task
       : (plant ? plantBody + task : quote?.body) +
-        "\nИНН — " +
+        t("\nИНН — ", "\nTax ID (INN) — ") +
         id +
-        "\nТоварная группа — " +
+        t("\nТоварная группа — ", "\nProduct category — ") +
         product;
     field.value = body;
     if (request.open) fitDraft();
@@ -172,9 +236,9 @@ function openRequest(plan?: Tariff, quote?: Estimate) {
         "&body=" +
         encodeURIComponent(body);
     status.textContent = badLine
-      ? "Проверьте количество линий."
+      ? t("Проверьте количество линий.", "Check the number of lines.")
       : bad
-        ? "Исправьте ИНН или оставьте поле пустым."
+        ? t("Исправьте ИНН или оставьте поле пустым.", "Correct the tax ID or leave it blank.")
         : normal;
     if (request.open && (badLine || !hint.hidden) && document.activeElement === op) {
       const area = $(".requestBody", request);
@@ -193,14 +257,22 @@ function openRequest(plan?: Tariff, quote?: Estimate) {
       await navigator.clipboard.writeText(copy);
       if (!request.open || field.value !== copy || invalid() || invalidLine()) return;
       $<HTMLButtonElement>("#copy").textContent =
-        ask || plant ? "Запрос скопирован" : "Заявка скопирована";
-      status.textContent = "Текст скопирован. Письмо ещё не отправлено.";
+        ask || plant
+          ? t("Запрос скопирован", "Request copied")
+          : t("Заявка скопирована", "Request copied");
+      status.textContent = t(
+        "Текст скопирован. Письмо ещё не отправлено.",
+        "Copied. The email has not been sent yet.",
+      );
     } catch {
       field.focus({ preventScroll: true });
       field.select();
       field.scrollIntoView({ block: "end", behavior: "instant" });
       $<HTMLButtonElement>("#copy").textContent = action;
-      status.textContent = "Текст выделен. Скопируйте его вручную.";
+      status.textContent = t(
+        "Текст выделен. Скопируйте его вручную.",
+        "Text selected. Copy it manually.",
+      );
     }
   };
   $("#returnCalc").onclick = () => dismiss(request);
@@ -217,7 +289,10 @@ $("#fourLines").onclick = () =>
   dismiss(request, () => {
     const existing = savedSeats.get("workshop");
     const count = Math.max(6, existing?.quantity || 0);
-    savedSeats.set("workshop", quote(findTariff("workshop"), false, selectedMode, count - 5, true));
+    savedSeats.set(
+      "workshop",
+      quote(findTariff("workshop"), false, selectedMode, count - 5, true, false, locale),
+    );
     select(findTariff("workshop"));
     $<HTMLDetailsElement>("#options").open = true;
     $("#selected").tabIndex = -1;
@@ -233,6 +308,7 @@ $("#selection .details").addEventListener("scroll", overflowHint);
 new ResizeObserver(overflowHint).observe($("#selection .details"));
 const placesRU = new Intl.PluralRules("ru");
 const placeLabel = (n: number) => {
+  if (en) return n === 1 ? "seat" : "seats";
   const form = placesRU.select(n);
   return form === "one" ? "место" : form === "few" ? "места" : "мест";
 };
@@ -244,7 +320,7 @@ function select(plan: Tariff, withChz = lastOption) {
     setup = $<HTMLSelectElement>("#setup"),
     invoice = $<HTMLButtonElement>("#invoice"),
     terms = $("#terms");
-  $("#selected").textContent = "Тариф «" + plan.name + "»";
+  $("#selected").textContent = en ? plan.name + " plan" : "Тариф «" + plan.name + "»";
   const flexible = paid && !optional,
     seats = $<HTMLInputElement>("#seats"),
     min = plan.baseSeats;
@@ -310,7 +386,8 @@ function select(plan: Tariff, withChz = lastOption) {
     restored.hidden = !(optional && lastOption);
     if (!restored.hidden)
       $("#restored span").textContent =
-        "Ваш расчёт с ЧЗ — " + money(plan.priceFrom + EXTRAS.exchange);
+        t("Ваш расчёт с ЧЗ — ", "Estimate with integration — ") +
+        money(plan.priceFrom + EXTRAS.exchange);
     $("#base").onclick = () => {
       toggle.checked = false;
       recalc();
@@ -323,30 +400,39 @@ function select(plan: Tariff, withChz = lastOption) {
       logo = brand.checked,
       custom = flexible && (more || logo || line);
     $("#seatBase").textContent =
-      line || logo ? "Сбросить выбор" : "Вернуть " + min + " " + placeLabel(min);
+      line || logo
+        ? t("Сбросить выбор", "Reset options")
+        : t("Вернуть ", "Restore ") + min + " " + placeLabel(min);
     $("#options summary span").textContent =
-      plan.code === "line" ? "Вторая линия и логотип" : "Четвёртая линия с местом";
+      plan.code === "line"
+        ? t("Вторая линия и логотип", "Second line and logo")
+        : t("Четвёртая линия с местом", "Fourth line with a seat");
     if (line || logo)
       $("#options summary span").textContent =
-        (line ? "Линия с местом" + (logo ? " и логотип" : "") : "Логотип") + " ✓";
+        (line
+          ? t("Линия с местом", "Extra line with seat") + (logo ? t(" и логотип", " and logo") : "")
+          : t("Логотип", "Logo")) + " ✓";
     $("#seatHint").textContent =
       (line
-        ? (plan.code === "workshop" ? "До 4 линий · 6 мест" : "2 линии · 3 места") +
-          " с дополнением."
-        : plan.features[0] + " · " + plan.features[1] + " в тарифе.") +
-      " Ещё место на той же линии — " +
+        ? (plan.code === "workshop"
+            ? t("До 4 линий · 6 мест", "Up to 4 lines · 6 seats")
+            : t("2 линии · 3 места", "2 lines · 3 seats")) + t(" с дополнением.", " with add-on.")
+        : plan.features[0] + " · " + plan.features[1] + t(" в тарифе.", " included.")) +
+      t(" Ещё место на той же линии — ", " Extra seat on the same line — ") +
       money(EXTRAS.seat) +
-      "/год.";
-    $("#lineTip").textContent =
-      "Одно место входит в цену линии. Если вы его уже добавили, доплата за место исчезнет.";
+      t("/год.", "/year.");
+    $("#lineTip").textContent = t(
+      "Одно место входит в цену линии. Если вы его уже добавили, доплата за место исчезнет.",
+      "One seat comes with the extra line. If you already added that seat, its separate charge will be removed.",
+    );
     $("#separate span").textContent =
       plan.code === "workshop"
-        ? "Логотип на этикетках и бланках включён."
+        ? t("Логотип на этикетках и бланках включён.", "Logo on labels and forms included.")
         : optional
-          ? "Больше мест — с «Линии»."
+          ? t("Больше мест — с «Линии».", "Extra seats are available from Line.")
           : logo
-            ? "Логотип учтён в расчёте."
-            : "Логотип в расчёт не входит.";
+            ? t("Логотип учтён в расчёте.", "Logo included in estimate.")
+            : t("Логотип в расчёт не входит.", "Logo excluded from estimate.");
     $("#newLineRow").hidden = !line;
     $("#logoRow").hidden = !logo;
     const bad =
@@ -359,60 +445,78 @@ function select(plan: Tariff, withChz = lastOption) {
     $<HTMLButtonElement>("#minus").disabled = bad || seats.valueAsNumber <= minimum();
     seats.setAttribute("aria-invalid", String(bad));
     invoice.disabled = $<HTMLButtonElement>("#approval").disabled = bad;
-    $("#seatError").textContent = bad ? "Укажите целое число от " + minimum() + "." : "";
+    $("#seatError").textContent = bad
+      ? t("Укажите целое число от ", "Enter a whole number of at least ") + minimum() + "."
+      : "";
     approvalState();
     currentEstimate = null;
     $("#seatRestore").hidden = !custom || bad;
     if (!$("#seatRestore").hidden)
       $("#seatRestore span").textContent =
-        "Ваш расчёт · " + (more + min) + " " + placeLabel(more + min);
+        t("Ваш расчёт · ", "Your estimate · ") + (more + min) + " " + placeLabel(more + min);
     $("#extraSeatsRow").hidden = bad || more <= Number(line);
     if (bad) {
       $("#next").textContent = $("#total").textContent = "—";
       $("#once").textContent = money(SETUP[selectedMode] ?? 0);
-      invoice.textContent = "Запросить счёт";
-      terms.textContent = "Проверьте число рабочих мест.";
+      invoice.textContent = t("Запросить счёт", "Request invoice");
+      terms.textContent = t("Проверьте число рабочих мест.", "Check the number of workstations.");
       return;
     }
-    const estimate = quote(plan, optional && toggle.checked, setup.selectedIndex, more, line, logo);
+    const estimate = quote(
+      plan,
+      optional && toggle.checked,
+      setup.selectedIndex,
+      more,
+      line,
+      logo,
+      locale,
+    );
     if (flexible) savedSeats.set(plan.code, estimate);
     showSelection(plan, estimate);
     currentEstimate = estimate;
-    $("#extraSeatsRow dt").textContent = "Доп. места × " + estimate.seatCount;
+    $("#extraSeatsRow dt").textContent = t("Доп. места × ", "Extra seats × ") + estimate.seatCount;
     $("#seatCost").textContent = money(estimate.seatCost);
     $("#license").textContent = money(plan.priceFrom);
-    $("#addonCost").textContent = estimate.extra ? money(estimate.extra) : "Не подключён";
+    $("#addonCost").textContent = estimate.extra ? money(estimate.extra) : t("Не подключён", "Off");
     $("#next").textContent = money(estimate.annual);
     $("#once").textContent = money(estimate.once);
     $("#once")
       .parentElement?.querySelector("dt")
-      ?.replaceChildren(estimate.once ? "Запуск отдельно" : "Запуск, разово");
+      ?.replaceChildren(
+        estimate.once
+          ? t("Запуск отдельно", "Setup billed separately")
+          : t("Запуск, разово", "One-time setup"),
+      );
     $("#total").textContent = money(estimate.first) + estimate.travel;
     invoice.onclick = () => openRequest(plan, estimate);
     invoice.innerHTML =
       "<span>" +
-      (estimate.extra ? "Счёт за лицензию и обмен" : "Счёт за лицензию") +
+      (estimate.extra
+        ? t("Счёт за лицензию и обмен", "Licence + integration invoice")
+        : t("Счёт за лицензию", "Licence invoice")) +
       " ·</span> <strong>" +
       money(estimate.annual) +
       "</strong>";
     terms.textContent =
       (estimate.extra
-        ? "Лицензия и ЧЗ"
+        ? t("Лицензия и ЧЗ", "Licence and integration")
         : line || logo
           ? estimate.lineText +
             " · " +
             estimate.quantity +
             " " +
             placeLabel(estimate.quantity) +
-            (logo ? " · Логотип" : "")
+            (logo ? t(" · Логотип", " · Logo") : "")
           : more
             ? estimate.quantity + " " + placeLabel(estimate.quantity)
-            : "Лицензия на год") +
+            : t("Лицензия на год", "Annual licence")) +
       (estimate.once
         ? estimate.travel
-          ? " · Выезд и дорога отдельно"
-          : " · Запуск " + money(estimate.once) + " отдельно"
-        : " · Запуск 0 ₽");
+          ? t(" · Выезд и дорога отдельно", " · On-site setup and travel billed separately")
+          : t(" · Запуск ", " · Setup ") +
+            money(estimate.once) +
+            t(" отдельно", " billed separately")
+        : t(" · Запуск 0 ₽", " · Setup 0 RUB"));
     $<HTMLButtonElement>("#approval").onclick = async () => {
       try {
         await navigator.clipboard.writeText(estimate.neutral);
@@ -432,7 +536,7 @@ function select(plan: Tariff, withChz = lastOption) {
   if (paid) recalc();
   else {
     restored.hidden = true;
-    invoice.textContent = "Обсудить с командой";
+    invoice.textContent = t("Обсудить с командой", "Contact us");
     invoice.onclick = () => openRequest(plan);
   }
   openDialog(dialog);

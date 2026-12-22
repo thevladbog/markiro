@@ -12,15 +12,22 @@ import { buildPageGraph } from "../../lib/seo";
 import { readPublicSiteConfig } from "../../lib/site-config";
 import AutonomPage from "./AutonomPage.astro";
 import homeStyles from "../../styles/production.css?inline";
+import { homeLocale } from "../../content/home-locale";
+import { V4_HOME_FAQ_EN } from "../../content/product-facts-en";
+
 interface Props {
   page: SeoPageDefinition;
 }
 const { page } = Astro.props;
+const { locale } = page;
+const { en, t } = homeLocale(locale);
+const questions = en ? V4_HOME_FAQ_EN : HOME_QUESTIONS;
 const scene = await getImage({
   src: background,
-  widths: [600, 840, 1040, 1300, 1672],
+  widths: [600, 840, 1040, 1300],
   quality: 68,
 });
+const sceneSources = `${scene.srcSet.attribute}, ${background.src} ${background.width}w`;
 const sceneSizes = "(max-width: 360px) 146vw, (max-width: 700px) 139vw, (max-width: 960px) 125vw, 100vw";
 const phone = readPublicSiteConfig({ PUBLIC_PHONE: import.meta.env.PUBLIC_PHONE }).phone;
 ---
@@ -31,18 +38,18 @@ const phone = readPublicSiteConfig({ PUBLIC_PHONE: import.meta.env.PUBLIC_PHONE 
       rel="preload"
       as="image"
       fetchpriority="high"
-      imagesrcset={scene.srcSet.attribute}
+      imagesrcset={sceneSources}
       imagesizes={sceneSizes}
     />
     <style is:inline data-home set:html={homeStyles} />
   </Fragment>
   <div class="production">
-    <Demo>
+    <Demo locale={locale}>
       <img
         slot="background"
         class="wall"
         src={scene.src}
-        srcset={scene.srcSet.attribute}
+        srcset={sceneSources}
         sizes={sceneSizes}
         width={background.width}
         height={background.height}
@@ -52,24 +59,24 @@ const phone = readPublicSiteConfig({ PUBLIC_PHONE: import.meta.env.PUBLIC_PHONE 
         alt=""
       />
     </Demo>
-    <Plans />
+    <Plans locale={locale} />
     <section class="route inner" aria-labelledby="routeTitle">
       <div>
-        <h2 id="routeTitle">Демосмена на линии розлива</h2>
-        <p>На примере молока 3,2% проследите путь от скана до ответа ЧЗ.</p>
+        <h2 id="routeTitle">{t("Демосмена на линии розлива", "Demo shift on a bottling line")}</h2>
+        <p>{t("На примере молока 3,2% проследите путь от скана до ответа ЧЗ.", "Follow a bottle of 3.2% milk from the first scan to the Chestny ZNAK response.")}</p>
       </div>
       <div class="demoSteps">
-        <a href="#station"><span>1</span> Короб на станции <Fragment set:html={icons.arrow} /></a>
-        <a href="#office"><span>2</span> Выпуск в офисе <Fragment set:html={icons.arrow} /></a>
-        <a href="#status"><span>3</span> Ответ ЧЗ <Fragment set:html={icons.arrow} /></a>
+        <a href="#station"><span>1</span> {t("Короб на станции", "Pack a case")} <Fragment set:html={icons.arrow} /></a>
+        <a href="#office"><span>2</span> {t("Выпуск в офисе", "Check output")} <Fragment set:html={icons.arrow} /></a>
+        <a href="#status"><span>3</span> {t("Ответ ЧЗ", "View the response")} <Fragment set:html={icons.arrow} /></a>
       </div>
     </section>
 
-    <section class="qa inner" id="voprosy" aria-labelledby="faq">
-      <h2 id="faq">Вопросы о запуске</h2>
+    <section class="qa inner" id={en ? "faq" : "voprosy"} aria-labelledby={en ? "faq-title" : "faq"}>
+      <h2 id={en ? "faq-title" : "faq"}>{t("Вопросы о запуске", "Getting started")}</h2>
       <div>
         {
-          HOME_QUESTIONS.map((item) => (
+          questions.map((item) => (
             <details id={item.id} data-faq-item>
               <summary>
                 <h3>
@@ -81,11 +88,10 @@ const phone = readPublicSiteConfig({ PUBLIC_PHONE: import.meta.env.PUBLIC_PHONE 
               {item.id === "faq-unf" && (
                 <>
                   <p class="demoNote">
-                    Пример на тестовых данных. Три кода, два короба, один из них на палете.
-                    Используйте только в тестовой базе.
+                    {t("Пример на тестовых данных. Три кода, два короба, один из них на палете. Используйте только в тестовой базе.", "Sample data only. Three codes and two cases, one on a pallet. Import into a test database.")}
                   </p>
                   <a class="anchor" href="/Markiro-UNF-demo.csv" download="Markiro-UNF-demo.csv">
-                    Скачать пример CSV <Fragment set:html={icons.arrow} />
+                    {t("Скачать пример CSV", "Download sample CSV")} <Fragment set:html={icons.arrow} />
                   </a>
                 </>
               )}
@@ -95,26 +101,24 @@ const phone = readPublicSiteConfig({ PUBLIC_PHONE: import.meta.env.PUBLIC_PHONE 
       </div>
     </section>
     <section class="trial inner" id="start" aria-labelledby="trialTitle">
-      <h2 id="trialTitle">Соберите первый короб без сканера</h2>
+      <h2 id="trialTitle">{t("Соберите первый короб без сканера", "Pack your first case without a scanner")}</h2>
       <p>
-        Попробуйте Маркиро бесплатно 14 дней. На ПК с Windows 10 или 11 x64 нажимайте «Демо-код» и
-        посмотрите этикетку на экране.
+        {t("Попробуйте Маркиро бесплатно 14 дней. На ПК с Windows 10 или 11 x64 нажимайте «Демо-код» и посмотрите этикетку на экране.", "Try Markiro free for 14 days. On a Windows 10 or 11 x64 PC, use the demo code button and preview your label on screen.")}
       </p>
       <p>
-        Затем проверьте свою тару, сканер и принтер. Для проверки ЧЗ настройте обмен и проведите
-        смену на своём товаре.
+        {t("Затем проверьте свою тару, сканер и принтер. Для проверки ЧЗ настройте обмен и проведите смену на своём товаре.", "Then test your own packaging, scanner and printer. To try Chestny ZNAK, set up the connection and run a shift with your product.")}
       </p>
-      <a class="cta" href="/skachat/" data-analytics="landing_download_click" data-placement="start"
-        ><Fragment set:html={icons.win} /> Скачать для Windows</a
+      <a class="cta" href="/skachat/" hreflang={en ? "ru" : undefined} data-analytics="landing_download_click" data-placement="start"
+        ><Fragment set:html={icons.win} /> {t("Скачать для Windows", "Download for Windows")}</a
       >
-      <a class="anchor trialGuide" href="/instruktsii/"
-        >Инструкции оператора и офиса <Fragment set:html={icons.arrow} /></a
+      <a class="anchor trialGuide" href={t("/instruktsii/", "/en/instructions/")}
+        >{t("Инструкции оператора и офиса", "Operator and office instructions")} <Fragment set:html={icons.arrow} /></a
       >
     </section>
     <section class="inner support" aria-labelledby="kto" id="demo">
-      <h2 id="kto">Владислав Богатырев</h2>
+      <h2 id="kto">{t("Владислав Богатырев", "Vladislav Bogatyrev")}</h2>
       <p>
-        Я разрабатываю Маркиро и отвечаю на вопросы. Помогу проверить оборудование перед запуском.
+        {t("Я разрабатываю Маркиро и отвечаю на вопросы. Помогу проверить оборудование перед запуском.", "I build Markiro and answer product questions. I can help check your equipment before you start.")}
       </p>
       <div>
         <a href={`mailto:${SITE_CONTACTS.email}`}>{SITE_CONTACTS.email}</a>
@@ -128,13 +132,13 @@ const phone = readPublicSiteConfig({ PUBLIC_PHONE: import.meta.env.PUBLIC_PHONE 
             </a>
           )
         }
-        <a href="/legal/">Документы и реквизиты</a>
+        <a href={t("/legal/", "/en/legal/")}>{t("Документы и реквизиты", "Documents and company details")}</a>
         <button type="button" class="anchor" id="askFooter" aria-haspopup="dialog"
-          >Уточнить операцию для моего товара <Fragment set:html={icons.arrow} /></button
+          >{t("Уточнить операцию для моего товара", "Check support for my product")} <Fragment set:html={icons.arrow} /></button
         >
       </div>
     </section>
-    <Dialogs />
+    <Dialogs locale={locale} />
   </div>
   <script>
     import "../../scripts/production/demo";
