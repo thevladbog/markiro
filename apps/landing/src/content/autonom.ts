@@ -5,8 +5,9 @@
  * out of scope (open question О7).
  */
 
+import { EXTRAS, annualCost } from "./pricing";
 import type { FaqEntry } from "./pages";
-import { PRODUCT_FACTS, V4_HOME_FAQ } from "./product-facts";
+import { PRODUCT_FACTS, HOME_QUESTIONS } from "./product-facts";
 
 /** The contacts that close the home page (phone, Telegram, mail); «разобрать линию» and «созвон» lead there. */
 export const CALL_HREF = "/#demo";
@@ -36,7 +37,7 @@ export const TRIAL_FACTS = [
 
 export const HOME_COPY = {
   hero: {
-    badge: "Маркиро Автоном · для Windows",
+    badge: "Маркиро · для Windows",
     titleLight: ["Программа для агрегации", "кодов маркировки"],
     titleStrong: "",
     lead: PRODUCT_FACTS.description,
@@ -155,7 +156,7 @@ export const HOME_COPY = {
   },
   pricing: {
     kicker: "Цены",
-    title: "Лицензия на площадку, оплата за год. Все функции в каждом тарифе.",
+    title: "Лицензия на площадку, оплата за год. Обмен с ЧЗ включён с «Линии».",
   },
   people: {
     kicker: "Кто за продуктом",
@@ -192,11 +193,11 @@ export const HOME_COPY = {
   },
 } as const;
 
-export const HOME_FAQ: readonly FaqEntry[] = V4_HOME_FAQ;
+export const HOME_FAQ: readonly FaqEntry[] = HOME_QUESTIONS;
 
 export const DOWNLOAD_COPY = {
   badge: "Скачать · 14 дней бесплатно",
-  title: "Маркиро Автоном для Windows",
+  title: "Маркиро для Windows",
   lead: "Заполните форму: ссылка на установщик откроется сразу и придёт на почту. Пробный период 14 дней, все функции, без оплаты.",
   leadPhone:
     "Установщик ставится на компьютер с Windows. Оставьте почту: ссылка придёт письмом, откройте его на компьютере.",
@@ -320,7 +321,7 @@ export const DOWNLOAD_COPY = {
 export const PRICING_COPY = {
   kicker: "Цены",
   title: "Тарифы Маркиро",
-  lead: "Лицензия на площадку, оплата за год. Все функции в каждом тарифе, тарифы отличаются числом линий, мест и форматом поддержки. Сначала 14 дней бесплатно.",
+  lead: "Лицензия на площадку, оплата за год. Тарифы отличаются числом линий и рабочих мест, условиями обмена с ЧЗ и поддержкой. Сначала 14 дней бесплатно.",
   firstSites: {
     kicker: "Первые 10 площадок",
     text: "−30% на первый год для «Линии», «Цеха» и «Завода».",
@@ -329,7 +330,7 @@ export const PRICING_COPY = {
   table: {
     kicker: "Сравнение тарифов",
     title: "Что входит в каждый тариф",
-    note: "Цены за площадку в год, без НДС. Функции программы одинаковы во всех тарифах: пробный период тоже включает всё.",
+    note: "Цены за площадку в год, без НДС. Прямой обмен с «Честным знаком» включён с «Линии». На «Старте» его можно подключить отдельно.",
   },
   addons: { kicker: "Дополнения к «Линии» и «Цеху»", title: "Докупаете по мере роста" },
   launch: { kicker: "Запуск", title: "Сами или с нами" },
@@ -457,11 +458,12 @@ export const TARIFF_TABLE: readonly TableGroup[] = [
     label: "Функции",
     rows: [
       ["Агрегация, короба и паллеты с SSCC", true, true, true, true],
-      ["ТСД на складе: сборка паллет", true, true, true, true],
+      ["Полная смена на ТСД и сборка паллет", true, true, true, true],
+      ["Прямой обмен с ЧЗ", annualCost(EXTRAS.exchange), true, true, true],
       ["Редактор этикеток, ZPL и TSPL", true, true, true, true],
       ["Выгрузки для ГИС МТ", true, true, true, true],
       ["Резервные копии и восстановление", true, true, true, true],
-      ["Логотип на этикетках и формах", false, "15 000 ₽/год", true, true],
+      ["Логотип на этикетках и формах", false, annualCost(EXTRAS.logo), true, true],
     ],
   },
   {

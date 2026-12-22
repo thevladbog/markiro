@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 for (const width of [320, 390, 412, 768, 1440, 1920, 3440])
   for (const theme of ["light", "dark"]) {
-    test(`V4 layout at ${width}px in ${theme}`, async ({ page }) => {
+    test(`Autonom layout at ${width}px in ${theme}`, async ({ page }) => {
       await page.setViewportSize({ width, height: 1100 });
       await page.emulateMedia({ reducedMotion: "no-preference" });
       for (const path of ["/", "/skachat/", "/stoimost/"]) {
@@ -16,41 +16,85 @@ for (const width of [320, 390, 412, 768, 1440, 1920, 3440])
         await expect(page.locator("main")).toHaveCount(1);
         if (path === "/") {
           await expect(page.getByRole("heading", { level: 1 })).toHaveText(
-            "Программа для агрегации кодов маркировки",
+            "Маркировка на производстве",
           );
-          await expect(
-            page.getByText(
-              "Проверка кодов, сборка коробов и паллет, печать этикеток — как на станции.",
-              { exact: true },
-            ),
-          ).toBeVisible();
+          for (const screen of ["cider", "tsd-work-dark"]) {
+            const img = page.locator(`.hero [data-screen="${screen}"] .display img`);
+            await expect(img).toBeVisible();
+            await expect
+              .poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth))
+              .toBeGreaterThan(0);
+          }
+          await expect(page.locator("#roleInfo")).toContainText(
+            "Один оператор работает на ПК, второй — на ТСД",
+          );
           const work = await page.locator("#produkt").boundingBox(),
             office = await page.locator("#bez-oblaka").boundingBox();
           expect(work!.y).toBeLessThan(office!.y);
-          const viewport = await page.locator(".ax-clients__viewport").boundingBox();
-          for (const phase of [0, 0.25, 0.5, 0.75, 0.999]) {
-            const bounds = await page.locator(".ax-clients__track").evaluate((el, phase) => {
-              const animation = el.getAnimations()[0];
-              animation?.pause();
-              if (animation)
-                animation.currentTime = Number(animation.effect?.getTiming().duration) * phase;
-              const r = el.getBoundingClientRect();
-              return { left: r.left, right: r.right };
-            }, phase);
-            expect(bounds.left).toBeLessThanOrEqual(viewport!.x + 1);
-            expect(bounds.right).toBeGreaterThanOrEqual(viewport!.x + viewport!.width - 1);
+          const clients = page.locator(".partners .logos img");
+          await expect(clients).toHaveCount(2);
+          for (const client of await clients.all()) {
+            await expect(client).toBeVisible();
+            const rect = await client.boundingBox();
+            if (!rect) throw new Error("Missing client logo");
+            expect(rect.x).toBeGreaterThanOrEqual(0);
+            expect(rect.x + rect.width).toBeLessThanOrEqual(width);
           }
         }
         if (width >= 1000 && path !== "/skachat/") {
           const buttons = await page
-            .locator(".ax-prices__grid .ax-plan__actions > .ax-btn")
+            .locator(
+              path === "/"
+                ? ".planGrid .price .cta"
+                : ".ax-prices__grid .ax-plan__actions > .ax-btn",
+            )
             .evaluateAll((es) => es.map((e) => e.getBoundingClientRect().top));
-          expect(buttons.length, path).toBeGreaterThan(0);
+          expect(buttons, path).toHaveLength(path === "/" ? 4 : 3);
           expect(Math.max(...buttons) - Math.min(...buttons)).toBeLessThanOrEqual(1);
         }
       }
     });
   }
+
+test("launch FAQ keeps the heading and questions in one column and supports keyboard toggling", async ({
+  page,
+}) => {
+  await page.goto("/#faq");
+  if (await page.locator("[data-consent-panel]").isVisible()) {
+    await page.locator("[data-consent-reject]").click();
+  }
+  await page.evaluate(() => document.fonts.ready);
+  const title = page.getByRole("heading", { name: "Вопросы о запуске" });
+  const first = page.locator("#voprosy summary").first();
+  const heading = await title.boundingBox();
+  const row = await first.boundingBox();
+  if (!heading || !row) throw new Error("Missing launch FAQ");
+  expect(heading.y + heading.height).toBeLessThanOrEqual(row.y);
+  expect(Math.abs(heading.x - row.x)).toBeLessThan(1);
+  await first.focus();
+  await page.keyboard.press("Enter");
+  const answer = page.locator("#trial-help p");
+  await expect(answer).toBeVisible();
+  await expect(first.locator(".vertical")).toHaveCSS("display", "none");
+  await page.keyboard.press("Space");
+  await expect(answer).toBeHidden();
+  await expect(first.locator(".vertical")).not.toHaveCSS("display", "none");
+});
+
+test("footers show the Markiro registration in the Rospatent register", async ({ page }) => {
+  for (const route of ["/", "/stoimost/", "/skachat/", "/faq/", "/en/", "/en/faq/"]) {
+    await page.goto(route);
+    const footer = page.locator("footer");
+    await expect(footer).toContainText(route.startsWith("/en/") ? "Rospatent" : "Роспатента");
+    await expect(footer).toContainText(
+      route.startsWith("/en/")
+        ? "No. 2026693650 dated 29 October 2026"
+        : "№ 2026693650 от 29.10.2026",
+    );
+    await expect(footer.locator('time[datetime="2026-10-29"]')).toBeVisible();
+    expect(await footer.evaluate((el) => el.scrollWidth <= el.clientWidth), route).toBe(true);
+  }
+});
 
 test("download footer reaches the bottom and mobile email is above the fold", async ({ page }) => {
   for (const viewport of [
@@ -81,14 +125,16 @@ test("download footer reaches the bottom and mobile email is above the fold", as
 test("office screenshot enlarges and Escape returns keyboard focus", async ({ page }) => {
   await page.goto("/");
   await page.locator("[data-consent-reject]").click();
-  const open = page.getByRole("button", { name: "Увеличить экран офиса", exact: true });
+  const open = page.locator('.taskView [data-screen="office"]');
   await open.click();
-  await expect(page.locator("[data-screen-dialog]")).toBeVisible();
-  expect(
-    await page.locator("[data-screen-image]").evaluate((el: HTMLImageElement) => el.naturalWidth),
-  ).toBeGreaterThan(0);
+  await expect(page.locator("#viewer")).toBeVisible();
+  await expect
+    .poll(() =>
+      page.locator("#viewer .display img").evaluate((el: HTMLImageElement) => el.naturalWidth),
+    )
+    .toBeGreaterThan(0);
   await page.keyboard.press("Escape");
-  await expect(page.locator("[data-screen-dialog]")).not.toBeVisible();
+  await expect(page.locator("#viewer")).not.toBeVisible();
   await expect(open).toBeFocused();
 });
 
@@ -97,4 +143,39 @@ test("download never contains a third-party captcha", async ({ page }) => {
   await expect(page.locator(".smart-captcha")).toHaveCount(0);
   await expect(page.locator("[data-lead-fields]")).toBeEnabled();
   await expect(page.locator("body")).not.toContainText("SmartCaptcha");
+});
+
+test("production demo goes from station to the matching document and back", async ({ page }) => {
+  await page.goto("/");
+  await page.locator("[data-consent-reject]").click();
+  await page.locator('.hero a[href="#station"]:visible').click();
+  await expect(page.locator("#officeHeading")).toHaveText("В коробе 11 из 12");
+  await page.locator(".demoNext").click();
+  await expect(page.locator(".taskCopy")).toContainText("540 из 1 200");
+  await page.locator(".demoNext").click();
+  await expect(page.locator("#proof [aria-pressed=true]")).toHaveText("Документ");
+  await page.goBack();
+  await expect(page.locator("#viewer")).not.toBeVisible();
+  await expect(page.locator(".taskCopy")).toContainText("540 из 1 200");
+});
+
+test("keeps an exchange quote when returning and never sends it through the base invoice form", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.locator("[data-consent-reject]").click();
+  await page.locator("#startExchange").click();
+  await expect(page.locator("#chzOption")).toBeChecked();
+  await expect(page.locator("#total")).toHaveText("78 000 ₽");
+  await page.locator("#invoice").click();
+  await expect(page.locator("#siteForm")).not.toBeVisible();
+  await expect(page.locator("#email")).toHaveAttribute("href", /^mailto:hello@markiro\.app/);
+  await page.locator("#returnCalc").click();
+  await page.locator("#selection .close").click();
+  await expect(page.locator("#saved-start")).toContainText("78 000 ₽");
+  await page.locator("#plan-start .cta").click();
+  await page.locator("#base").click();
+  await expect(page.locator("#next")).toHaveText("60 000 ₽");
+  await page.locator("#invoice").click();
+  await expect(page.locator("#siteForm")).toHaveAttribute("href", "/stoimost/?tarif=start#schet");
 });

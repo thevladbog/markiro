@@ -42,10 +42,23 @@ const COPY = {
   },
 } as const;
 const copy = COPY[locale];
+const homeNav = [
+  { href: "#workplaces", label: "Рабочие места" },
+  { href: "#features", label: "Возможности" },
+  { href: "#work", label: "Офис" },
+  { href: "#chz", label: "Честный знак" },
+  { href: "#unf", label: "1С" },
+  { href: "#prices", label: "Тарифы" },
+  { href: "#faq", label: "Вопросы" },
+];
 const nav: readonly { readonly href: string; readonly label: string }[] =
-  locale === "en" ? SITE_NAV_EN : ["/", "/skachat/", "/stoimost/"].includes(path)
-    ? [...SITE_NAV.slice(0, 3), { href: "/stati/", label: "Статьи" }, ...SITE_NAV.slice(3)]
-    : SITE_NAV;
+  locale === "en"
+    ? SITE_NAV_EN
+    : path === "/"
+      ? homeNav
+      : ["/skachat/", "/stoimost/"].includes(path)
+        ? [...SITE_NAV.slice(0, 3), { href: "/stati/", label: "Статьи" }, ...SITE_NAV.slice(3)]
+        : SITE_NAV;
 // The download page is Russian only, so English links to it say so with hreflang.
 const downloadLang = locale === "en" ? "ru" : undefined;
 const themes = [
@@ -55,7 +68,7 @@ const themes = [
 ] as const;
 ---
 
-<header class="ax-header" data-header>
+<header class:list={["ax-header",{ "production-header": path === "/" }]} data-header>
   <div class="ax-header__bar">
     <a class="ax-header__brand" href={copy.home} aria-label={copy.homeLabel}>
       <BrandMark locale={locale} />
@@ -95,7 +108,7 @@ const themes = [
         </a>
       )}
       <a class="ax-btn ax-btn--accent ax-btn--sm ax-header__cta" href={DOWNLOAD_PATH} hreflang={downloadLang} data-analytics="landing_download_click" data-placement="header">
-        <span>{copy.download}</span>
+        <span>{path==="/"?"Скачать для Windows":copy.download}</span>
         <span class="ax-btn__icon"><Icon name="download" size={18} /></span>
       </a>
       {phone && (
@@ -121,7 +134,7 @@ const themes = [
 
   <div class="ax-menu" id="ax-menu" data-menu>
     <nav class="ax-menu__nav" aria-label={copy.sections}>
-      {nav.map((item) => (
+      {(path==="/"?[...nav,{href:"/instruktsii/",label:"Инструкции"},{href:"/stati/",label:"Статьи"}]:nav).map((item) => (
         <a href={item.href} aria-current={item.href === path ? "page" : undefined}>
           {item.label}
           <Icon name="arrow-right" />

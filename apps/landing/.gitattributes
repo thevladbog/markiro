@@ -1,0 +1,2 @@
+# Match the 1C:UNF exporter on every checkout, including the CRLF after the last row.
+/public/Markiro-UNF-demo.csv -text whitespace=cr-at-eol

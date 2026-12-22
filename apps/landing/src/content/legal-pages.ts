@@ -142,7 +142,7 @@ export function getLegalDocumentPage(
       path: route,
       ...(alternatePath ? { alternatePath } : {}),
       locale,
-      title: `${content.title} — ${instruction ? (locale === "ru" ? "Маркиро Автоном" : "Markiro Autonom") : locale === "ru" ? "Маркиро" : "Markiro"}`,
+      title: `${content.title} — ${locale === "ru" ? "Маркиро" : "Markiro"}`,
       description:
         release.status === "active"
           ? DESCRIPTION_BY_CODE[code][locale]
@@ -150,8 +150,8 @@ export function getLegalDocumentPage(
       socialImage: SOCIAL_IMAGE,
       socialImageAlt: instruction
         ? locale === "ru"
-          ? "Маркиро Автоном — инструкции станции, офиса и ТСД"
-          : "Markiro Autonom — station, office and handheld instructions"
+          ? "Маркиро — инструкции станции, офиса и ТСД"
+          : "Markiro — station, office and handheld instructions"
         : SOCIAL_IMAGE_ALT[locale],
       ...(instruction
         ? {

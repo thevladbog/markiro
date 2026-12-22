@@ -41,6 +41,7 @@ const sellable = TARIFFS.filter(t => t.pricePerYear !== null);
         <h2 id="invoice-description">Уже попробовали и решили купить?</h2>
         <p>Оставьте ИНН и почту. Пришлём счёт и <a href={findLegalRelease("MKR-LIC-01").routes.ru}>договор-оферту</a>; после оплаты получите файл лицензии.</p>
         <p class="ax-note">Цены за год на одну площадку, без НДС. Условия акции проверим при подготовке счёта.</p>
+        <p>Форма предназначена для базовой лицензии. Для «Старта» с прямым обменом <a href="/#startExchange">рассчитайте стоимость с ЧЗ и подготовьте письмо</a>.</p>
       </header>
       <div class="ax-form-card">      <form
         class="ax-form"
@@ -110,8 +111,8 @@ const sellable = TARIFFS.filter(t => t.pricePerYear !== null);
 <section class="v4-section">
   <div class="ax-container v4-two">
     <article>
-      <h2>Расширение площадки</h2>
-      <p class="ax-note">Дополнения доступны для «Линии» и «Цеха». Для расширения «Старта» сначала выберите подходящий тариф.</p>
+      <h2 id="exchange">Дополнения к тарифам</h2>
+      <p class="ax-note">На «Старте» можно подключить прямой обмен с ЧЗ. Дополнительные места и линии доступны на «Линии» и «Цехе».</p>
       <dl class="v4-ledger">{ADDONS.map(item=>
         <div>
           <dt>{item.name}</dt>

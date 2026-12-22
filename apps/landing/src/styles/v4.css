@@ -745,6 +745,10 @@
   border-top: 1px solid var(--line);
   padding-top: 1.25rem;
 }
+.v4-footer__bottom > div {
+  display: grid;
+  gap: 0.375rem;
+}
 .v4-footer--short .v4-footer__bottom {
   border: 0;
   padding: 0;

@@ -5,6 +5,7 @@ import sansCyrillic500 from "@fontsource/ibm-plex-sans/files/ibm-plex-sans-cyril
 import sansLatin400 from "@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-400-normal.woff2?url";
 import sansLatin500 from "@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-500-normal.woff2?url";
 
+import sansCyrillic600 from "@fontsource/ibm-plex-sans/files/ibm-plex-sans-cyrillic-600-normal.woff2?url";
 import type { Locale } from "../content/pages";
 
 /**
@@ -14,7 +15,8 @@ import type { Locale } from "../content/pages";
  * shift that `font-display: swap` otherwise causes when the font arrives late.
  * Russian pages need the Cyrillic and Latin subsets; English pages only Latin.
  */
-export function fontPreloads(locale: Locale): readonly string[] {
+export function fontPreloads(locale: Locale, path?: string): readonly string[] {
+  if (path === "/") return [sansCyrillic600, sansCyrillic400, sansLatin400];
   return locale === "ru"
     ? [sansCyrillic500, sansLatin500, sansCyrillic400, sansLatin400, monoCyrillic600, monoLatin600]
     : [sansLatin500, sansLatin400, monoLatin600];

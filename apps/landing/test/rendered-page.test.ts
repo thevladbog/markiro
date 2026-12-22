@@ -46,17 +46,24 @@ function instructionRoutes(hubRoute: string): string[] {
     .filter((href): href is string => href !== null && href.startsWith(hubRoute));
 }
 
-it("V4 makes the manual workflow precede office management and preserves tariff trial context", () => {
+it("presents both workplaces before the office, with the demo and tariff trial links in HTML", () => {
   const home = documents.get("/");
   const work = home?.getElementById("produkt");
   const office = home?.getElementById("bez-oblaka");
   expect(work).toBeTruthy();
   expect(office).toBeTruthy();
   expect(work?.compareDocumentPosition(office!)).toBe(4);
-  expect(home?.body.textContent).toContain(
-    "Проверка кодов, сборка коробов и паллет, печать этикеток — как на станции.",
-  );
-  expect(home?.querySelector("[data-screen-dialog]")).toBeTruthy();
+  expect(home?.querySelector(".hero h1")?.textContent?.trim()).toBe("Маркировка на производстве");
+  expect(home?.querySelector(".hero .pc .display img")?.getAttribute("alt")).toContain("8 из 16");
+  expect(home?.querySelector(".hero .pda .display img")?.getAttribute("alt")).toContain("11 из 16");
+  expect(home?.querySelector("dialog#viewer #peer")).toBeTruthy();
+  expect(home?.querySelectorAll("#chz .reportChoice")).toHaveLength(3);
+  expect(home?.querySelector("a[download]")?.getAttribute("href")).toBe("/Markiro-UNF-demo.csv");
+  expect(existsSync(path.join(outputDirectory, "Markiro-UNF-demo.csv"))).toBe(true);
+  for (const link of home?.querySelectorAll('a[href^="#"]') ?? []) {
+    const hash = link.getAttribute("href")?.slice(1) ?? "";
+    expect(home?.getElementById(hash), hash).toBeTruthy();
+  }
   for (const route of ["/", "/stoimost/"]) {
     const page = documents.get(route);
     expect(
@@ -68,6 +75,60 @@ it("V4 makes the manual workflow precede office management and preserves tariff 
       expect(
         page?.querySelector(`[data-tariff="${code}"] a[href="/skachat/?tariff=${code}"]`),
       ).toBeTruthy();
+  }
+});
+
+it("uses the short brand in navigation, page headings and shared titles", () => {
+  const edition = /(?:Автоном|Autonom)(?!\p{L})/iu;
+  for (const [route, page] of documents) {
+    expect(page.title, route).not.toMatch(edition);
+    for (const tag of page.querySelectorAll(
+      'meta[property="og:title"], meta[name="twitter:title"]',
+    )) {
+      expect(tag.getAttribute("content"), route).toBe(page.title);
+    }
+    for (const node of page.querySelectorAll(
+      "body > header, [data-header], .v4-eyebrow, .section-index, h1, h2, h3:not(.instruction-document h3)",
+    )) {
+      expect(node.textContent, route).not.toMatch(edition);
+    }
+  }
+  expect(documents.get("/")?.querySelector(".ax-header__brand")?.textContent?.trim()).toBe(
+    "маркиро",
+  );
+});
+
+it("matches the Russian FAQ, exchange add-on and yearly licences to the indexable HTML", () => {
+  const home = documents.get("/");
+  const graph = JSON.parse(
+    home?.querySelector('script[type="application/ld+json"]')?.textContent ?? "{}",
+  ) as { "@graph": Array<Record<string, unknown>> };
+  const items = [...(home?.querySelectorAll("#voprosy details") ?? [])].map((el) => ({
+    "@type": "Question",
+    name: el.querySelector("summary")?.textContent?.trim(),
+    acceptedAnswer: { "@type": "Answer", text: el.querySelector("p")?.textContent?.trim() },
+  }));
+  expect(items).toHaveLength(5);
+  expect(home?.querySelector('meta[property="og:image"]')?.getAttribute("content")).toBe(
+    "https://markiro.app/og-autonom.jpg",
+  );
+  expect(home?.querySelector('meta[property="og:image:width"]')?.getAttribute("content")).toBe(
+    "1200",
+  );
+  expect(home?.querySelector('meta[property="og:image:height"]')?.getAttribute("content")).toBe(
+    "630",
+  );
+  expect(graph["@graph"].find((n) => n["@type"] === "FAQPage")?.mainEntity).toEqual(items);
+  const app = graph["@graph"].find((n) => n["@id"] === "https://markiro.app/#software");
+  expect(app?.offers).toMatchObject([
+    { price: 60000, addOn: { price: 18000, priceCurrency: "RUB" } },
+    { price: 120000 },
+    { price: 240000 },
+  ]);
+  for (const path of ["/", "/stoimost/"]) {
+    const body = documents.get(path)?.body.textContent?.replace(/\s+/gu, " ");
+    expect(body).toContain("18 000 ₽");
+    expect(body).toContain("78 000 ₽");
   }
 });
 
@@ -1060,8 +1121,7 @@ describe("rendered landing page", () => {
     expect(enLink?.textContent?.trim()).toBe("Station for Windows");
   });
 
-  it("links the shared header navigation on every page", () => {
-    // Every page of a language shares the standalone navigation of its home page.
+  it("links the interactive home sections and preserves navigation on detail pages", () => {
     const ru = [
       ["/#produkt", "Продукт"],
       ["/stoimost/", "Цены"],
@@ -1078,7 +1138,18 @@ describe("rendered landing page", () => {
       ["/en/faq/", "Questions"],
     ];
     for (const [route, expected] of [
-      ["/", ru],
+      [
+        "/",
+        [
+          ["#workplaces", "Рабочие места"],
+          ["#features", "Возможности"],
+          ["#work", "Офис"],
+          ["#chz", "Честный знак"],
+          ["#unf", "1С"],
+          ["#prices", "Тарифы"],
+          ["#faq", "Вопросы"],
+        ],
+      ],
       ["/skachat/", ru],
       ["/stoimost/", ru],
       ["/sscc-i-agregatsiya/", ru.filter(([href]) => href !== "/stati/")],
@@ -1153,7 +1224,7 @@ describe("rendered landing page", () => {
 
   it("keeps the words of the home headings apart for crawlers", () => {
     for (const [route, heading] of [
-      ["/", "Программа для агрегации кодов маркировки"],
+      ["/", "Маркировка на производстве"],
       ["/en/", "Aggregation software for manually packed products"],
     ] as const) {
       const h1 = documents.get(route)?.querySelector("h1");
@@ -1910,9 +1981,15 @@ describe("rendered landing page", () => {
       );
       expect(preloads.length, route).toBeGreaterThanOrEqual(3);
       expect(preloads.length, route).toBeLessThanOrEqual(6);
-      const stylesheetHref =
-        routeDocument.querySelector('link[rel="stylesheet"]')?.getAttribute("href") ?? "";
-      const stylesheet = readFileSync(path.join(outputDirectory, stylesheetHref.slice(1)), "utf8");
+      // Astro splits the home layout and shared @font-face rules into separate assets.
+      const stylesheet = [...routeDocument.querySelectorAll('link[rel="stylesheet"]')]
+        .map((link) =>
+          readFileSync(
+            path.join(outputDirectory, (link.getAttribute("href") ?? "").slice(1)),
+            "utf8",
+          ),
+        )
+        .join("\n");
       for (const href of preloads) {
         expect(href, route).toMatch(
           /^\/assets\/ibm-plex-(?:sans|mono)-[a-z-]+-(?:400|500|600)-normal\..+\.woff2$/,
@@ -2101,8 +2178,12 @@ describe("standalone pages: home, /skachat/, /stoimost/", () => {
       "/stoimost/?tarif=line#schet",
       "/stoimost/?tarif=workshop#schet",
     ]);
-    expect(home.querySelector('.v4-hero a[href="/stoimost/"]')?.textContent?.trim()).toBe(
-      "От 60 000 ₽ в год",
+    expect(home.querySelector('.hero a[href="#prices"]')?.textContent?.trim()).toBe(
+      "Выбрать тариф",
+    );
+    expect(home.querySelector('#prices a[href="/stoimost/"]')).toBeTruthy();
+    expect(home.querySelector(".hero .equipmentPrices")?.textContent?.replace(/\s/g, "")).toContain(
+      "от60000₽сЧЗ78000₽",
     );
     expect(
       documents.get("/stoimost/")?.querySelector("section#schet form[data-lead-form]"),
@@ -2114,7 +2195,11 @@ describe("standalone pages: home, /skachat/, /stoimost/", () => {
       const page = documents.get(route) as Document;
       const plans = [...page.querySelectorAll<HTMLElement>("[data-tariff]")].map((plan) => [
         plan.dataset.tariff,
-        plan.querySelector(".ax-plan__amount, .ax-plan__price--words span")?.textContent?.trim(),
+        plan
+          .querySelector(".ax-plan__amount, .ax-plan__price--words span, .amount")
+          ?.textContent?.replace(/\s*₽$/u, "")
+          .replace(/\s/g, " ")
+          .trim(),
       ]);
       expect(plans, route).toEqual([
         ["start", "60 000"],
@@ -2123,7 +2208,9 @@ describe("standalone pages: home, /skachat/, /stoimost/", () => {
         ["plant", "По запросу"],
       ]);
       expect(
-        page.querySelector('[data-tariff="line"]')?.classList.contains("ax-plan--recommended"),
+        page
+          .querySelector('[data-tariff="line"]')
+          ?.classList.contains(route === "/" ? "rec" : "ax-plan--recommended"),
         route,
       ).toBe(true);
     }
@@ -2281,7 +2368,20 @@ describe("standalone pages: home, /skachat/, /stoimost/", () => {
     expect(page.querySelector('[data-release="command"]')).not.toBeNull();
   });
 
-  it("loads only the hero screen eagerly and gives every image alt text", () => {
+  it("starts the exact responsive LCP image before fonts on the Russian home only", () => {
+    const home = documents.get("/");
+    const preload = home?.querySelector('head link[rel="preload"][as="image"]');
+    const scene = home?.querySelector("img.wall");
+    expect(preload?.getAttribute("fetchpriority")).toBe("high");
+    expect(preload?.getAttribute("imagesrcset")).toBe(scene?.getAttribute("srcset"));
+    expect(preload?.getAttribute("imagesizes")).toBe(scene?.getAttribute("sizes"));
+    expect(home?.querySelector('link[rel="preload"]')).toBe(preload);
+    for (const route of ["/en/", "/stoimost/", "/skachat/"]) {
+      expect(documents.get(route)?.querySelector('link[imagesrcset*="scene."]')).toBeNull();
+    }
+  });
+
+  it("prioritizes a single hero image, defers offscreen images and labels client logos", () => {
     for (const [route, client] of [
       ["/", "Михайловский перевал"],
       ["/en/", "Mikhaylovsky Pereval"],
@@ -2289,11 +2389,22 @@ describe("standalone pages: home, /skachat/, /stoimost/", () => {
       const images = [...(documents.get(route)?.querySelectorAll("main img") ?? [])];
       expect(images.length, route).toBeGreaterThan(10);
       const eager = images.filter((image) => image.getAttribute("loading") === "eager");
-      expect(eager, route).toHaveLength(1);
-      expect(eager[0]?.getAttribute("fetchpriority"), route).toBe("high");
-      expect(Number(eager[0]?.getAttribute("width")), route).toBeGreaterThan(0);
-      for (const image of images) expect(image.hasAttribute("alt"), route).toBe(true);
-      const clients = documents.get(route)?.querySelector(".ax-clients")?.textContent ?? "";
+      expect(eager, route).toHaveLength(route === "/" ? 5 : 1);
+      const primary = eager.filter((img) => img.getAttribute("fetchpriority") === "high");
+      expect(primary).toHaveLength(1);
+      expect(Number(primary[0]?.getAttribute("width")), route).toBeGreaterThan(0);
+      for (const image of images) {
+        expect(image.hasAttribute("alt"), route).toBe(true);
+        if (route === "/") {
+          expect(image.getAttribute("loading")).toBe(image.closest(".hero") ? "eager" : "lazy");
+          expect(Number(image.getAttribute("height"))).toBeGreaterThan(0);
+          expect(Number(image.getAttribute("width"))).toBeGreaterThan(0);
+        }
+      }
+      const clients =
+        route === "/"
+          ? images.map((image) => image.getAttribute("alt")).join(" ")
+          : (documents.get(route)?.querySelector(".ax-clients")?.textContent ?? "");
       expect(clients, route).toContain("Rebel Apple");
       expect(clients, route).toContain(client);
     }

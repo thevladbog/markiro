@@ -1,4 +1,5 @@
 ---
+import SoftwareRegistration from "../SoftwareRegistration.astro";
 import BrandMark from "../BrandMark.astro";
 import { SITE_CONTACTS, operatorRequisites } from "../../content/contacts";
 interface Props { variant: "full" | "short"; locale?: "ru" | "en"; }
@@ -33,7 +34,10 @@ const en = locale === "en";
       </nav>
     </div>}
     <div class="v4-footer__bottom">
-      <p>© {en ? "Markiro" : "Маркиро"}, 2026 · {operatorRequisites(locale)}</p>
+      <div>
+        <p>© {en ? "Markiro" : "Маркиро"}, 2026 · {operatorRequisites(locale)}</p>
+        <SoftwareRegistration locale={locale} />
+      </div>
       <a href={en ? "/" : "/en/"} hreflang={en ? "ru" : "en"} lang={en ? "ru" : "en"}>{en ? "RU" : "English"}</a>{en && <a href="/en/" hreflang="en" lang="en" aria-current="page">EN</a>}{variant==='short'&&<>
       <a href={en ? "/en/privacy/" : "/privacy/"}>{en ? "Data processing policy" : "Политика обработки данных"}</a>
       <a href={`mailto:${SITE_CONTACTS.email}`}>{SITE_CONTACTS.email}</a>

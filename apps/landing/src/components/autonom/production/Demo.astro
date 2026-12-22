@@ -1,0 +1,322 @@
+---
+import { icons } from "./icons";
+import Device from "./Device.astro";
+import { asset, cider, shift, workplaces, office, tasks, exchange } from "./screens";
+import { money, EXTRAS, findTariff } from "../../../content/pricing";
+const { together } = workplaces;
+---
+
+<section class="hero">
+  <h1>Маркировка <span>на производстве</span></h1>
+  <p>
+    Ведите смену на ПК, на ТСД или сразу на нескольких устройствах. Проверяйте коды, собирайте
+    короба и палеты, передавайте данные в <a href="#chz">«Честный знак»</a>.
+  </p>
+  <div class="actions">
+    <a
+      class="cta"
+      href="/skachat/"
+      data-analytics="landing_download_click"
+      data-placement="hero"
+      aria-describedby="trialOS">Попробовать бесплатно <Fragment set:html={icons.arrow} /></a
+    ><span id="trialOS">14 дней · Windows 10 и 11 x64</span>
+    <a class="cta soft" href="#prices">Выбрать тариф</a>
+    <div class="trialInfo">
+      <a href="#station">Посмотреть демосмену без установки <Fragment set:html={icons.arrow} /></a>
+    </div>
+  </div>
+  <div class="phoneActions">
+    <a class="cta" href="#station">Посмотреть демосмену <Fragment set:html={icons.arrow} /></a>
+    <a class="cta soft" href="#prices">Выбрать тариф</a>
+  </div>
+  <div class="equipmentPrices">
+    <a href="#plan-start"
+      ><span>1 место от <b>{money(findTariff("start").priceFrom)}</b></span><strong
+        >с ЧЗ {money(findTariff("start").priceFrom + EXTRAS.exchange)}
+        <Fragment set:html={icons.arrow} /></strong
+      ></a
+    >
+    <a href="#plan-line"
+      ><span>2 места с ЧЗ</span><strong
+        >{money(findTariff("line").priceFrom)} <Fragment set:html={icons.arrow} /></strong
+      ></a
+    >
+  </div>
+  <div class="licence">За год на площадку. Оборудование отдельно.</div>
+  <div class="phoneTrial">
+    <a
+      class="anchor"
+      href="/skachat/"
+      data-analytics="landing_download_click"
+      data-placement="hero_mobile"><Fragment set:html={icons.win} /> Скачать для Windows</a
+    ><span>14 дней бесплатно · Windows 10 и 11 x64</span>
+  </div>
+  <div class="stage">
+    <div class="wallFrame">
+      <slot name="background" />
+    </div>
+    <div class="showcase">
+      <div class="pc"><Device item={cider} hero /></div>
+      <div class="pda"><Device item={shift} hero /></div>
+    </div>
+  </div>
+</section>
+
+<section class="workplaces inner" id="produkt" aria-labelledby="teamTitle">
+  <div id="workplaces" class="workHead">
+    <h2 id="teamTitle">Одна смена.<br />Разные рабочие места.</h2>
+    <div class="modes" role="group" aria-label="Рабочие места в смене">
+      <button aria-pressed="false" aria-controls="roleInfo instruments" data-role="pc">На ПК</button
+      >
+      <button aria-pressed="false" aria-controls="roleInfo instruments" data-role="tsd"
+        >На ТСД</button
+      >
+      <button aria-pressed="true" aria-controls="roleInfo instruments" data-role="together"
+        >Вместе</button
+      >
+    </div>
+  </div>
+  <div id="instruments" data-view="together">
+    <div class="shiftData">
+      <span id="tallyTitle">{together.unit}</span><strong id="tally"
+        >{together.total}<span> из 6 000</span></strong
+      >
+      <small id="tallyNote">{together.info}</small>
+    </div>
+    <div class="workDevices">
+      <div id="deskView"><Device item={cider} /></div>
+      <div id="handView"><Device item={shift} /></div>
+    </div>
+    <div id="viewActions">
+      <button id="enlargePC"><Fragment set:html={icons.zoom} /> Экран ПК</button>
+      <button id="enlargeTSD"><Fragment set:html={icons.zoom} /> Экран ТСД</button>
+    </div>
+  </div>
+  <div class="workCopy">
+    <div id="roleInfo" aria-live="polite" aria-atomic="true">
+      <h3>{together.title}</h3>
+      <p>{together.body}</p>
+    </div>
+    <div class="network">
+      <span>{together.note}</span>
+      <div class="guideLinks">
+        <a href="#offline">Подробнее о связи</a>
+        <a href="/instruktsii/tsd/" id="setupGuide" hidden>Как подключить ТСД</a>
+      </div>
+    </div>
+    <div class="tsdLinks">
+      <div class="equipmentChoice" role="group" aria-label="Тариф по числу рабочих мест">
+        <a class="anchor" href="#plan-start"
+          >ПК или ТСД · Старт <Fragment set:html={icons.arrow} /></a
+        >
+        <a class="anchor" href="#plan-line">ПК + ТСД · Линия <Fragment set:html={icons.arrow} /></a>
+      </div>
+    </div>
+  </div>
+</section>
+<section class="features inner" id="features" aria-labelledby="processTitle">
+  <h2 id="processTitle">От проверки кода до печати этикетки</h2>
+  <ol class="process">
+    <li>
+      <span>1</span>
+      <h3>Проверка кодов</h3>
+      <p>
+        При сканировании Маркиро проверяет формат Data Matrix, товар и повторы. Упаковка работает
+        без интернета.
+      </p>
+      <a class="anchor" href="#station"
+        >Посмотреть на станции <Fragment set:html={icons.arrow} /></a>
+    </li>
+    <li>
+      <span>2</span>
+      <h3>Короба и палеты</h3>
+      <p>
+        Соберите товары в короб, а короба в палету. При сканировании Маркиро подскажет, если вместо
+        SSCC считан код товара.
+      </p>
+      <button class="anchor" id="showError" aria-controls="palletExample" aria-expanded="false"
+        >Разобрать ошибку на ТСД <Fragment set:html={icons.arrow} /></button>
+    </li>
+    <li>
+      <span>3</span>
+      <h3>Печать этикеток</h3>
+      <p>
+        Печатайте коды маркировки на этикетках для товаров. Для коробов и палет используйте этикетки
+        с кодом SSCC.
+      </p>
+      <button class="anchor" id="seeLabel" aria-haspopup="dialog"
+        >Пример этикетки <Fragment set:html={icons.arrow} /></button>
+    </li>
+  </ol>
+  <div class="handheld" id="palletExample" hidden>
+    <div class="scene">
+      <div id="terminal"></div>
+      <button class="magnify" aria-label="Посмотреть экран ТСД"
+        ><Fragment set:html={icons.zoom} /> Посмотреть экран</button
+      >
+    </div>
+    <div class="explain">
+      <header>
+        <h3>Палеты на складе</h3>
+        <p>Что будет, если при сборке палеты считать код товара?</p>
+      </header>
+      <div class="switcher" id="depot"></div>
+      <div class="palletLinks">
+        <a class="anchor" href="/instruktsii/tsd/"
+          >Как подключить ТСД <Fragment set:html={icons.ext} /></a
+        >
+        <button type="button" class="anchor" id="collapsePallet"
+          >Свернуть пример <Fragment set:html={icons.cross} /></button
+        >
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="windows inner" id="bez-oblaka" aria-labelledby="officeHeading">
+  <div id="work" class="box">
+    <span id="station" class="dest"></span><span id="office" class="dest"></span>
+    <div class="progress" id="workStep"><span>Контроль выпуска</span></div>
+    <div class="tabbar" role="group" aria-label="Раздел программы">
+      {
+        tasks.map((item, i) => (
+          <button aria-pressed={i === 1 ? "true" : "false"}>
+            <span class="mark" aria-hidden="true">
+              <Fragment set:html={icons.tick} />
+            </span>
+            {item.title}
+          </button>
+        ))
+      }
+    </div>
+    <div class="task">
+      <div class="taskCopy" aria-live="polite">
+        <h2 id="officeHeading">{office.head}</h2>
+        <p>{office.body}</p>
+        <p>{office.detail}</p>
+        <a class="anchor demoNext" href="#station"
+          >Пройти демосмену <Fragment set:html={icons.arrow} /></a
+        >
+        <a class="anchor guide" href={office.url}>{office.link} <Fragment set:html={icons.ext} /></a
+        >
+      </div>
+      <div class="taskView">
+        <div><Device item={office} /></div>
+        <button class="magnify" aria-label="Посмотреть экран рабочего места"
+          ><Fragment set:html={icons.zoom} /> Посмотреть экран</button
+        >
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="exchange inner" id="chz" aria-labelledby="chz-title">
+  <span id="status" class="dest"></span>
+  <header class="section-title">
+    <h2 id="chz-title">Интеграция с «Честным знаком»</h2>
+    <p>
+      «Принято» на линии относится к скану. После отправки документа проверьте ответ ЧЗ в офисе.
+      Доступные операции зависят от товарной группы.
+    </p>
+  </header>
+  <div class="examples">
+    <div class="reports" role="group" aria-label="Примеры документов">
+      {
+        exchange.map((op, i) => (
+          <button
+            class="reportChoice"
+            data-mirror-content
+            aria-controls="documentView"
+            aria-pressed={i === 2 ? "true" : "false"}
+          >
+            <strong>
+              {op.title}
+              <span class="mark" aria-hidden="true">
+                <Fragment set:html={icons.tick} />
+              </span>
+            </strong>
+            <>
+              <span>{op.body}</span>
+              <span class="outcome">{op.result}</span>
+            </>
+          </button>
+        ))
+      }
+    </div>
+    <div class="laptop">
+      <div id="documentView"><Device item={exchange[2]} /></div><p id="result" aria-live="polite">
+        {exchange[2].result}
+      </p>
+      <button class="magnify" aria-label="Посмотреть экран с документом"
+        ><Fragment set:html={icons.zoom} /> Посмотреть экран</button
+      >
+    </div>
+  </div>
+  <div class="verdicts" aria-label="Статусы документов" role="group">
+    <p><strong>На обработке</strong> Дождитесь ответа ЧЗ.</p>
+    <p><strong>Отклонён</strong> Откройте документ и проверьте причину отказа.</p>
+    <p><strong>Зарегистрирован</strong> ЧЗ принял документ.</p>
+  </div>
+  <div class="connect">
+    <p>
+      Прямой обмен включён с тарифа «Линия». На «Старте» — {money(EXTRAS.exchange)} в год. Нужны интернет,
+      УКЭП и КриптоПро CSP. Для заказа кодов подключите СУЗ.
+    </p>
+    <div class="contactChz">
+      <button class="anchor" id="startExchange" aria-haspopup="dialog"
+        >«Старт» с ЧЗ · {money(findTariff("start").priceFrom + EXTRAS.exchange)} в год <Fragment
+          set:html={icons.arrow}
+        /></button
+      >
+      <button class="anchor" id="askProduct" aria-haspopup="dialog"
+        >Уточнить операции для моего товара <Fragment set:html={icons.arrow} /></button
+      >
+      <a class="anchor" href="/instruktsii/chestny-znak/"
+        >Как подключить обмен <Fragment set:html={icons.arrow} /></a
+      >
+    </div>
+  </div>
+  <div class="unf" id="unf" tabindex="-1">
+    <div>
+      <h3>Как передать смену в 1С</h3>
+      <p>
+        После закрытия смены выгрузите состав коробов и палет в CSV для 1С:УНФ. Прямого подключения
+        к 1С нет. Проверьте загрузку в своей конфигурации до покупки.
+      </p>
+    </div>
+    <div>
+      <a class="anchor" href="/Markiro-UNF-demo.csv" download="Markiro-UNF-demo.csv"
+        >Скачать пример CSV <Fragment set:html={icons.arrow} /></a
+      >
+      <details>
+        <summary class="anchor">Как загрузить в 1С:УНФ <Fragment set:html={icons.plus} /></summary>
+        <ol>
+          <li>Откройте CSV в Excel и скопируйте таблицу с заголовками.</li>
+          <li>В тестовой базе УНФ откройте «Загрузка кодов маркировки» и вставьте таблицу.</li>
+          <li>
+            Включите «Формат Base64». Сверьте три кода и два короба. Один короб входит в палету.
+          </li>
+        </ol>
+      </details>
+    </div>
+  </div>
+</section>
+
+<section class="partners inner">
+  <h2>Кто работает с Маркиро</h2>
+  <div class="logos">
+    <img
+      loading="lazy"
+      src={asset("rebel-apple-logo")}
+      width="1052"
+      height="375"
+      alt="Rebel Apple"
+    /><img
+      loading="lazy"
+      src={asset("mikhaylovsky-pereval-logo")}
+      width="360"
+      height="354"
+      alt="Михайловский перевал"
+    />
+  </div>
+</section>

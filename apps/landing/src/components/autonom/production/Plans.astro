@@ -1,0 +1,109 @@
+---
+import { icons } from "./icons";
+import { invoiceHref } from "../../../content/autonom";
+import { money, EXTRAS, SETUP, TARIFFS } from "../../../content/pricing";
+---
+
+<section class="cost" id="tseny" aria-labelledby="pricingTitle">
+  <div id="prices" class="inner">
+    <div class="section-title">
+      <h2 id="pricingTitle">Тарифы на одну площадку</h2>
+      <p>Одно рабочее место — станция на ПК или ТСД. <br />Пользователи офиса входят в тариф.</p>
+    </div>
+    <nav class="planIndex" aria-label="Перейти к тарифу">
+      <a href="#plan-start">Старт</a>
+      <a href="#plan-line">Линия</a>
+      <a href="#plan-workshop">Цех</a>
+      <a href="#plan-plant">Завод</a>
+    </nav>
+    <p class="access">
+      Проверка кодов, агрегация и файлы есть во всех тарифах. Для прямого обмена с ЧЗ выберите
+      «Старт» с опцией или «Линию» и выше.
+    </p>
+    <div class="planGrid">
+      {
+        TARIFFS.map((plan) => (
+          <article
+            class:list={["price", { rec: plan.recommended }]}
+            id={`plan-${plan.code}`}
+            data-tariff={plan.code}
+          >
+            {plan.recommended && <span class="badge">Для ПК и ТСД</span>}
+            <h3>
+              {plan.name}
+              <Fragment set:html={icons[plan.code]} />
+            </h3>
+            <p>{plan.audience}</p>
+            <div>
+              <span class="amount">
+                {plan.pricePerYear === null ? "По запросу" : money(plan.pricePerYear)}
+              </span>
+              <span class="unit">
+                {plan.pricePerYear === null ? "расчёт для вашей площадки" : "в год за площадку"}
+              </span>
+            </div>
+            <ul>
+              {plan.features.map((feature, i) => (
+                <li class:list={{ integrationRow: i === 3 }}>
+                  {i === 3 && plan.code === "start" ? (
+                    <button class="withChz" data-mirror-content aria-haspopup="dialog">
+                      <Fragment set:html={icons.plus} />
+                      <span>
+                        {feature}{" "}
+                        <strong>
+                          С обменом — {money(plan.priceFrom + EXTRAS.exchange)}{" "}
+                          <Fragment set:html={icons.arrow} />
+                        </strong>
+                      </span>
+                    </button>
+                  ) : (
+                    <>
+                      <Fragment set:html={icons.tick} />
+                      <span>{feature}</span>
+                    </>
+                  )}
+                </li>
+              ))}
+            </ul>
+            <span class="saved" id={`saved-${plan.code}`} hidden />
+            <button class="cta" aria-haspopup="dialog">
+              {plan.action}
+            </button>
+            <div class="plainLinks">
+              {plan.pricePerYear === null ? (
+                <a href="#demo">Обсудить с командой</a>
+              ) : (
+                <>
+                  <a
+                    href={`/skachat/?tariff=${plan.code}`}
+                    data-analytics="landing_download_click"
+                    data-placement={`plan_${plan.code}`}
+                  >
+                    Попробовать 14 дней
+                  </a>
+                  <a data-invoice-tariff={plan.code} href={invoiceHref(plan.code)}>
+                    Получить счёт
+                  </a>
+                </>
+              )}
+            </div>
+          </article>
+        ))
+      }
+    </div>
+    <div class="costNote">
+      <p>
+        Цены за год без НДС. Оборудование покупают отдельно. Логотип на этикетках коробов и бланках
+        входит в «Цех».<br /> На «Линии» его можно добавить за {money(EXTRAS.logo)} в год.
+      </p>
+      <p>
+        Самостоятельный запуск бесплатный. За помощь с запуском платят один раз.<br /> Удалённо — {
+          money(SETUP[1])
+        }, с выездом — {money(SETUP[2])} плюс дорога.
+      </p>
+      <a class="anchor" href="/stoimost/"
+        >Все условия и дополнительные места <Fragment set:html={icons.arrow} /></a
+      >
+    </div>
+  </div>
+</section>

@@ -958,7 +958,7 @@ test.describe("header", () => {
 
   // 768-880 px fold into the menu; 1024 px is the narrowest width that shows the whole row and
   // 1200 px the first one with the full spacing.
-  for (const width of [768, 800, 840, 880, 1024, 1200] as const) {
+  for (const width of [768, 800, 840, 880, 1024, 1200, 1366, 1500] as const) {
     test(`fits ${width} px with the phone number on light and dark pages`, async ({
       page,
       isMobile,

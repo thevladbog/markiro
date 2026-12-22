@@ -44,16 +44,16 @@ export const HUB_PAGES: readonly HubPageDefinition[] = [
     alternatePath: "/en/instructions/",
     locale: "ru",
     kind: "instructions",
-    title: "Инструкции Маркиро Автоном: станция, офис, ТСД и администрирование",
+    title: "Инструкции Маркиро: станция, офис, ТСД и администрирование",
     description:
       "Печатные инструкции Маркиро Автоном: установка, резервные копии, вход и старт смены, сканирование, исключения, подключение станции, смены, товары, ТСД.",
-    heading: "Инструкции Маркиро Автоном: станция, офис и ТСД",
+    heading: "Инструкции Маркиро: станция, офис и ТСД",
     navigationLabel: "Инструкции",
     eyebrow: "Печатные инструкции",
     introduction:
       "Каждая инструкция опубликована как редакция с кодом, датой вступления в силу и неизменяемым PDF/A. Здесь они собраны по рабочим местам Маркиро Автоном: станция сканирования на линии, офис и ТСД на складе, а также установка и резервные копии для администратора.",
     socialImage: SHARED_IMAGE,
-    socialImageAlt: "Маркиро Автоном — печатные инструкции для станции сканирования, офиса и ТСД",
+    socialImageAlt: "Маркиро — печатные инструкции для станции сканирования, офиса и ТСД",
     reviewedAt: "2026-11-13",
   },
   {
@@ -78,17 +78,17 @@ export const HUB_PAGES: readonly HubPageDefinition[] = [
     alternatePath: "/instruktsii/",
     locale: "en",
     kind: "instructions",
-    title: "Markiro Autonom instructions: station, office, handheld and setup",
+    title: "Markiro instructions: station, office, handheld and setup",
     description:
       "Printable Markiro Autonom instructions: installation, backups, sign-in and shift start, scanning, exceptions, station pairing, shifts, products, the handheld.",
-    heading: "Markiro Autonom instructions: station, office and handheld",
+    heading: "Markiro instructions: station, office and handheld",
     navigationLabel: "Instructions",
     eyebrow: "Printable instructions",
     introduction:
       "Each instruction is published as a revision with a code, an effective date and an immutable PDF/A, grouped by Markiro Autonom workplace: the scanning station on the line, the office and the warehouse handheld, plus installation and backups for the administrator. English editions are informational translations of the authoritative Russian revisions.",
     socialImage: SHARED_IMAGE,
     socialImageAlt:
-      "Markiro Autonom — printable instructions for the scanning station, the office and the handheld",
+      "Markiro — printable instructions for the scanning station, the office and the handheld",
     reviewedAt: "2026-11-13",
   },
 ];

@@ -1,183 +1,137 @@
 ---
-import station from "../../assets/standalone/station-aggregation-dark-r3.png";
-import duplicate from "../../assets/standalone/station-duplicate-dark-r3.png";
-import office from "../../assets/standalone/office-overview-dark.png";
-import handheld from "../../assets/standalone/tsd-work-dark.png";
-import label from "../../assets/standalone/label-box-100x150.png";
-import { PRODUCT_FACTS as facts, V4_HOME_FAQ } from "../../content/product-facts";
+import { getImage } from "astro:assets";
+import background from "../../assets/production/scene.webp";
+import { HOME_QUESTIONS } from "../../content/product-facts";
 import { SITE_CONTACTS } from "../../content/contacts";
-import { findTariff, formatRoubles } from "../../content/pricing";
+import { icons } from "./production/icons";
+import Demo from "./production/Demo.astro";
+import Plans from "./production/Plans.astro";
+import Dialogs from "./production/Dialogs.astro";
 import type { SeoPageDefinition } from "../../content/pages";
 import { buildPageGraph } from "../../lib/seo";
 import { readPublicSiteConfig } from "../../lib/site-config";
 import AutonomPage from "./AutonomPage.astro";
-import ClientStrip from "./ClientStrip.astro";
-import Icon from "./Icon.astro";
-import PriceCards from "./PriceCards.astro";
-import ProductScreen from "./ProductScreen.astro";
-import ScreenGallery from "./ScreenGallery.astro";
-interface Props { page: SeoPageDefinition; }
+import "../../styles/production.css";
+interface Props {
+  page: SeoPageDefinition;
+}
 const { page } = Astro.props;
+const scene = await getImage({ src: background, widths: [720, 1180, 1672] });
+const sceneSizes = "(max-width: 700px) 146vw, 100vw";
 const phone = readPublicSiteConfig({ PUBLIC_PHONE: import.meta.env.PUBLIC_PHONE }).phone;
-const startPrice = formatRoubles(findTariff("start").priceFrom);
 ---
 
 <AutonomPage metadata={page} graph={buildPageGraph(page)} phone={phone}>
-  <section class="v4-section v4-hero" aria-labelledby="hero-title">
-    <div class="ax-container v4-hero__grid">
-      <div class="v4-stack">
-        <p class="v4-eyebrow">Маркиро Автоном · Windows</p>
-        <h1 id="hero-title">{facts.heading}</h1>
-        <p class="ax-lead">{facts.description}</p>
-        <div class="ax-actions">
-          <a class="ax-btn ax-btn--accent" href="/skachat/" data-analytics="landing_download_click" data-placement="hero">Попробовать 14 дней <Icon name="download" size={18}/>
-          </a>
-          <a class="ax-btn ax-btn--outline" href="/stoimost/">От {startPrice} ₽ в год</a>
-        </div>
-        <p class="ax-note">Все функции, без оплаты</p>
+  <link
+    slot="preload"
+    rel="preload"
+    as="image"
+    fetchpriority="high"
+    imagesrcset={scene.srcSet.attribute}
+    imagesizes={sceneSizes}
+  />
+  <div class="production">
+    <Demo>
+      <img
+        slot="background"
+        class="wall"
+        src={scene.src}
+        srcset={scene.srcSet.attribute}
+        sizes={sceneSizes}
+        width={background.width}
+        height={background.height}
+        loading="eager"
+        fetchpriority="high"
+        decoding="async"
+        alt=""
+      />
+    </Demo>
+    <Plans />
+    <section class="route inner" aria-labelledby="routeTitle">
+      <div>
+        <h2 id="routeTitle">Демосмена на линии розлива</h2>
+        <p>На примере молока 3,2% проследите путь от скана до ответа ЧЗ.</p>
       </div>
-      <ProductScreen src={station} alt="Станция: проверка кодов и сборка короба" caption="Станция: проверка кодов и сборка короба. Демонстрационные данные." label="Посмотреть экран станции" eager />
-    </div>
-  </section>
-  <ClientStrip kicker="С Маркиро работают" />
-  <section class="v4-section" id="produkt" aria-labelledby="product-title">
-    <div class="ax-container v4-stack v4-stack--wide">
-      <header>
-        <h2 id="product-title">Как работает Маркиро</h2>
-        <p class="ax-muted">Вы сканируете продукцию. Маркиро проверяет коды и сохраняет состав каждого короба.</p>
-      </header>
-      <div class="v4-workflow">
-        <article class="v4-workflow__row">
-          <div>
-            <h3>Сканируйте коды на товарах</h3>
-            <p>Дубли и коды другого товара не попадут в короб.</p>
-          </div>
-          <ProductScreen src={duplicate} alt="Станция отклоняет повторный скан кода" caption="Пример: этот код уже есть в коробе. Маркиро отклонит повторный скан." label="Посмотреть проверку кода" kind="duplicate" />
-        </article>
-        <article class="v4-workflow__row">
-          <div>
-            <h3>Закройте короб</h3>
-            <p>Когда короб собран, закройте его в программе. Маркиро сохранит состав и напечатает этикетку SSCC.</p>
-          </div>
-          <div class="v4-label">
-            <ProductScreen src={label} alt="Этикетка SSCC готового короба" label="Открыть этикетку" kind="label"/>
-            <div>
-              <h3>Этикетка готового короба</h3>
-              <p>SSCC связывает короб с кодами продукции внутри.</p>
-            </div>
-          </div>
-        </article>
-        <article class="v4-workflow__row">
-          <div>
-            <h3>Соберите паллету в этой же смене</h3>
-            <p>Собирайте короба и паллеты в одной смене агрегации — на станции или ТСД.</p>
-          </div>
-          <a class="ax-link" href="#bez-oblaka">Подробнее о ТСД <Icon name="arrow-up-right" size={16}/>
-          </a>
-        </article>
+      <div class="demoSteps">
+        <a href="#station"><span>1</span> Короб на станции <Fragment set:html={icons.arrow} /></a>
+        <a href="#office"><span>2</span> Выпуск в офисе <Fragment set:html={icons.arrow} /></a>
+        <a href="#status"><span>3</span> Ответ ЧЗ <Fragment set:html={icons.arrow} /></a>
       </div>
-      <aside class="v4-equipment">
-        <div>
-          <h3>
-            <Icon name="monitor" size={22}/> Что нужно для начала</h3>
-          <p>Достаточно одного ПК с Windows 10/11 x64, сканера Data Matrix и принтера этикеток с ZPL или TSPL.</p>
-        </div>
-        <a class="ax-link" href="/rabochee-mesto-upakovki/">Требования к оборудованию <Icon name="arrow-up-right" size={16}/>
-        </a>
-      </aside>
-    </div>
-  </section>
-  <section class="v4-section v4-section--panel" id="tseny" aria-labelledby="pricing-title">
-    <div class="ax-container v4-stack v4-stack--wide">
-      <header>
-        <h2 id="pricing-title">Стоимость</h2>
-        <p class="ax-muted">Выберите тариф и попробуйте программу 14 дней со всеми функциями. Цены за год на одну площадку, без НДС.</p>
-      </header>
-      <PriceCards compact/>
-      <a class="ax-link" href="/stoimost/">Сравнить тарифы <Icon name="arrow-up-right" size={16}/>
-      </a>
-    </div>
-  </section>
-  <section class="v4-section" id="bez-oblaka" aria-labelledby="local-title">
-    <div class="ax-container v4-stack v4-stack--wide">
-      <header>
-        <h2 id="local-title">Работайте без интернета</h2>
-        <p class="ax-muted">Программа и база находятся на ПК производства. Для упаковки и агрегации интернет не нужен.</p>
-      </header>
-      <div class="v4-roles">
-        <article class="v4-stack">
-          <h3>Офис на ПК</h3>
-          <ProductScreen src={office} alt="Офис на ПК: смены, продукция и результаты работы" caption="Смены, продукция и результаты работы. Демонстрационные данные." label="Увеличить экран офиса" kind="office"/>
-        </article>
-        <article class="v4-handheld">
-          <div class="v4-handheld__copy v4-stack">
-            <h3>{facts.handheld.heading}</h3>
-            <p>{facts.handheld.description}</p>
-            <p class="ax-note">{facts.handheld.connection}</p>
-          </div>
-          <ProductScreen src={handheld} alt="ТСД: проверка кодов, сборка коробов и паллет" label="Посмотреть экран ТСД" kind="handheld"/>
-        </article>
+    </section>
+
+    <section class="qa inner" id="voprosy" aria-labelledby="faq">
+      <h2 id="faq">Вопросы о запуске</h2>
+      <div>
+        {
+          HOME_QUESTIONS.map((item) => (
+            <details id={item.id} data-faq-item>
+              <summary>
+                <h3>
+                  {item.question}
+                  <Fragment set:html={icons.plus} />
+                </h3>
+              </summary>
+              <p>{item.answer}</p>
+              {item.id === "faq-unf" && (
+                <>
+                  <p class="demoNote">
+                    Пример на тестовых данных. Три кода, два короба, один из них на палете.
+                    Используйте только в тестовой базе.
+                  </p>
+                  <a class="anchor" href="/Markiro-UNF-demo.csv" download="Markiro-UNF-demo.csv">
+                    Скачать пример CSV <Fragment set:html={icons.arrow} />
+                  </a>
+                </>
+              )}
+            </details>
+          ))
+        }
       </div>
-      <div class="v4-data-facts">
-        <article>
-          <h3>Локальная база</h3>
-          <p>База и результаты смен хранятся на вашем ПК.</p>
-        </article>
-        <article>
-          <h3>Резервные копии</h3>
-          <p>Копии базы хранятся на вашем оборудовании.</p>
-        </article>
-        <article>
-          <h3>Файлы для ГИС МТ и 1С</h3>
-          <p>Выгружайте результаты смены в TXT, CSV или XML.</p>
-        </article>
+    </section>
+    <section class="trial inner" id="start" aria-labelledby="trialTitle">
+      <h2 id="trialTitle">Соберите первый короб без сканера</h2>
+      <p>
+        Попробуйте Маркиро бесплатно 14 дней. На ПК с Windows 10 или 11 x64 нажимайте «Демо-код» и
+        посмотрите этикетку на экране.
+      </p>
+      <p>
+        Затем проверьте свою тару, сканер и принтер. Для проверки ЧЗ настройте обмен и проведите
+        смену на своём товаре.
+      </p>
+      <a class="cta" href="/skachat/" data-analytics="landing_download_click" data-placement="start"
+        ><Fragment set:html={icons.win} /> Скачать для Windows</a
+      >
+      <a class="anchor trialGuide" href="/instruktsii/"
+        >Инструкции оператора и офиса <Fragment set:html={icons.arrow} /></a
+      >
+    </section>
+    <section class="inner support" aria-labelledby="kto" id="demo">
+      <h2 id="kto">Владислав Богатырев</h2>
+      <p>
+        Я разрабатываю Маркиро и отвечаю на вопросы. Помогу проверить оборудование перед запуском.
+      </p>
+      <div>
+        <a href={`mailto:${SITE_CONTACTS.email}`}>{SITE_CONTACTS.email}</a>
+        <a href={SITE_CONTACTS.telegram.href}
+          >Telegram @{SITE_CONTACTS.telegram.handle} <Fragment set:html={icons.ext} /></a
+        >
+        {
+          phone && (
+            <a href={phone.href} data-analytics="landing_phone_click" data-placement="final">
+              {phone.display}
+            </a>
+          )
+        }
+        <a href="/legal/">Документы и реквизиты</a>
+        <button type="button" class="anchor" id="askFooter" aria-haspopup="dialog"
+          >Уточнить операцию для моего товара <Fragment set:html={icons.arrow} /></button
+        >
       </div>
-    </div>
-  </section>
-  <section class="v4-section v4-section--panel" id="start" aria-labelledby="trial-title">
-    <div class="ax-container v4-two">
-      <article class="v4-stack">
-        <h2 id="trial-title">Проверьте ваш рабочий сценарий</h2>
-        <p>Проверьте коды своего товара, напечатайте этикетку короба и выгрузите результаты смены.</p>
-        <a class="ax-btn ax-btn--accent" href="/skachat/" data-analytics="landing_download_click" data-placement="start">Попробовать 14 дней <Icon name="download" size={18}/>
-        </a>
-        <p class="ax-note">В пробный период доступны все функции. Оплачивать лицензию заранее не нужно.</p>
-      </article>
-      <article class="v4-stack" id="demo" aria-labelledby="support-title">
-        <span id="kto">
-        </span>
-        <h3 id="support-title">Владислав Богатырев</h3>
-        <p>Я разрабатываю Маркиро и отвечаю на вопросы. Помогу проверить оборудование перед запуском.</p>
-        <a class="ax-link" href={`mailto:${SITE_CONTACTS.email}`}>{SITE_CONTACTS.email}</a>
-        <a class="v4-material-link" href="/instruktsii/">
-          <strong>Инструкции оператора и офиса <Icon name="arrow-up-right" size={16}/>
-          </strong>
-          <span>Коды, короба, паллеты и выгрузки.</span>
-        </a>
-        <a class="v4-material-link" href="/legal/">
-          <strong>Документы и реквизиты <Icon name="arrow-up-right" size={16}/>
-          </strong>
-          <span>Условия покупки и данные для счёта.</span>
-        </a>
-        <a class="ax-link" href={SITE_CONTACTS.telegram.href}>Telegram @{SITE_CONTACTS.telegram.handle}</a>{phone && <a href={phone.href} data-analytics="landing_phone_click" data-placement="final">{phone.display}</a>}</article>
-    </div>
-  </section>
-  <section class="v4-section" id="voprosy" aria-labelledby="faq-title">
-    <div class="ax-container v4-stack v4-stack--wide">
-      <h2 id="faq-title">Вопросы перед запуском</h2>
-      <div class="v4-faq" data-faq>{V4_HOME_FAQ.map((entry,i)=>
-        <details data-faq-item open={i===0}>
-          <summary>
-            <h3>{entry.question}</h3>
-          </summary>
-          <p>{entry.answer}</p>
-        </details>)}</div>
-      <div class="ax-actions">
-        <a class="ax-btn ax-btn--accent" href="/skachat/" data-analytics="landing_download_click" data-placement="final">Попробовать 14 дней <Icon name="download" size={18}/>
-        </a>
-        <span class="ax-note">14 дней, без оплаты</span>
-      </div>
-    </div>
-  </section>
-  <ScreenGallery/>
+    </section>
+    <Dialogs />
+  </div>
+  <script>
+    import "../../scripts/production/demo";
+    import "../../scripts/production/calculator";
+  </script>
 </AutonomPage>
