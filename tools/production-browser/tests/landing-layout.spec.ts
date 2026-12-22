@@ -145,6 +145,41 @@ test("download never contains a third-party captcha", async ({ page }) => {
   await expect(page.locator("body")).not.toContainText("SmartCaptcha");
 });
 
+test.describe("mobile device preview", () => {
+  test.use({ viewport: { width: 412, height: 823 }, deviceScaleFactor: 1.75 });
+  test("serves a station screenshot close to the visible screen's pixel width", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    const preview = page.locator(".hero .pc .display img");
+    const sizes = await preview.evaluate(async (img: HTMLImageElement) => {
+      await img.decode();
+      const bitmap = await createImageBitmap(img);
+      const width = bitmap.width;
+      bitmap.close();
+      return { width, target: img.getBoundingClientRect().width * devicePixelRatio };
+    });
+    expect(sizes.width).toBeGreaterThanOrEqual(sizes.target * 0.9);
+    expect(sizes.width).toBeLessThanOrEqual(sizes.target * 1.15);
+  });
+});
+
+test("direct links choose the matching demo and unrelated anchors keep the current step", async ({
+  page,
+}) => {
+  await page.goto("/#packing");
+  const heading = page.locator("#officeHeading");
+  await expect(heading).toHaveText("Упаковка на станции");
+  await page.goto("/#work");
+  await expect(heading).toHaveText("Управляйте сменой из офиса");
+  await page.goto("/#office");
+  await expect(page.locator(".taskCopy")).toContainText("540 из 1 200");
+  await page.goto("/#prices");
+  await expect(page.locator(".taskCopy")).toContainText("540 из 1 200");
+  await page.goto("/#station");
+  await expect(heading).toHaveText("В коробе 11 из 12");
+});
+
 test("production demo goes from station to the matching document and back", async ({ page }) => {
   await page.goto("/");
   await page.locator("[data-consent-reject]").click();

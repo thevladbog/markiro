@@ -22,6 +22,11 @@ const handheld = device.startsWith("tsd");
 const sizes = handheld
   ? "(max-width: 700px) 25vw, 200px"
   : "(max-width: 700px) 74vw, (max-width: 1280px) 55vw, 680px";
+// The hero monitor takes 77% of the 92vw stage. Its screen fills 90% of the frame.
+const heroMonitor = hero && device === "monitor";
+const screenSizes = heroMonitor
+  ? "(max-width: 700px) min(64vw, 360px), (max-width: 960px) 57vw, min(45vw, 666px)"
+  : sizes;
 const widths = handheld ? [116, 224, 448] : [320, 580, 800, 1440];
 const loading = hero ? "eager" : "lazy";
 const label =
@@ -58,9 +63,9 @@ const label =
     <Image
       alt={alt}
       src={preview(img)}
-      widths={widths}
-      sizes={sizes}
-      quality={88}
+      widths={heroMonitor ? [320, 464, 580, 800, 1024, 1440] : widths}
+      sizes={screenSizes}
+      quality={heroMonitor ? 80 : 88}
       width={width}
       height={height}
       loading={loading}

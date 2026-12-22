@@ -1,4 +1,11 @@
-/** The template and controllers are bundled on the Russian home page only. */
+import dialogStyles from "../../styles/production-dialogs.css?inline";
+
+// Native dialogs start hidden. Bundle their styles with the deferred controller so
+// the first paint never waits for dialog CSS and the first click needs no request.
+const sheet = document.createElement("style");
+sheet.textContent = dialogStyles;
+document.head.append(sheet);
+
 export function $<T extends HTMLElement = HTMLElement>(
   selector: string,
   root: ParentNode = document,

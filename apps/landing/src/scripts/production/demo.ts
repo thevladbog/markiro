@@ -569,28 +569,34 @@ function navigateTo(hash: string, focus = false, trigger: HTMLElement | null = n
     el.scrollIntoView({ block: "start" });
     return;
   }
-  const destinations: Record<string, () => void> = {
-    "#packing": () => chooseTask(0, true),
-    "#station": () => chooseTask(0),
-    "#office": () => chooseTask(1),
-  };
-  const go = destinations[hash];
-  if (go || hash === "#chz" || hash === "#work") {
-    if (go) go();
-    else if (hash === "#chz") showDocument(2);
-    else chooseTask(1, true);
-    const target = $(hash === "#status" || hash === "#chz" ? ".exchange" : ".windows");
-    if (focus) {
-      target.tabIndex = -1;
-      target.focus({ preventScroll: true });
-    }
-    target.scrollIntoView({ block: "start" });
-  } else if (hash === "#offline" || hash === "#faq-unf") {
+  if (hash === "#offline" || hash === "#faq-unf") {
     const el = $<HTMLDetailsElement>(hash);
     el.open = true;
     if (focus) $("summary", el).focus({ preventScroll: true });
     el.scrollIntoView({ block: "center" });
+    return;
   }
+  switch (hash) {
+    case "#packing":
+    case "#station":
+      chooseTask(0, hash === "#packing");
+      break;
+    case "#work":
+    case "#office":
+      chooseTask(1, hash === "#work");
+      break;
+    case "#chz":
+      showDocument(2);
+      break;
+    default:
+      return;
+  }
+  const target = $(hash === "#chz" ? ".exchange" : ".windows");
+  if (focus) {
+    target.tabIndex = -1;
+    target.focus({ preventScroll: true });
+  }
+  target.scrollIntoView({ block: "start" });
 }
 document.addEventListener("click", (e) => {
   const a = e.target instanceof Element ? e.target.closest("a") : null;

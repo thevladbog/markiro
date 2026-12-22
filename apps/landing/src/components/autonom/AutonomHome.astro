@@ -16,8 +16,12 @@ interface Props {
   page: SeoPageDefinition;
 }
 const { page } = Astro.props;
-const scene = await getImage({ src: background, widths: [720, 1180, 1672] });
-const sceneSizes = "(max-width: 700px) 146vw, 100vw";
+const scene = await getImage({
+  src: background,
+  widths: [600, 840, 1040, 1300, 1672],
+  quality: 68,
+});
+const sceneSizes = "(max-width: 360px) 146vw, (max-width: 700px) 139vw, (max-width: 960px) 125vw, 100vw";
 const phone = readPublicSiteConfig({ PUBLIC_PHONE: import.meta.env.PUBLIC_PHONE }).phone;
 ---
 
