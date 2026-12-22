@@ -161,6 +161,11 @@ test.describe("mobile device preview", () => {
     });
     expect(sizes.width).toBeGreaterThanOrEqual(sizes.target * 0.9);
     expect(sizes.width).toBeLessThanOrEqual(sizes.target * 1.15);
+    const station = page.locator("#deskView .display img");
+    await station.scrollIntoViewIfNeeded();
+    await station.evaluate((img: HTMLImageElement) => img.decode());
+    const source = (img: HTMLImageElement) => img.currentSrc;
+    expect(await station.evaluate(source)).toBe(await preview.evaluate(source));
   });
 });
 

@@ -22,11 +22,13 @@ const handheld = device.startsWith("tsd");
 const sizes = handheld
   ? "(max-width: 700px) 25vw, 200px"
   : "(max-width: 700px) 74vw, (max-width: 1280px) 55vw, 680px";
-// The hero monitor takes 77% of the 92vw stage. Its screen fills 90% of the frame.
-const heroMonitor = hero && device === "monitor";
-const screenSizes = heroMonitor
+// Both station previews can reuse the same bitmap. Lazy images use their actual
+// layout width. The hero monitor screen fills 90% of 77% of the 92vw stage.
+const station = img === "cider";
+const heroSizes = station
   ? "(max-width: 700px) min(64vw, 360px), (max-width: 960px) 57vw, min(45vw, 666px)"
   : sizes;
+const screenSizes = hero ? heroSizes : `auto, ${sizes}`;
 const widths = handheld ? [116, 224, 448] : [320, 580, 800, 1440];
 const loading = hero ? "eager" : "lazy";
 const label =
@@ -57,18 +59,20 @@ const label =
     width={w}
     height={h}
     loading={loading}
+    fetchpriority="low"
     decoding="async"
   />
   <span class="display" style={style}>
     <Image
       alt={alt}
       src={preview(img)}
-      widths={heroMonitor ? [320, 464, 580, 800, 1024, 1440] : widths}
+      widths={station ? [320, 464, 580, 800, 1024, 1440] : widths}
       sizes={screenSizes}
-      quality={heroMonitor ? 80 : 88}
+      quality={station ? 80 : 88}
       width={width}
       height={height}
       loading={loading}
+      fetchpriority="low"
       decoding="async"
     />
   </span>

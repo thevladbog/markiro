@@ -2376,6 +2376,9 @@ describe("standalone pages: home, /skachat/, /stoimost/", () => {
     expect(preload?.getAttribute("imagesrcset")).toBe(scene?.getAttribute("srcset"));
     expect(preload?.getAttribute("imagesizes")).toBe(scene?.getAttribute("sizes"));
     expect(home?.querySelector('link[rel="preload"]')).toBe(preload);
+    for (const font of home?.querySelectorAll('link[rel="preload"][as="font"]') ?? []) {
+      expect(font.getAttribute("media")).toBe("(min-width: 701px)");
+    }
     for (const route of ["/en/", "/stoimost/", "/skachat/"]) {
       expect(documents.get(route)?.querySelector('link[imagesrcset*="scene."]')).toBeNull();
     }
@@ -2393,6 +2396,11 @@ describe("standalone pages: home, /skachat/, /stoimost/", () => {
       const primary = eager.filter((img) => img.getAttribute("fetchpriority") === "high");
       expect(primary).toHaveLength(1);
       expect(Number(primary[0]?.getAttribute("width")), route).toBeGreaterThan(0);
+      if (route === "/") {
+        for (const image of eager.filter((img) => img !== primary[0])) {
+          expect(image.getAttribute("fetchpriority")).toBe("low");
+        }
+      }
       for (const image of images) {
         expect(image.hasAttribute("alt"), route).toBe(true);
         if (route === "/") {
