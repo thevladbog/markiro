@@ -1,6 +1,7 @@
 ---
 import { PRICING_PATH } from "../../content/autonom";
 import { operatorRequisites, SITE_CONTACTS } from "../../content/contacts";
+import SoftwareRegistration from "../SoftwareRegistration.astro";
 import BrandMark from "../BrandMark.astro";
 
 interface Props {
@@ -57,7 +58,10 @@ const copy = COPY[locale];
       </div>
     )}
     <div class="ax-footer__bottom">
-      <p class="ax-footer__requisites">© 2026 {copy.brand} · {operatorRequisites(locale)}</p>
+      <div class="ax-footer__requisites">
+        <span>© 2026 {copy.brand} · {operatorRequisites(locale)}</span>
+        <SoftwareRegistration locale={locale} />
+      </div>
       <div class="ax-footer__extra">
         <a href={`mailto:${SITE_CONTACTS.email}`}>{SITE_CONTACTS.email}</a>
         {locale === "ru" ? (

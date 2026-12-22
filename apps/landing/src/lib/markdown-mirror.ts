@@ -17,6 +17,7 @@ const SKIPPED_TAGS = new Set([
   "SVG",
   "BUTTON",
   "FORM",
+  "DIALOG",
   "NOSCRIPT",
 ]);
 
@@ -28,7 +29,8 @@ interface MirrorDocument {
 
 function isSkipped(element: Element): boolean {
   return (
-    SKIPPED_TAGS.has(element.tagName) ||
+    (SKIPPED_TAGS.has(element.tagName) &&
+      !(element.tagName === "BUTTON" && element.hasAttribute("data-mirror-content"))) ||
     element.getAttribute("aria-hidden") === "true" ||
     element.hasAttribute("hidden")
   );
@@ -201,7 +203,7 @@ function walk(element: Element, blocks: string[], baseUrl: string): void {
       if (rows.length > 0) blocks.push(lines.filter((line) => line.length > 0).join("\n"));
       continue;
     }
-    if (tag === "A") {
+    if (tag === "A" || tag === "BUTTON") {
       const text = collapse(inline(child, baseUrl));
       if (text.length > 0) blocks.push(text);
       continue;

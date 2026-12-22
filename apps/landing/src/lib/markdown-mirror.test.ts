@@ -42,6 +42,23 @@ async function fixture(files: Record<string, string>): Promise<string> {
 }
 
 describe("markdown mirrors", () => {
+  it("keeps the descriptions in option buttons without exposing dialog controls", () => {
+    const html = page({
+      route: "/",
+      title: "Тарифы",
+      description: "Обмен с ЧЗ",
+      body:
+        "<button data-mirror-content><strong>Статус</strong><span>Принято</span></button>" +
+        "<ul><li><button data-mirror-content>Обмен за 18 000 ₽</button></li></ul>" +
+        "<button>Выбрать</button><dialog><p>Настройки</p></dialog>",
+    });
+    const markdown = htmlToMarkdown(html, "https://markiro.app/");
+    expect(markdown).toContain("Статус Принято");
+    expect(markdown).toContain("- Обмен за 18 000 ₽");
+    expect(markdown).not.toContain("Выбрать");
+    expect(markdown).not.toContain("Настройки");
+  });
+
   it("maps canonical routes to sibling markdown files", () => {
     expect(mirrorPathFor("/")).toBe("/index.md");
     expect(mirrorPathFor("/faq/")).toBe("/faq.md");

@@ -527,7 +527,13 @@ input:focus-visible {
   text-underline-offset: 0.2em;
 }
 
+.landing-footer__requisites > p {
+  margin: 0;
+}
+
 .landing-footer__requisites {
+  display: grid;
+  gap: var(--sp-2);
   max-width: 22rem;
   margin: 0;
   color: var(--fg-3);

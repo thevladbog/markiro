@@ -49,6 +49,14 @@ describe("landing footer contacts", () => {
     );
   });
 
+  it("identifies the registered program and separates the number from the registration date", async () => {
+    const document = await render("ru", null);
+    const record = document.querySelector("footer .software-registration");
+    expect(record?.textContent?.replace(/\s+/gu, " ").trim()).toBe(
+      "Markiro · Реестр программ для ЭВМ Роспатента · № 2026693650 от 29.10.2026",
+    );
+  });
+
   it("omits the phone link when no public phone is configured", async () => {
     const document = await render("ru", null);
     const contacts = document.querySelector("[data-footer-contacts]");

@@ -20,6 +20,7 @@ const v4 = ["/", "/en/", "/skachat/", "/stoimost/"].includes(metadata.path);
 ---
 
 <BaseLayout metadata={metadata} graph={graph} theme="auto">
+  <slot name="preload" slot="preload" />
   <div class:list={["ax-page", { "v4": v4 }]}>
     <SiteHeader path={metadata.path} phone={phone} locale={metadata.locale} />
     <main id="main" class="ax-main">

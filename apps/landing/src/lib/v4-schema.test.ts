@@ -28,7 +28,8 @@ describe("V4 public product graph", () => {
       );
       expect(handheld).toMatchObject({
         operatingSystem: "Android 9+",
-        description: "Проверка кодов, сборка коробов и паллет, печать этикеток — как на станции.",
+        description:
+          "На ТСД можно открыть и завершить смену, проверять коды, собирать короба и палеты, печатать этикетки.",
         softwareRequirements: { "@id": "https://markiro.app/#software" },
       });
       const target = (page?.mainEntity as { "@id": string } | undefined)?.["@id"];
@@ -93,7 +94,7 @@ describe("V4 public product graph", () => {
       ).not.toHaveProperty("offers");
     }
   });
-  it("uses the final manual-packing headline", () => {
-    expect(findSeoPage("/").heading).toBe("Программа для агрегации кодов маркировки");
+  it("uses the shared production headline", () => {
+    expect(findSeoPage("/").heading).toBe("Маркировка на производстве");
   });
 });

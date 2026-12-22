@@ -1,0 +1,79 @@
+---
+import { Image } from "astro:assets";
+import type { ImageMetadata } from "astro";
+import { geometry, type DemoScreen } from "./screens";
+interface Props {
+  item: DemoScreen;
+  hero?: boolean;
+}
+const { item, hero = false } = Astro.props;
+const { device, img, alt, title } = item;
+const { w, h, width, height, style } = geometry(device);
+const previews = import.meta.glob<{ default: ImageMetadata }>("../../../assets/production/*.webp", {
+  eager: true,
+});
+function preview(name: string) {
+  const image = previews["../../../assets/production/" + name + ".webp"];
+  if (!image) throw new Error("Missing device preview " + name);
+  return image.default;
+}
+// Use small previews on the page. Zoom and crop always load the full resolution.
+const handheld = device.startsWith("tsd");
+const sizes = handheld
+  ? "(max-width: 700px) 25vw, 200px"
+  : "(max-width: 700px) 74vw, (max-width: 1280px) 55vw, 680px";
+// Both station previews can reuse the same bitmap. Lazy images use their actual
+// layout width. The hero monitor screen fills 90% of 77% of the 92vw stage.
+const station = img === "cider";
+const heroSizes = station
+  ? "(max-width: 700px) min(64vw, 360px), (max-width: 960px) 57vw, min(45vw, 666px)"
+  : sizes;
+const screenSizes = hero ? heroSizes : `auto, ${sizes}`;
+const widths = handheld ? [116, 224, 448] : [320, 580, 800, 1440];
+const loading = hero ? "eager" : "lazy";
+const label =
+  img === "cider"
+    ? "экран ПК"
+    : img === "tsd-work-dark"
+      ? "экран ТСД"
+      : img === "office"
+        ? "экран офиса"
+        : title;
+---
+
+<button
+  type="button"
+  class:list={["device", device, { cider: img === "cider" }]}
+  aria-label={`Увеличить ${label}`}
+  aria-description={alt}
+  aria-haspopup="dialog"
+  data-screen={img}
+>
+  <Image
+    class="case"
+    alt=""
+    src={preview(device)}
+    widths={widths}
+    sizes={sizes}
+    quality={80}
+    width={w}
+    height={h}
+    loading={loading}
+    fetchpriority="low"
+    decoding="async"
+  />
+  <span class="display" style={style}>
+    <Image
+      alt={alt}
+      src={preview(img)}
+      widths={station ? [320, 464, 580, 800, 1024, 1440] : widths}
+      sizes={screenSizes}
+      quality={station ? 80 : 88}
+      width={width}
+      height={height}
+      loading={loading}
+      fetchpriority="low"
+      decoding="async"
+    />
+  </span>
+</button>

@@ -1,11 +1,13 @@
 import { readFileSync } from "node:fs";
+import path from "node:path";
 
 export interface ImageDimensions {
   width: number;
   height: number;
 }
 
-const PUBLIC_ROOT = new URL("../../public/", import.meta.url);
+// Astro bundles this module into the build output, outside the source directory.
+const PUBLIC_ROOT = path.resolve(process.cwd(), "public");
 const SOF_MARKERS = new Set([
   0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf,
 ]);
@@ -59,9 +61,7 @@ export function socialImageDimensions(publicPath: string): ImageDimensions | nul
   let dimensions: ImageDimensions | null = null;
   if (/\.jpe?g$/i.test(publicPath)) {
     try {
-      dimensions = readJpegDimensions(
-        readFileSync(new URL(publicPath.replace(/^\//, ""), PUBLIC_ROOT)),
-      );
+      dimensions = readJpegDimensions(readFileSync(path.join(PUBLIC_ROOT, publicPath)));
     } catch {
       dimensions = null;
     }

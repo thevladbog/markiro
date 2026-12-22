@@ -37,7 +37,7 @@ const grid = TARIFFS.filter(t => t.pricePerYear !== null).map(t => ({ ...t, ...(
       <p>
         <span class="ax-plan__price--words">
           <span>{en ? "On request" : "По запросу"}</span>
-        </span> · {en ? "Pricing and launch terms agreed individually." : "Цену и условия запуска согласуем отдельно."}</p>
+        </span> · {en ? "Pricing and launch terms agreed individually." : "Прямой обмен с ЧЗ включён. Цену и условия запуска согласуем отдельно."}</p>
     </div>
     <a class="ax-link" href={en ? CALL_HREF_EN : CALL_HREF}>{en ? "Discuss your requirements" : "Обсудить условия"} <Icon name="arrow-up-right" size={16}/>
     </a>

@@ -31,7 +31,7 @@ export const TRIAL_FACTS_EN = [
 
 export const HOME_COPY_EN = {
   hero: {
-    badge: "Markiro Autonom · for Windows",
+    badge: "Markiro · for Windows",
     titleLight: ["Serialization", "and aggregation."],
     titleStrong: "All on your PC.",
     lead: "A station on the line checks every code before it goes into a case and builds cases and pallets with SSCC. The software, the database and the backups run on your own computers: a shift needs no internet.",

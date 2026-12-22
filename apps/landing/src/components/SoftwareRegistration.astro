@@ -1,0 +1,28 @@
+---
+import type { Locale } from "../content/pages";
+
+interface Props {
+  locale: Locale;
+}
+
+const ru = Astro.props.locale === "ru";
+const number = "2026693650";
+---
+
+<p class="software-registration">
+  <span translate="no">Markiro</span> · {
+    ru ? "Реестр программ для ЭВМ Роспатента" : "Rospatent Register of Computer Programs"
+  } · <span>{ru ? "№" : "No."}&nbsp;{number}</span>{" "}
+  <time datetime="2026-10-29">{ru ? "от 29.10.2026" : "dated 29 October 2026"}</time>
+</p>
+
+<style>
+  .software-registration {
+    margin: 0;
+    line-height: 1.5;
+    text-wrap: pretty;
+  }
+  .software-registration time {
+    white-space: nowrap;
+  }
+</style>

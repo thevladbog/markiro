@@ -1,6 +1,6 @@
-import { PRODUCT_FACTS, V4_HOME_FAQ } from "../content/product-facts";
+import { PRODUCT_FACTS, HOME_QUESTIONS } from "../content/product-facts";
 import { PRODUCT_FACTS_EN, V4_HOME_FAQ_EN } from "../content/product-facts-en";
-import { TARIFFS } from "../content/pricing";
+import { EXTRAS, TARIFFS } from "../content/pricing";
 import { TARIFFS_EN } from "../content/autonom-en";
 import type { PageGraph, PageMetadata } from "./seo";
 
@@ -20,13 +20,22 @@ export function buildV4ProductGraph(page: PageMetadata, shared: PageGraph["@grap
   const pricing = page.path === "/stoimost/";
   const home = page.path === "/" || page.path === "/en/";
   const pageUrl = `${origin}${page.path}`;
+  const startExchange = {
+    addOn: {
+      "@type": "Offer",
+      name: "Прямой обмен с «Честным знаком» на год",
+      price: EXTRAS.exchange,
+      priceCurrency: "RUB",
+      url: origin + "/stoimost/#exchange",
+    },
+  };
   const graph: PageGraph["@graph"] = [
     ...shared,
     {
       "@type": "WebPage",
       "@id": `${pageUrl}#webpage`,
       url: pageUrl,
-      name: home ? copy.heading : pricing ? "Тарифы Маркиро" : "Маркиро Автоном для Windows",
+      name: home ? copy.heading : pricing ? "Тарифы Маркиро" : "Маркиро для Windows",
       description: page.description,
       inLanguage: page.locale,
       isPartOf: ref(`${origin}/#website`),
@@ -41,9 +50,10 @@ export function buildV4ProductGraph(page: PageMetadata, shared: PageGraph["@grap
       alternateName: en ? ["Маркиро Автоном", "Markiro"] : ["Markiro Autonom", "Markiro"],
       url: `${origin}${homePath}`,
       installUrl: `${origin}/skachat/`,
+      ...(!en && (home || pricing) ? { image: new URL(page.socialImage, origin).href } : {}),
       description: en
         ? PRODUCT_FACTS_EN.softwareDescription
-        : "Программа для агрегации кодов маркировки на Windows. Офис управляет сменами и продукцией; станция выполняет упаковку и агрегацию. Главный ПК, офис и станция — роли одного установщика. Пробный период 14 дней со всеми функциями, без оплаты.",
+        : "Программа для маркировки и агрегации на Windows. Смену можно вести на станции, на подключённом ТСД или вместе. Офис управляет выпуском и обменом с «Честным знаком». Пробный период 14 дней со всеми функциями.",
       // Home pages show these annual site licences. A trial is not a free software price.
       ...(home
         ? {
@@ -56,6 +66,7 @@ export function buildV4ProductGraph(page: PageMetadata, shared: PageGraph["@grap
               price: tariff.pricePerYear,
               priceCurrency: "RUB",
               seller: ref(`${origin}/#organization`),
+              ...(!en && tariff.code === "start" ? startExchange : {}),
               description: en
                 ? "Annual licence for one production site. Prices exclude VAT."
                 : "Годовая лицензия на одну площадку. Цены без НДС.",
@@ -72,6 +83,12 @@ export function buildV4ProductGraph(page: PageMetadata, shared: PageGraph["@grap
         url: `${origin}${en ? "/en/instructions/" : "/instruktsii/"}`,
       },
       featureList: [
+        ...(en
+          ? []
+          : [
+              "Прямой обмен с «Честным знаком» для поддерживаемых товарных групп при подключённой интеграции",
+              "Выгрузка состава коробов и палет в CSV для 1С:УНФ",
+            ]),
         copy.office,
         copy.station,
         en
@@ -121,7 +138,8 @@ export function buildV4ProductGraph(page: PageMetadata, shared: PageGraph["@grap
         "@type": "Offer",
         "@id": `${pageUrl}#offer-${t.code}`,
         name: `Тариф «${t.name}»`,
-        description: `Годовая лицензия на одну площадку. ${t.features.join("; ")}. ${facts.seats} Цены без НДС.`,
+        ...(t.code === "start" ? startExchange : {}),
+        description: `Годовая лицензия на одну площадку. ${t.code === "line" ? "Два рабочих места — станция и ТСД. " : ""}${t.features.join("; ")}. ${facts.seats} Цены без НДС.`,
         url: `${pageUrl}#plan-${t.code}`,
         price: t.pricePerYear,
         priceCurrency: "RUB",
@@ -142,7 +160,7 @@ export function buildV4ProductGraph(page: PageMetadata, shared: PageGraph["@grap
     graph.push({
       "@type": "FAQPage",
       "@id": faqId,
-      mainEntity: (en ? V4_HOME_FAQ_EN : V4_HOME_FAQ).map((f) => ({
+      mainEntity: (en ? V4_HOME_FAQ_EN : HOME_QUESTIONS).map((f) => ({
         "@type": "Question",
         name: f.question,
         acceptedAnswer: { "@type": "Answer", text: f.answer },

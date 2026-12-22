@@ -3,6 +3,7 @@ import { operatorRequisites, SITE_CONTACTS } from "../content/contacts";
 import { getUiCopy } from "../content/ui";
 import type { PageMetadata } from "../lib/seo";
 import { readPublicSiteConfig, type PublicPhone } from "../lib/site-config";
+import SoftwareRegistration from "./SoftwareRegistration.astro";
 import BrandMark from "./BrandMark.astro";
 
 interface Props {
@@ -93,7 +94,10 @@ const consentSettingsLabel = page.locale === "ru" ? "Настройки cookies"
         <a href={`mailto:${SITE_CONTACTS.email}`}>{SITE_CONTACTS.email}</a>
         <a href={SITE_CONTACTS.telegram.href}>Telegram @{SITE_CONTACTS.telegram.handle}</a>
       </address>
-      <p class="landing-footer__requisites" data-footer-requisites>{operatorRequisites(page.locale)}</p>
+      <div class="landing-footer__requisites">
+        <p data-footer-requisites>{operatorRequisites(page.locale)}</p>
+        <SoftwareRegistration locale={page.locale} />
+      </div>
       <span data-footer-year>© 2026</span>
     </div>
     {columns.map((column) => (
