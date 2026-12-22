@@ -57,7 +57,8 @@
 
   #main :is(.seo-hero, .article-hero, .legal-hero, .v4-pricing-intro, .v4-download) h1 {
     margin: 0;
-    font: 600 clamp(2.125rem, 4.3vw, 4.25rem)/1.09 var(--font-ui);
+    font: 600 clamp(2.5rem, 4.3vw, 4.25rem)/1.09 var(--font-ui);
+    overflow-wrap: anywhere;
     letter-spacing: -0.04em;
     text-wrap: balance;
     max-width: 28ch;
@@ -66,7 +67,6 @@
 
   #main .article-hero h1 {
     font-size: clamp(2.625rem, 3.7vw, 3.6rem);
-    overflow-wrap: anywhere;
   }
 
   #main .article-hero__layout {
