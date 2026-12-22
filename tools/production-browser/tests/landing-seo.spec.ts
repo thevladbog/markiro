@@ -579,6 +579,13 @@ for (const [route, counterpart, registry] of [
     if (await menuTrigger.isVisible()) await menuTrigger.click();
 
     await expect(page.locator(`header .language-switch a[href="${counterpart}"]`)).toBeVisible();
+    if (await menuTrigger.isVisible()) {
+      // The shared mobile menu covers the page until dismissed.
+      await expect(page.locator("[data-menu]")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(menuTrigger).toBeFocused();
+      await expect(page.locator("[data-menu]")).toBeHidden();
+    }
     await expect(page.locator(`a.legal-backlink[href="${registry}"]`)).toBeVisible();
     const tocLinks = page.locator(".legal-toc a");
     const anchors = await tocLinks.evaluateAll((links) =>

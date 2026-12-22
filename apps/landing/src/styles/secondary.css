@@ -65,7 +65,8 @@
   }
 
   #main .article-hero h1 {
-    font-size: clamp(2.125rem, 3.7vw, 3.6rem);
+    font-size: clamp(2.625rem, 3.7vw, 3.6rem);
+    overflow-wrap: anywhere;
   }
 
   #main .article-hero__layout {
