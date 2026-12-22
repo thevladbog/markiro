@@ -8,7 +8,7 @@
  */
 
 import type { FaqEntry } from "./pages";
-import type { TariffCode } from "./pricing";
+import { EXTRAS, formatRoubles, type Tariff, type TariffCode } from "./pricing";
 
 export const RU_PAGES_NOTE = "The download and pricing pages are in Russian.";
 
@@ -205,42 +205,61 @@ export const HOME_COPY_EN = {
 
 /** The English names and terms of the four plans; prices come from `pricing.ts`. */
 export const TARIFFS_EN: Readonly<
-  Record<
-    TariffCode,
-    { readonly name: string; readonly audience: string; readonly features: readonly string[] }
-  >
+  Record<TariffCode, Pick<Tariff, "name" | "audience" | "features" | "action" | "offer">>
 > = {
   start: {
     name: "Start",
-    audience: "one line, one computer",
-    features: ["1 line", "1 workstation", "2 office users", "reply within 2 working days"],
+    audience: "One PC or one handheld",
+    action: "Choose Start",
+    offer: "One PC station or one handheld. Two office users.",
+    features: [
+      "1 line",
+      "1 workstation",
+      "2 office users",
+      `Chestny ZNAK · ${formatRoubles(EXTRAS.exchange)} RUB per year`,
+      "Support within two working days",
+    ],
   },
   line: {
     name: "Line",
-    audience: "packing station + mobile handheld",
+    audience: "A station and a handheld",
+    action: "Choose Line",
+    offer: "One PC station and one handheld on a single line. Up to three office users.",
     features: [
       "1 line",
-      "2 workstations: a station and a handheld",
+      "2 workstations",
       "3 office users",
-      "reply the same working day",
-      "extra workstations and lines on request",
+      "Chestny ZNAK included",
+      "Same working day support",
     ],
   },
   workshop: {
     name: "Workshop",
-    audience: "up to three lines",
+    audience: "Up to 4 lines with add-on",
+    action: "Choose Workshop",
+    offer:
+      "Up to three lines, five workstations and ten office users. Includes your logo on labels and forms.",
     features: [
-      "3 lines",
+      "Up to 3 lines",
       "5 workstations",
       "10 office users",
-      "your logo on labels and forms",
-      "reply the same working day",
+      "Chestny ZNAK included",
+      "Same working day support",
     ],
   },
   plant: {
     name: "Plant",
-    audience: "four lines or more",
-    features: ["lines and workstations by contract", "on-site launch", "support terms by contract"],
+    audience: "Custom terms",
+    action: "Discuss terms",
+    offer:
+      "Tell us how many lines, stations, handhelds and office users you need. We will discuss setup and support for your site.",
+    features: [
+      "4 or more lines",
+      "Custom workstations",
+      "Custom office access",
+      "Chestny ZNAK included",
+      "Support terms by agreement",
+    ],
   },
 };
 

@@ -1,20 +1,17 @@
 import { $, all, dismiss, openDialog, dialogState } from "./dialogs";
 import {
   asset,
-  cider,
-  shift,
-  tasks,
-  workplaces,
   geometry,
   focus,
-  steps,
-  proofs,
-  office,
-  exchange,
+  demoContent,
   type DemoScreen,
 } from "../../components/autonom/production/screens";
+import { translate } from "../../content/home-locale";
 import { icons } from "../../components/autonom/production/icons";
 
+const locale = document.documentElement.lang === "en" ? "en" : "ru";
+const t = translate(locale);
+const { steps, tasks, workplaces, shift, exchange, proofs, cider, office } = demoContent(locale);
 const zoomLimit: Record<string, number> = {
   "chz-documents": 4.56,
   closed: 2.86,
@@ -47,7 +44,10 @@ function stationView(index: number) {
   cut.className = "detailCrop";
   cut.setAttribute(
     "aria-label",
-    (index === 1 ? "Открытый короб" : "Последний скан принят") + ". Показать весь экран",
+    (index === 1
+      ? t("Открытый короб", "Open case")
+      : t("Последний скан принят", "Last scan accepted")) +
+      t(". Показать весь экран", ". View full screen"),
   );
   const img = document.createElement("img");
   img.alt = "";
@@ -83,8 +83,10 @@ function handheldPart(index: number) {
   cut.className = "detailCrop";
   cut.setAttribute(
     "aria-label",
-    (index === 1 ? "Короб. 11 из 16 бутылок." : "Журнал сканирований. Один дубль.") +
-      " Показать весь экран",
+    (index === 1
+      ? t("Короб. 11 из 16 бутылок.", "Case. 11 of 16 bottles.")
+      : t("Журнал сканирований. Один дубль.", "Scan log. One duplicate.")) +
+      t(" Показать весь экран", " View full screen"),
   );
   const img = document.createElement("img");
   img.alt = "";
@@ -123,16 +125,20 @@ $("#fromTsd").onclick = () => {
 function openViewer(item: DemoScreen) {
   const { device: key, img, title, alt } = item,
     station = key === "monitor";
-  $("#caption").textContent = img === "chz-documents" ? "Ответ ЧЗ по документу" : title;
+  $("#caption").textContent =
+    img === "chz-documents" ? t("Ответ ЧЗ по документу", "Chestny ZNAK response") : title;
   $("#record").hidden = $("#viewerCost").hidden = img !== "chz-documents";
   $("#viewer p").textContent =
     img === "chz-documents"
       ? (origin?.matches('a[href="#status"]') && !(officeOverview && origin.matches(".demoNext"))
-          ? "Демосмена · 3 из 3"
-          : "Демоданные") + " · NOV01-001"
+          ? t("Демосмена · 3 из 3", "Demo shift · 3 of 3")
+          : t("Демоданные", "Demo data")) + " · NOV01-001"
       : img === "production-document"
-        ? "Тестовый контур. " + alt
-        : alt + (img.endsWith("-demo") ? " Модель на демоданных." : " Демонстрационные данные.");
+        ? t("Тестовый контур. ", "Test environment. ") + alt
+        : alt +
+          (img.endsWith("-demo")
+            ? t(" Модель на демоданных.", " Example with demo data.")
+            : t(" Демонстрационные данные.", " Demo data."));
   viewer.classList.toggle("compareHandheld", img === shift.img);
   current = { key, img, item };
   scale.hidden = station || key.startsWith("tsd");
@@ -149,7 +155,8 @@ function openViewer(item: DemoScreen) {
   if (station) stationView(0);
   else if (hand) handheldPart(0);
   else if (img === "chz-documents") evidence(origin?.matches('a[href="#status"]') ? 2 : 0);
-  else if (!scale.hidden) resizeView(true);
+  else if (key.startsWith("tsd")) fitTerminal();
+  else if (!scale.hidden) resizeView(false);
 }
 function fitTerminal() {
   const frame = $(".device", panel),
@@ -163,7 +170,7 @@ function evidence(i: number) {
   all("#proof button").forEach((el, j) => el.setAttribute("aria-pressed", String(i === j)));
   current = { key: item.device, img: item.img, item };
   panel.replaceChildren(device(item, true));
-  resizeView(true);
+  resizeView(false);
 }
 proofs.forEach(({ tab }, i) => {
   const b = document.createElement("button");
@@ -190,11 +197,13 @@ function resizeView(detail: boolean) {
           Math.min(panel.clientWidth * 1.35, 1900),
         )
       : fit) + "px";
-  scale.textContent = detail ? "Весь экран" : "Крупнее";
+  scale.textContent = detail ? t("Весь экран", "Full screen") : t("Крупнее", "Zoom in");
   frame.setAttribute("aria-pressed", String(detail));
   frame.setAttribute(
     "aria-label",
-    detail ? "Уменьшить снимок до размера окна" : "Увеличить снимок устройства",
+    detail
+      ? t("Уменьшить снимок до размера окна", "Fit screenshot to window")
+      : t("Увеличить снимок устройства", "Enlarge device screenshot"),
   );
   const area = panel.getBoundingClientRect(),
     display = $(".display", frame).getBoundingClientRect();
@@ -208,6 +217,7 @@ window.addEventListener("resize", () => {
   if (!viewer.open) return;
   if (!parts.hidden) stationView(current.part ?? 0);
   else if (current.img === shift.img) handheldPart(current.part || 0);
+  else if (current.key.startsWith("tsd")) fitTerminal();
   else if (!scale.hidden) resizeView($(".device", panel).classList.contains("zoomed"));
 });
 function bindScreen(button: HTMLElement, item: DemoScreen) {
@@ -226,7 +236,7 @@ function device(item: DemoScreen, zoom = false) {
   if (zoom && !key.startsWith("tsd")) {
     d.tabIndex = 0;
     d.setAttribute("role", "button");
-    d.setAttribute("aria-label", "Изменить масштаб");
+    d.setAttribute("aria-label", t("Изменить масштаб", "Change zoom"));
     d.setAttribute("aria-pressed", "false");
     d.onclick = () => {
       if (key === "monitor") {
@@ -242,7 +252,7 @@ function device(item: DemoScreen, zoom = false) {
     };
   }
   if (!zoom) {
-    d.setAttribute("aria-label", "Увеличить " + title);
+    d.setAttribute("aria-label", t("Увеличить ", "Enlarge ") + title);
     d.setAttribute("aria-description", alt);
     d.setAttribute("aria-haspopup", "dialog");
     bindScreen(d, item);
@@ -292,7 +302,7 @@ function tsd(i: number) {
   return {
     device: i === 2 ? "tsd-long" : "tsd",
     img: step.id,
-    title: "ТСД · " + step.title,
+    title: t("ТСД · ", "Handheld · ") + step.title,
     alt: step.alt,
   };
 }
@@ -313,7 +323,7 @@ function setWorkplace(key?: string) {
   $("#tally").textContent = item.total;
   if (key === "together") {
     const plan = document.createElement("span");
-    plan.textContent = " из 6 000";
+    plan.textContent = t(" из 6 000", " of 6,000");
     $("#tally").append(plan);
   }
   $("#tallyNote").textContent = item.info;
@@ -348,7 +358,9 @@ function focusInstruction(el: HTMLElement, end = el) {
 function chooseStep(i: number, move = false) {
   const error = i === 1;
   depot.classList.toggle("scanning", error);
-  scanNote.textContent = error ? "Демопалета · 1 из 3" : "Примеры на разных палетах";
+  scanNote.textContent = error
+    ? t("Демопалета · 1 из 3", "Demo pallet · 1 of 3")
+    : t("Примеры на разных палетах", "Examples from different pallets");
   $("#fixScan").hidden = !error;
   for (const id of ["correctResult", "printDemo", "printResult", "resetDemo"])
     $("#" + id).hidden = true;
@@ -372,21 +384,41 @@ steps.forEach(({ title, body }, i) => {
 
 all(".step")[1]?.insertAdjacentHTML(
   "afterend",
-  '<button class="anchor" id="fixScan">Показать верный скан ' +
+  "<button class='anchor' id='fixScan'>" +
+    t("Показать верный скан ", "Show the correct scan ") +
     icons.arrow +
     "</button>" +
-    '<div class="state" id="correctResult" tabindex="-1" role="status" hidden><strong>Короб …54 принят</strong>Теперь на палете 3 короба из 84. Короба …78 и …61 остались в списке.</div>' +
-    '<button class="anchor" id="printDemo" hidden>Закрыть палету и напечатать ' +
+    "<div class='state' id='correctResult' tabindex='-1' role='status' hidden><strong>" +
+    t("Короб …54 принят", "Case …54 accepted") +
+    "</strong>" +
+    t(
+      "Теперь на палете 3 короба из 84. Короба …78 и …61 остались в списке.",
+      "The pallet now has 3 of 84 cases. Cases …78 and …61 are still listed.",
+    ) +
+    "</div>" +
+    "<button class='anchor' id='printDemo' hidden>" +
+    t("Закрыть палету и напечатать ", "Close pallet and print ") +
     icons.arrow +
     "</button>" +
-    '<div class="state" id="printResult" tabindex="-1" role="status" hidden><strong>Этикетка напечатана</strong>Палета закрыта досрочно. В ней 3 короба — …78, …61 и …54.</div>' +
-    '<button class="anchor" id="resetDemo" hidden>Повторить пример ' +
+    "<div class='state' id='printResult' tabindex='-1' role='status' hidden><strong>" +
+    t("Этикетка напечатана", "Label printed") +
+    "</strong>" +
+    t(
+      "Палета закрыта досрочно. В ней 3 короба — …78, …61 и …54.",
+      "Pallet closed early with three cases, …78, …61 and …54.",
+    ) +
+    "</div>" +
+    "<button class='anchor' id='resetDemo' hidden>" +
+    t("Повторить пример ", "Try again ") +
     icons.arrow +
     "</button>",
 );
 depot.insertAdjacentHTML(
   "beforeend",
-  '<button class="anchor" id="otherPallets">Другие примеры на ТСД ' + icons.arrow + "</button>",
+  "<button class='anchor' id='otherPallets'>" +
+    t("Другие примеры на ТСД ", "More handheld examples ") +
+    icons.arrow +
+    "</button>",
 );
 $("#otherPallets").onclick = () => chooseStep(0, true);
 function showScanResult(print: boolean) {
@@ -395,7 +427,8 @@ function showScanResult(print: boolean) {
     el.setAttribute("aria-pressed", "false");
   });
   $("#fixScan").hidden = true;
-  scanNote.textContent = "Демопалета · " + (print ? 3 : 2) + " из 3";
+  scanNote.textContent =
+    t("Демопалета · ", "Demo pallet · ") + (print ? 3 : 2) + t(" из 3", " of 3");
   $("#correctResult").hidden = $("#printDemo").hidden = print;
   $("#printResult").hidden = $("#resetDemo").hidden = !print;
   const state = $(print ? "#printResult" : "#correctResult");
@@ -403,7 +436,7 @@ function showScanResult(print: boolean) {
     device({
       device: "tsd",
       img: print ? "print-demo" : "scan-demo",
-      title: "Демопалета",
+      title: t("Демопалета", "Demo pallet"),
       alt: state.innerText.replace(/\\n/g, ". "),
     }),
   );
@@ -440,7 +473,9 @@ function showDocument(i: number, activated = false) {
     op = exchange[i];
   if (!op || !choice) return;
   choices.forEach((b, j) => b.setAttribute("aria-pressed", String(i === j)));
-  docLink.innerHTML = (i ? "Показать документ" : "Показать этикетку") + icons.arrow;
+  docLink.innerHTML =
+    (i ? t("Показать документ", "View document") : t("Показать этикетку", "View label")) +
+    icons.arrow;
   choice.after(docLink);
   if (activated) {
     const first = choice.getBoundingClientRect(),
@@ -458,7 +493,7 @@ function showDocument(i: number, activated = false) {
 all(".reports .reportChoice").forEach((button, i) => {
   button.onclick = () => showDocument(i, true);
 });
-docLink.innerHTML = "Показать документ" + icons.arrow;
+docLink.innerHTML = t("Показать документ", "View document") + icons.arrow;
 $(".reports").append(docLink);
 $(".laptop .magnify").onclick = () => $("#documentView button").click();
 
@@ -471,19 +506,19 @@ function syncStep() {
     label = $("#workStep span");
   label.textContent = officeOverview
     ? $(".tabbar button").getAttribute("aria-pressed") === "true"
-      ? "Упаковка"
-      : "Контроль выпуска"
+      ? t("Упаковка", "Packing")
+      : t("Контроль выпуска", "Output tracking")
     : narrowWork.matches
-      ? i + 1 + " из 3 · " + tasks[i].title
-      : "Демосмена · " + (i + 1) + " из 3";
+      ? i + 1 + t(" из 3 · ", " of 3 · ") + tasks[i].title
+      : t("Демосмена · ", "Demo shift · ") + (i + 1) + t(" из 3", " of 3");
   link.innerHTML =
     (officeOverview
-      ? "Пройти демосмену"
+      ? t("Пройти демосмену", "Explore a demo shift")
       : i
-        ? "Ответ ЧЗ"
+        ? t("Ответ ЧЗ", "Chestny ZNAK response")
         : narrowWork.matches
-          ? "В офис"
-          : "Выпуск в офисе") + icons.arrow;
+          ? t("В офис", "Go to office")
+          : t("Выпуск в офисе", "Check output")) + icons.arrow;
   if (narrowWork.matches) $("#workStep").append(link);
   else $(".taskCopy .guide").before(link);
 }
@@ -494,10 +529,15 @@ function chooseTask(i: number, overview = false) {
     overview && !i
       ? {
           ...tasks[0],
-          head: "Упаковка на станции",
-          body: "Оператор видит товар, план смены и открытый короб. При сканировании программа проверяет код и предупреждает о повторах.",
-          detail:
+          head: t("Упаковка на станции", "Packing at the station"),
+          body: t(
+            "Оператор видит товар, план смены и открытый короб. При сканировании программа проверяет код и предупреждает о повторах.",
+            "The operator sees the product, shift target and open case. Markiro checks each code and flags duplicates.",
+          ),
+          detail: t(
             "На экране станции осталась одна бутылка до полного короба. Проследите за её путём от скана до ответа «Честного знака».",
+            "One more bottle will fill the case. Follow it from the scan to the Chestny ZNAK response.",
+          ),
         }
       : overview
         ? office
@@ -520,7 +560,7 @@ function chooseTask(i: number, overview = false) {
     'href="' +
     target +
     '">' +
-    (i ? "Ответ ЧЗ" : "Выпуск в офисе") +
+    (i ? t("Ответ ЧЗ", "Chestny ZNAK response") : t("Выпуск в офисе", "Check output")) +
     icons.arrow +
     "</a>" +
     '<a class="anchor guide" href="' +

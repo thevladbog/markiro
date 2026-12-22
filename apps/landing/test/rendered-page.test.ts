@@ -138,8 +138,14 @@ it("English V4 presents production before office management and keeps FAQ markup
   expect(
     home.getElementById("product")?.compareDocumentPosition(home.getElementById("no-cloud")!),
   ).toBe(4);
-  expect(home.querySelectorAll('[data-device-mockup="monitor"]')).toHaveLength(2);
-  expect(home.querySelectorAll('[data-device-mockup="handheld"]')).toHaveLength(1);
+  for (const selector of [".hero", "#product"]) {
+    expect(home.querySelectorAll(selector + ' [data-screen="cider"]')).toHaveLength(1);
+    expect(home.querySelectorAll(selector + ' [data-screen="tsd-work-dark"]')).toHaveLength(1);
+  }
+  expect(home.querySelectorAll(".price")).toHaveLength(4);
+  expect(home.querySelector("#plan-start")?.textContent).toMatch(/78\s000 RUB/u);
+  expect(home.querySelector("#selection #chzOption")).not.toBeNull();
+  expect(home.querySelector("#chz-title")?.textContent).toContain("Chestny ZNAK");
   for (const code of ["start", "line", "workshop"]) {
     expect(
       home.querySelector(
@@ -1087,14 +1093,14 @@ describe("rendered landing page", () => {
     const ruBrandLinks = [
       ruDocument?.querySelector("header .ax-header__brand"),
       ruDocument?.querySelector("footer .v4-footer__grid > a"),
-      ruTopic?.querySelector("header .landing-header__brand"),
+      ruTopic?.querySelector("header .ax-header__brand"),
       ruTopic?.querySelector("footer .landing-footer__meta > a"),
     ];
     const enTopic = documents.get("/en/sscc-and-aggregation/");
     const enBrandLinks = [
       enDocument?.querySelector("header .ax-header__brand"),
       enDocument?.querySelector("footer .v4-footer__grid > a"),
-      enTopic?.querySelector("header .landing-header__brand"),
+      enTopic?.querySelector("header .ax-header__brand"),
       enTopic?.querySelector("footer .landing-footer__meta > a"),
     ];
 
@@ -1153,16 +1159,23 @@ describe("rendered landing page", () => {
       ["/skachat/", ru],
       ["/stoimost/", ru],
       ["/sscc-i-agregatsiya/", ru.filter(([href]) => href !== "/stati/")],
-      ["/en/", en],
+      [
+        "/en/",
+        [
+          ["#workplaces", "Workstations"],
+          ["#features", "Features"],
+          ["#work", "Office"],
+          ["#chz", "Chestny ZNAK"],
+          ["#unf", "1C"],
+          ["#prices", "Pricing"],
+          ["#faq", "FAQ"],
+        ],
+      ],
       ["/en/sscc-and-aggregation/", en],
     ] as const) {
-      const links = [
-        ...(documents
-          .get(route)
-          ?.querySelectorAll(
-            "header .landing-nav > a:not(.landing-nav__phone), header .ax-nav > a",
-          ) ?? []),
-      ].map((link) => [link.getAttribute("href"), link.textContent?.trim()]);
+      const links = [...(documents.get(route)?.querySelectorAll("header .ax-nav > a") ?? [])].map(
+        (link) => [link.getAttribute("href"), link.textContent?.trim()],
+      );
       expect(links, route).toEqual(expected);
     }
   });
@@ -1225,7 +1238,7 @@ describe("rendered landing page", () => {
   it("keeps the words of the home headings apart for crawlers", () => {
     for (const [route, heading] of [
       ["/", "Маркировка на производстве"],
-      ["/en/", "Aggregation software for manually packed products"],
+      ["/en/", "Product marking on the production line"],
     ] as const) {
       const h1 = documents.get(route)?.querySelector("h1");
       // <br> is not text: crawlers read the line break, the spans need a real space.
@@ -1234,15 +1247,27 @@ describe("rendered landing page", () => {
     }
   });
 
-  it("keeps topic pages on the dark theme", () => {
-    const html = documents.get("/sscc-i-agregatsiya/")?.documentElement;
-    expect(html?.getAttribute("data-theme")).toBe("dark");
-    expect(
-      documents
-        .get("/sscc-i-agregatsiya/")
-        ?.querySelector('meta[name="theme-color"]')
-        ?.getAttribute("content"),
-    ).toBe("#131216");
+  it("shares the home header and early theme selection across internal pages", () => {
+    for (const route of [
+      "/sscc-i-agregatsiya/",
+      "/en/sscc-and-aggregation/",
+      "/legal/",
+      "/skachat/",
+      "/stoimost/",
+      ...HUB_ROUTES,
+    ]) {
+      const doc =
+        route === "/legal/"
+          ? new JSDOM(readFileSync(path.join(outputDirectory, "legal/index.html"), "utf8")).window
+              .document
+          : documents.get(route);
+      expect(doc?.documentElement.getAttribute("data-theme-choice"), route).toBe("system");
+      expect(doc?.querySelector('head script[src="/theme-init.js"]'), route).not.toBeNull();
+      expect(doc?.querySelector('meta[name="theme-color"]')?.getAttribute("content"), route).toBe(
+        "#fafaf8",
+      );
+      expect(doc?.querySelector(".production-header [data-theme-toggle]"), route).not.toBeNull();
+    }
   });
 
   it("keeps the cookie panel dark on every page", () => {
@@ -2112,9 +2137,9 @@ describe("standalone pages: home, /skachat/, /stoimost/", () => {
   it("leads the header button of every page to the installer", () => {
     for (const [route, selector, hreflang] of [
       ["/", ".ax-header__cta", null],
-      ["/sscc-i-agregatsiya/", ".landing-header__cta", null],
+      ["/sscc-i-agregatsiya/", ".ax-header__cta", null],
       ["/en/", ".ax-header__cta", "ru"],
-      ["/en/sscc-and-aggregation/", ".landing-header__cta", "ru"],
+      ["/en/sscc-and-aggregation/", ".ax-header__cta", "ru"],
     ] as const) {
       const cta = documents.get(route)?.querySelector(selector);
       expect(cta?.getAttribute("href"), route).toBe("/skachat/");
@@ -2133,9 +2158,10 @@ describe("standalone pages: home, /skachat/, /stoimost/", () => {
     for (const link of links) expect(link.getAttribute("hreflang"), link.href).toBe("ru");
     const text = home.body.textContent?.replace(/\s+/g, " ") ?? "";
     expect(text).toContain("The download and pricing pages are in Russian.");
-    expect(home.querySelector('.v4-hero a[href="/stoimost/"]')?.textContent?.trim()).toBe(
-      "From 60 000 RUB a year",
+    expect(home.querySelector('.hero a[href="#plan-start"]')?.textContent).toMatch(
+      /from 60\s000 RUB/u,
     );
+    expect(home.querySelector('.hero a[href="#prices"]')?.textContent).toContain("Compare plans");
   });
 
   it("lets the visitor pick the theme and applies it before the first paint", () => {
@@ -2154,9 +2180,11 @@ describe("standalone pages: home, /skachat/, /stoimost/", () => {
       ).toEqual(["system", "light", "dark", "system", "light", "dark"]);
     }
     expect(existsSync(path.join(outputDirectory, "theme-init.js"))).toBe(true);
-    // Topic pages keep their fixed theme and load no switch.
-    const topic = documents.get("/sscc-i-agregatsiya/") as Document;
-    expect(topic.querySelector('script[src="/theme-init.js"]')).toBeNull();
+    for (const route of [...EXPECTED_ROUTES, ...HUB_ROUTES]) {
+      const topic = documents.get(route) as Document;
+      expect(topic.querySelectorAll('script[src="/theme-init.js"]'), route).toHaveLength(1);
+      expect(topic.querySelectorAll("[data-theme-option]"), route).toHaveLength(6);
+    }
   });
 
   it("leads every download button to /skachat/ and every invoice link to the form", () => {
@@ -2368,8 +2396,8 @@ describe("standalone pages: home, /skachat/, /stoimost/", () => {
     expect(page.querySelector('[data-release="command"]')).not.toBeNull();
   });
 
-  it("starts the exact responsive LCP image before fonts on the Russian home only", () => {
-    const home = documents.get("/");
+  it.each(["/", "/en/"])("starts the exact responsive LCP image before fonts on %s", (path) => {
+    const home = documents.get(path);
     const preload = home?.querySelector('head link[rel="preload"][as="image"]');
     const scene = home?.querySelector("img.wall");
     expect(preload?.getAttribute("fetchpriority")).toBe("high");
@@ -2382,7 +2410,7 @@ describe("standalone pages: home, /skachat/, /stoimost/", () => {
     for (const font of home?.querySelectorAll('link[rel="preload"][as="font"]') ?? []) {
       expect(font.getAttribute("media")).toBe("(min-width: 701px)");
     }
-    for (const route of ["/en/", "/stoimost/", "/skachat/"]) {
+    for (const route of ["/stoimost/", "/skachat/"]) {
       expect(documents.get(route)?.querySelector('link[imagesrcset*="scene."]')).toBeNull();
     }
   });
@@ -2395,27 +2423,20 @@ describe("standalone pages: home, /skachat/, /stoimost/", () => {
       const images = [...(documents.get(route)?.querySelectorAll("main img") ?? [])];
       expect(images.length, route).toBeGreaterThan(10);
       const eager = images.filter((image) => image.getAttribute("loading") === "eager");
-      expect(eager, route).toHaveLength(route === "/" ? 5 : 1);
+      expect(eager, route).toHaveLength(5);
       const primary = eager.filter((img) => img.getAttribute("fetchpriority") === "high");
       expect(primary).toHaveLength(1);
       expect(Number(primary[0]?.getAttribute("width")), route).toBeGreaterThan(0);
-      if (route === "/") {
-        for (const image of eager.filter((img) => img !== primary[0])) {
-          expect(image.getAttribute("fetchpriority")).toBe("low");
-        }
+      for (const image of eager.filter((img) => img !== primary[0])) {
+        expect(image.getAttribute("fetchpriority")).toBe("low");
       }
       for (const image of images) {
         expect(image.hasAttribute("alt"), route).toBe(true);
-        if (route === "/") {
-          expect(image.getAttribute("loading")).toBe(image.closest(".hero") ? "eager" : "lazy");
-          expect(Number(image.getAttribute("height"))).toBeGreaterThan(0);
-          expect(Number(image.getAttribute("width"))).toBeGreaterThan(0);
-        }
+        expect(image.getAttribute("loading")).toBe(image.closest(".hero") ? "eager" : "lazy");
+        expect(Number(image.getAttribute("height"))).toBeGreaterThan(0);
+        expect(Number(image.getAttribute("width"))).toBeGreaterThan(0);
       }
-      const clients =
-        route === "/"
-          ? images.map((image) => image.getAttribute("alt")).join(" ")
-          : (documents.get(route)?.querySelector(".ax-clients")?.textContent ?? "");
+      const clients = images.map((image) => image.getAttribute("alt")).join(" ");
       expect(clients, route).toContain("Rebel Apple");
       expect(clients, route).toContain(client);
     }

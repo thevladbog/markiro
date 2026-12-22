@@ -1,8 +1,17 @@
 import { describe, expect, it } from "vitest";
+import { homeLocale } from "../content/home-locale";
 import { quote } from "./landing-quote";
 import { findTariff } from "../content/pricing";
 
 describe("annual licence and one-off setup", () => {
+  it("uses the same totals in the English estimate and invoice draft", () => {
+    const { findTariff } = homeLocale("en");
+    const start = quote(findTariff("start"), true, 2, 0, false, false, "en");
+    expect(start).toMatchObject({ annual: 78000, first: 168000, form: "" });
+    expect(start.neutral).toContain("168 000 RUB + travel");
+    expect(start.body).toContain("78 000 RUB");
+    expect(start.neutral + start.subject + start.body).not.toMatch(/[а-яё]/iu);
+  });
   it("adds direct exchange only to Start, never as a standalone licence", () => {
     const start = findTariff("start");
     expect(quote(start, false, 0).annual).toBe(60_000);

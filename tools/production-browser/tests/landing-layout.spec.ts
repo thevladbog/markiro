@@ -1,11 +1,11 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 
 for (const width of [320, 390, 412, 768, 1440, 1920, 3440])
   for (const theme of ["light", "dark"]) {
     test(`Autonom layout at ${width}px in ${theme}`, async ({ page }) => {
       await page.setViewportSize({ width, height: 1100 });
       await page.emulateMedia({ reducedMotion: "no-preference" });
-      for (const path of ["/", "/skachat/", "/stoimost/"]) {
+      for (const path of ["/", "/en/", "/skachat/", "/stoimost/"]) {
         await page.goto(path);
         await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
         await page.evaluate(() => document.fonts.ready);
@@ -31,7 +31,7 @@ for (const width of [320, 390, 412, 768, 1440, 1920, 3440])
           const work = await page.locator("#produkt").boundingBox(),
             office = await page.locator("#bez-oblaka").boundingBox();
           expect(work!.y).toBeLessThan(office!.y);
-          const clients = page.locator(".partners .logos img");
+          const clients = page.locator(".partners .logos img:visible");
           await expect(clients).toHaveCount(2);
           for (const client of await clients.all()) {
             await expect(client).toBeVisible();
@@ -44,12 +44,12 @@ for (const width of [320, 390, 412, 768, 1440, 1920, 3440])
         if (width >= 1000 && path !== "/skachat/") {
           const buttons = await page
             .locator(
-              path === "/"
+              path === "/" || path === "/en/"
                 ? ".planGrid .price .cta"
                 : ".ax-prices__grid .ax-plan__actions > .ax-btn",
             )
             .evaluateAll((es) => es.map((e) => e.getBoundingClientRect().top));
-          expect(buttons, path).toHaveLength(path === "/" ? 4 : 3);
+          expect(buttons, path).toHaveLength(path === "/stoimost/" ? 3 : 4);
           expect(Math.max(...buttons) - Math.min(...buttons)).toBeLessThanOrEqual(1);
         }
       }
@@ -128,6 +128,18 @@ test("office screenshot enlarges and Escape returns keyboard focus", async ({ pa
   const open = page.locator('.taskView [data-screen="office"]');
   await open.click();
   await expect(page.locator("#viewer")).toBeVisible();
+  const overflow = () =>
+    page
+      .locator("#screen")
+      .evaluate((el) =>
+        Math.max(el.scrollWidth - el.clientWidth, el.scrollHeight - el.clientHeight),
+      );
+  await expect(page.locator("#scale")).toHaveText("Крупнее");
+  expect(await overflow()).toBeLessThanOrEqual(1);
+  await page.locator("#scale").click();
+  expect(await overflow()).toBeGreaterThan(1);
+  await page.locator("#scale").click();
+  expect(await overflow()).toBeLessThanOrEqual(1);
   await expect
     .poll(() =>
       page.locator("#viewer .display img").evaluate((el: HTMLImageElement) => el.naturalWidth),
@@ -256,4 +268,180 @@ test("keeps an exchange quote when returning and never sends it through the base
   await expect(page.locator("#next")).toHaveText("60 000 ₽");
   await page.locator("#invoice").click();
   await expect(page.locator("#siteForm")).toHaveAttribute("href", "/stoimost/?tarif=start#schet");
+});
+
+// Read the painted foreground and the closest opaque panel, including CSS color-mix.
+async function textContrast(item: Locator) {
+  return item.evaluate((el) => {
+    const ctx = document.createElement("canvas").getContext("2d");
+    if (!ctx) throw new Error("Missing canvas");
+    const luminance = (color: string) => {
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, 1, 1);
+      const rgba = ctx.getImageData(0, 0, 1, 1).data;
+      return [0.2126, 0.7152, 0.0722].reduce((sum, weight, index) => {
+        const c = (rgba[index] ?? 0) / 255;
+        return sum + weight * (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+      }, 0.05);
+    };
+    let bg: Element = el;
+    while (bg.parentElement && getComputedStyle(bg).backgroundColor === "rgba(0, 0, 0, 0)")
+      bg = bg.parentElement;
+    const ratio =
+      luminance(getComputedStyle(el).color) / luminance(getComputedStyle(bg).backgroundColor);
+    return Math.max(ratio, 1 / ratio);
+  });
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test(`landing controls keep contrast in ${theme} mode`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 945 });
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
+    await page.goto("/");
+    await page.locator("[data-consent-reject]").click();
+    const check = async (selector: string) => {
+      for (const el of await page.locator(selector).all()) {
+        await expect(el).toBeVisible();
+        expect.soft(await textContrast(el), selector).toBeGreaterThanOrEqual(4.5);
+        await el.hover();
+        await el.focus();
+        expect.soft(await textContrast(el), selector + " hover").toBeGreaterThanOrEqual(4.5);
+      }
+    };
+    await check(".hero .actions .cta");
+    await page.locator('[data-role="tsd"]').click();
+    await check(".workplaces .modes button");
+    await page.locator("#enlargeTSD").click();
+    await check("#viewer p, #peer button, #handParts button, #viewer .close");
+    await page.locator("#peer button").first().click();
+    await check("#viewer p, #peer button, #parts button");
+    await page.keyboard.press("Escape");
+    await page.locator("#plan-line .cta").click();
+    await check("#selection .close, #launchModes button, #invoice, #approval, #try");
+    await page.keyboard.press("Escape");
+    for (const [path, selector] of [
+      ["/stoimost/", ".ax-plan--recommended .ax-plan__month"],
+      ["/stati/markirovka-piva-2026/", ".article-hero__media figcaption"],
+    ] as const) {
+      await page.goto(path);
+      expect(await textContrast(page.locator(selector)), selector).toBeGreaterThanOrEqual(4.5);
+    }
+    for (const path of ["/", "/en/"]) {
+      await page.goto(path);
+      const logos = page.locator(".partners .logos");
+      await logos.scrollIntoViewIfNeeded();
+      await expect(logos).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      const images = logos.locator("img:visible");
+      await expect(images).toHaveCount(2);
+      for (const image of await images.all()) {
+        const url = await image.evaluate(async (el: HTMLImageElement) => {
+          await el.decode();
+          return el.currentSrc;
+        });
+        expect(url.includes("-white.")).toBe(theme === "dark");
+      }
+    }
+  });
+}
+
+test("handheld fills a centered portrait frame both alone and next to the PC", async ({ page }) => {
+  await page.goto("/");
+  await page.locator("[data-consent-reject]").click();
+  for (const width of [390, 549, 768, 1280, 1920]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const mode of ["tsd", "together"]) {
+      await page.locator(`[data-role="${mode}"]`).click();
+      const bounds = await page.locator("#handView .device").evaluate((el) => {
+        const rect = (s: string) => el.querySelector(s)?.getBoundingClientRect();
+        const shell = rect(".case"),
+          screen = rect(".display"),
+          area = el.closest(".workDevices")?.getBoundingClientRect();
+        if (!shell || !screen || !area) throw new Error("missing terminal");
+        return {
+          overflow: shell.bottom - area.bottom,
+          offset: screen.left - shell.left - (shell.right - screen.right),
+          ratio: screen.width / screen.height,
+        };
+      });
+      expect(bounds.overflow).toBeLessThan(1);
+      expect(Math.abs(bounds.offset)).toBeLessThan(1);
+      expect(bounds.ratio).toBeCloseTo(360 / 800, 2);
+    }
+  }
+});
+
+test("calculator keeps counter and action rows inside their panels", async ({ page }) => {
+  await page.goto("/");
+  await page.locator("[data-consent-reject]").click();
+  for (const [width, height] of [
+    [584, 827],
+    [390, 844],
+    [320, 568],
+    [844, 390],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await page.locator("#plan-line .cta").click();
+    const header = page.locator("#selection .details");
+    const inset = await header.evaluate(
+      (el) =>
+        (el.querySelector(".counter")?.getBoundingClientRect().top ?? 0) -
+        el.getBoundingClientRect().top,
+    );
+    expect(inset).toBeGreaterThanOrEqual(4);
+    await page.locator("#options summary").click();
+    await page.locator("#newLine").check();
+    await page.locator("#brand").check();
+    await header.evaluate((el) => (el.scrollTop = el.scrollHeight));
+    for (const selector of ["#selection .extras", "#invoice", "#approval", "#try"]) {
+      const el = page.locator(selector);
+      await el.scrollIntoViewIfNeeded();
+      await expect(el).toBeInViewport({ ratio: 0.99 });
+      expect(
+        await el.evaluate((node) => node.scrollHeight - node.clientHeight),
+      ).toBeLessThanOrEqual(1);
+    }
+    await page.keyboard.press("Escape");
+  }
+});
+
+test("wide hero keeps the original scale of the printer and boxes", async ({ page }) => {
+  await page.setViewportSize({ width: 3440, height: 1440 });
+  await page.goto("/");
+  const frame = page.locator(".hero .wallFrame");
+  await expect(frame).toBeVisible();
+  expect(
+    await frame.evaluate((el) => {
+      const scene = getComputedStyle(el, "::before");
+      return [scene.borderImageSource.includes("scene."), scene.borderImageWidth];
+    }),
+  ).toEqual([true, "0 520px"]);
+});
+
+test("English production demo and price request stay in English", async ({ page }) => {
+  await page.goto("/en/");
+  await page.locator("[data-consent-reject]").click();
+  await page.locator('[data-role="tsd"]').click();
+  await expect(page.locator("#roleInfo")).toContainText("Run a shift on a handheld");
+  await page.locator("#enlargeTSD").click();
+  await expect(page.locator("#caption")).toHaveText("Production shift on a handheld");
+  await page.locator("#handParts button").last().click();
+  await expect(page.locator("#viewer")).not.toContainText(/[а-яё]/iu);
+  await page.keyboard.press("Escape");
+  await page.locator('.hero a[href="#station"]:visible').click();
+  await expect(page.locator("#officeHeading")).toHaveText("11 of 12 bottles packed");
+  await page.locator(".demoNext").click();
+  await expect(page.locator(".taskCopy")).toContainText("540 of 1,200");
+  await page.locator(".demoNext").click();
+  await expect(page.locator("#proof [aria-pressed=true]")).toHaveText("Document");
+  await page.keyboard.press("Escape");
+  await page.locator("#startExchange").click();
+  await expect(page.locator("#total")).toHaveText("78 000 RUB");
+  await page.locator("#launchModes button").nth(1).click();
+  await expect(page.locator("#total")).toHaveText("108 000 RUB");
+  await expect(page.locator("#next")).toHaveText("78 000 RUB");
+  await page.locator("#invoice").click();
+  await expect(page.locator("#request")).not.toContainText(/[а-яё]/iu);
+  await expect(page.locator("#copyText")).toHaveValue(/Annual renewal — 78 000 RUB/);
+  await expect(page.locator("#siteForm")).not.toBeVisible();
+  await expect(page.locator("#email")).toHaveAttribute("href", /^mailto:hello@markiro\.app/);
 });

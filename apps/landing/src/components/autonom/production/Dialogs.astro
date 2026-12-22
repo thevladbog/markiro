@@ -1,11 +1,18 @@
 ---
 import { icons } from "./icons";
-import { money, EXTRAS, SETUP, SETUP_LABELS } from "../../../content/pricing";
+import { homeLocale } from "../../../content/home-locale";
+import { EXTRAS, SETUP } from "../../../content/pricing";
 import { SITE_CONTACTS } from "../../../content/contacts";
+
+interface Props {
+  locale: "ru" | "en";
+}
+const { locale } = Astro.props;
+const { t, en, money, setupLabels: SETUP_LABELS } = homeLocale(locale);
 ---
 
 <dialog id="selection" aria-labelledby="selected">
-  <button type="button" class="close" aria-label="Закрыть расчёт"
+  <button type="button" class="close" aria-label={t("Закрыть расчёт", "Close estimate")}
     ><Fragment set:html={icons.cross} /></button
   >
   <h2 id="selected"></h2>
@@ -13,27 +20,27 @@ import { SITE_CONTACTS } from "../../../content/contacts";
     <p id="offer"></p>
     <div id="restored" hidden>
       <span></span>
-      <button type="button" class="anchor" id="base">Вернуться к базовому</button>
+      <button type="button" class="anchor" id="base">{t("Вернуться к базовому", "Restore base plan")}</button>
     </div>
     <label class="exchangeOption" id="optional">
       <span
-        >Прямой обмен с ЧЗ<small id="optionCost"
-          >+{money(EXTRAS.exchange)} в год<span> за площадку</span></small
+        >{t("Прямой обмен с ЧЗ", "Chestny ZNAK integration")}<small id="optionCost"
+          >+{money(EXTRAS.exchange)} {t("в год", "per year")}<span> {t("за площадку", "per site")}</span></small
         ></span
       >
       <input
         id="chzOption"
         type="checkbox"
         role="switch"
-        aria-label="Прямой обмен с ЧЗ"
+        aria-label={t("Прямой обмен с ЧЗ", "Direct Chestny ZNAK integration")}
         aria-describedby="optionCost"
       />
     </label>
     <div id="places" hidden>
       <div class="placeBar">
-        <label for="seats">Рабочих мест</label>
+        <label for="seats">{t("Рабочих мест", "Workstations")}</label>
         <div class="counter">
-          <button id="minus" aria-label="Убрать место">−</button>
+          <button id="minus" aria-label={t("Убрать место", "Remove workstation")}>−</button>
           <input
             id="seats"
             type="number"
@@ -41,7 +48,7 @@ import { SITE_CONTACTS } from "../../../content/contacts";
             inputmode="numeric"
             aria-describedby="seatHint seatError"
           />
-          <button id="plus" aria-label="Добавить место">+</button>
+          <button id="plus" aria-label={t("Добавить место", "Add workstation")}>+</button>
         </div>
       </div>
       <div id="seatRestore" hidden>
@@ -54,65 +61,65 @@ import { SITE_CONTACTS } from "../../../content/contacts";
         <summary><span></span><Fragment set:html={icons.plus} /></summary>
         <label class="choice">
           <input type="checkbox" id="newLine" /><span
-            >Ещё линия с рабочим местом <strong>+{money(EXTRAS.line)}/год</strong>
+            >{t("Ещё линия с рабочим местом", "Extra line with one seat")} <strong>+{money(EXTRAS.line)}{t("/год", "/year")}</strong>
             <small id="lineTip"></small></span
           ></label
         >
         <label class="choice" id="branding">
           <input type="checkbox" id="brand" /><span
-            >Логотип на этикетках и бланках <strong>+{money(EXTRAS.logo)}/год</strong></span
+            >{t("Логотип на этикетках и бланках", "Logo on labels and forms")} <strong>+{money(EXTRAS.logo)}{t("/год", "/year")}</strong></span
           ></label
         >
       </details>
     </div>
-    <div id="included"><Fragment set:html={icons.tick} /> Обмен с ЧЗ включён</div>
+    <div id="included"><Fragment set:html={icons.tick} /> {t("Обмен с ЧЗ включён", "Chestny ZNAK included")}</div>
     <div class="scope">
-      <span>Операции ЧЗ зависят от товара.</span>
+      <span>{t("Операции ЧЗ зависят от товара.", "Operations vary by product.")}</span>
       <button
         type="button"
-        aria-label="Уточнить операции для моего товара"
+        aria-label={t("Уточнить операции для моего товара", "Check support for my product")}
         aria-haspopup="dialog"
-        id="checkGroup">Уточнить <Fragment set:html={icons.arrow} /></button
+        id="checkGroup">{t("Уточнить", "Ask us")} <Fragment set:html={icons.arrow} /></button
       >
     </div>
     <div id="calculator">
-      <h3 id="setupLabel">Как запустить программу?</h3>
+      <h3 id="setupLabel">{t("Как запустить программу?", "How will you get started?")}</h3>
       <div id="launchModes" role="group" aria-labelledby="setupLabel"></div>
       <select id="setup" aria-labelledby="setupLabel">
         {
           SETUP.map((price, i) => (
             <option value={price}>
               {SETUP_LABELS[i]} · {money(price)}
-              {i === 2 ? " + дорога" : ""}
+              {i === 2 ? t(" + дорога", " + travel") : ""}
             </option>
           ))
         }
       </select>
-      <p class="tax">Цены без НДС и оборудования</p>
+      <p class="tax">{t("Цены без НДС и оборудования", "Prices exclude VAT and equipment")}</p>
       <dl aria-live="polite" aria-atomic="true">
-        <div><dt>Лицензия на год</dt><dd id="license"></dd></div>
-        <div id="extra"><dt>Обмен с ЧЗ</dt><dd id="addonCost"></dd></div>
-        <div id="newLineRow" hidden><dt>Линия с местом</dt><dd>{money(EXTRAS.line)}</dd></div>
-        <div id="logoRow" hidden><dt>Логотип</dt><dd>{money(EXTRAS.logo)}</dd></div>
+        <div><dt>{t("Лицензия на год", "Annual licence")}</dt><dd id="license"></dd></div>
+        <div id="extra"><dt>{t("Обмен с ЧЗ", "Chestny ZNAK")}</dt><dd id="addonCost"></dd></div>
+        <div id="newLineRow" hidden><dt>{t("Линия с местом", "Line with one seat")}</dt><dd>{money(EXTRAS.line)}</dd></div>
+        <div id="logoRow" hidden><dt>{t("Логотип", "Logo")}</dt><dd>{money(EXTRAS.logo)}</dd></div>
         <div id="extraSeatsRow" hidden><dt></dt><dd id="seatCost"></dd></div>
-        <div><dt>Запуск, разово</dt><dd id="once"></dd></div>
+        <div><dt>{t("Запуск, разово", "One-time setup")}</dt><dd id="once"></dd></div>
       </dl>
     </div>
     <aside class="extras" id="separate">
       <span></span>
-      <a href="/stoimost/" target="_blank" rel="noopener">Условия</a>
+      <a href="/stoimost/" hreflang={en ? "ru" : undefined} target="_blank" rel="noopener">{t("Условия", "Terms")}</a>
     </aside>
   </div>
   <div class="actions">
     <dl id="totals" aria-live="polite" aria-atomic="true">
-      <div class="sum"><dt>Первый год</dt><dd id="total"></dd></div>
-      <div><dt>Продление за год</dt><dd id="next"></dd></div>
+      <div class="sum"><dt>{t("Первый год", "First year")}</dt><dd id="total"></dd></div>
+      <div><dt>{t("Продление за год", "Annual renewal")}</dt><dd id="next"></dd></div>
     </dl><p class="legal" id="terms" aria-live="polite"></p>
     <button class="cta" id="invoice" aria-haspopup="dialog"></button>
     <div class="approvalRow">
       <button class="cta soft" id="approval"
-        ><span>Скопировать для согласования</span><span id="approvalDone" hidden
-          >Расчёт скопирован</span
+        ><span>{t("Скопировать для согласования", "Copy estimate")}</span><span id="approvalDone" hidden
+          >{t("Расчёт скопирован", "Estimate copied")}</span
         ></button
       >
       <a
@@ -120,119 +127,119 @@ import { SITE_CONTACTS } from "../../../content/contacts";
         id="try"
         data-analytics="landing_download_click"
         data-placement="calculator"
-        href="/skachat/">Попробовать 14 дней</a
+        href="/skachat/" hreflang={en ? "ru" : undefined}>{t("Попробовать 14 дней", "Try for 14 days")}</a
       >
     </div><p role="status" id="approved"></p>
   </div>
 </dialog>
 <dialog id="agree" aria-labelledby="agreeTitle">
-  <button class="close" aria-label="Закрыть расчёт для согласования"
+  <button class="close" aria-label={t("Закрыть расчёт для согласования", "Close shared estimate")}
     ><Fragment set:html={icons.cross} /></button
   >
-  <h2 id="agreeTitle">Для согласования</h2>
-  <label for="neutral">Расчёт для коллег</label>
+  <h2 id="agreeTitle">{t("Для согласования", "Share estimate")}</h2>
+  <label for="neutral">{t("Расчёт для коллег", "Estimate for colleagues")}</label>
   <textarea id="neutral" rows="11" readonly></textarea>
-  <p>Текст выделен. Выберите «Копировать» или нажмите Ctrl+C (⌘C на Mac).</p>
+  <p>{t("Текст выделен. Выберите «Копировать» или нажмите Ctrl+C (⌘C на Mac).", "Text selected. Choose Copy or press Ctrl+C (⌘C on Mac).")}</p>
 </dialog>
 <dialog id="request" aria-labelledby="requestTitle">
-  <button class="close" type="button" aria-label="Закрыть заявку"
+  <button class="close" type="button" aria-label={t("Закрыть заявку", "Close request")}
     ><Fragment set:html={icons.cross} /></button
   >
-  <h2 id="requestTitle">Запрос счёта</h2>
+  <h2 id="requestTitle">{t("Запрос счёта", "Request an invoice")}</h2>
   <div class="requestBody">
     <p id="requestIntro"></p>
     <div class="requestFields">
       <label id="identity"
-        ><span>ИНН <small>по желанию</small></span>
+        ><span>{t("ИНН", "Tax ID (INN)")} <small>{t("по желанию", "optional")}</small></span>
         <input
           id="inn"
           autocomplete="off"
           type="text"
           inputmode="numeric"
           aria-describedby="innError"
-          placeholder="10 или 12 цифр"
+          placeholder={t("10 или 12 цифр", "10 or 12 digits")}
         />
         <small id="innError" role="status" hidden></small></label
       >
       <label
-        >Товарная группа<input
+        >{t("Товарная группа", "Product category")}<input
           id="category"
           type="text"
           autocomplete="off"
           maxlength="72"
-          placeholder="Например, молоко"
+          placeholder={t("Например, молоко", "For example, milk")}
         /></label
       >
       <label id="documentLabel"
-        >Нужная операция или документ<input
+        >{t("Нужная операция или документ", "Operation or document")}<input
           id="operation"
           aria-describedby="lineHint lineError"
           type="text"
           maxlength="90"
           autocomplete="off"
-          placeholder="Например, ввод в оборот"
+          placeholder={t("Например, ввод в оборот", "For example, commissioning")}
         /></label
       >
       <small id="lineError" role="status" hidden></small>
       <small id="lineHint" role="status" hidden></small>
       <button type="button" class="anchor" hidden id="fourLines"
-        >Сравнить с «Цехом» <Fragment set:html={icons.arrow} /></button
+        >{t("Сравнить с «Цехом»", "Compare with Workshop")} <Fragment set:html={icons.arrow} /></button
       >
     </div>
     <div class="draftHead">
-      <label id="draftLabel" for="copyText">Текст заявки</label><span class="recipient"
-        >для <strong>{SITE_CONTACTS.email}</strong></span
+      <label id="draftLabel" for="copyText">{t("Текст заявки", "Request")}</label><span class="recipient"
+        >{t("для", "to")} <strong>{SITE_CONTACTS.email}</strong></span
       >
     </div>
     <textarea id="copyText" readonly rows="7"></textarea>
   </div>
   <button class="anchor" id="seeDraft" type="button"
-    >Проверить текст заявки <Fragment set:html={icons.arrow} /></button
+    >{t("Проверить текст заявки", "Review request")} <Fragment set:html={icons.arrow} /></button
   >
   <div class="sendActions">
-    <a id="email" class="cta">Открыть письмо <Fragment set:html={icons.ext} /></a>
-    <button type="button" id="copy" class="cta soft">Скопировать заявку</button>
+    <a id="email" class="cta">{t("Открыть письмо", "Open email")} <Fragment set:html={icons.ext} /></a>
+    <button type="button" id="copy" class="cta soft">{t("Скопировать заявку", "Copy request")}</button>
   </div>
   <p role="status" id="notice"></p>
   <div class="returnLinks">
-    <button type="button" id="returnCalc">← К расчёту</button>
-    <a id="siteForm" target="_blank" rel="noopener"
-      >Счёт за лицензию на сайте <Fragment set:html={icons.ext} /></a
+    <button type="button" id="returnCalc">{t("← К расчёту", "← Back to estimate")}</button>
+    <a hreflang={en ? "ru" : undefined} id="siteForm" target="_blank" rel="noopener"
+      >{t("Счёт за лицензию на сайте", "Get a licence invoice online")} <Fragment set:html={icons.ext} /></a
     >
   </div>
 </dialog>
 <dialog id="viewer" aria-labelledby="caption">
-  <button class="close" aria-label="Закрыть просмотр"><Fragment set:html={icons.cross} /></button>
+  <button class="close" aria-label={t("Закрыть просмотр", "Close viewer")}><Fragment set:html={icons.cross} /></button>
   <h2 id="caption"></h2>
   <p></p>
   <div id="record" hidden>
-    <strong>Агрегация · Молоко 3,2% 0,9 л</strong><span>Зарегистрирован · Тестовый контур</span>
-    <small>1 200 бутылок · 100 коробов по 12</small>
-    <small class="retryNote">При отказе откройте документ и проверьте причину.</small>
-    <div id="proof" role="group" aria-label="Экраны демосмены"></div>
+    <strong>{t("Агрегация · Молоко 3,2% 0,9 л", "Aggregation · 3.2% milk, 0.9 L")}</strong><span>{t("Зарегистрирован · Тестовый контур", "Registered · Test environment")}</span>
+    <small>{t("1 200 бутылок · 100 коробов по 12", "1,200 bottles · 100 cases of 12")}</small>
+    <small class="retryNote">{t("При отказе откройте документ и проверьте причину.", "If rejected, open the document to see the reason.")}</small>
+    <div id="proof" role="group" aria-label={t("Экраны демосмены", "Demo shift screens")}></div>
   </div>
-  <button id="scale" type="button" aria-controls="screen">Весь экран</button>
+  <button id="scale" type="button" aria-controls="screen">{t("Весь экран", "Full screen")}</button>
   <a href="#prices" class="cta" id="viewerCost" hidden
-    >К тарифам <Fragment set:html={icons.arrow} /></a
+    >{t("К тарифам", "View plans")} <Fragment set:html={icons.arrow} /></a
   >
-  <div id="parts" role="group" aria-label="Область экрана станции" hidden>
-    <button type="button">Весь экран</button>
-    <button type="button">Короб</button>
-    <button type="button">Последний скан</button>
+  <div id="parts" role="group" aria-label={t("Область экрана станции", "Station screen area")} hidden>
+    <button type="button">{t("Весь экран", "Full screen")}</button>
+    <button type="button">{t("Короб", "Case")}</button>
+    <button type="button">{t("Последний скан", "Last scan")}</button>
   </div>
-  <div id="peer" role="group" aria-label="Смена на линии" hidden>
-    <button type="button" aria-pressed="true">На ПК</button>
-    <button type="button" aria-pressed="false">На ТСД</button>
+  <div id="peer" role="group" aria-label={t("Смена на линии", "Production shift")} hidden>
+    <button type="button" aria-pressed="true">{t("На ПК", "PC")}</button>
+    <button type="button" aria-pressed="false">{t("На ТСД", "Handheld")}</button>
   </div>
-  <div id="handParts" role="group" aria-label="Область экрана ТСД" hidden>
-    <button type="button">Весь экран</button>
-    <button type="button">Короб</button>
-    <button type="button">Журнал</button>
+  <div id="handParts" role="group" aria-label={t("Область экрана ТСД", "Handheld screen area")} hidden>
+    <button type="button">{t("Весь экран", "Full screen")}</button>
+    <button type="button">{t("Короб", "Case")}</button>
+    <button type="button">{t("Журнал", "Scan log")}</button>
   </div>
   <button id="fromTsd" class="anchor" hidden
-    >Палеты на складе <Fragment set:html={icons.arrow} /></button
+    >{t("Палеты на складе", "Warehouse pallets")} <Fragment set:html={icons.arrow} /></button
   >
-  <div id="screen" class="panel" role="region" aria-label="Увеличенный вид устройства" tabindex="0">
+  <div id="screen" class="panel" role="region" aria-label={t("Увеличенный вид устройства", "Enlarged device view")} tabindex="0">
   </div>
 </dialog>
 
@@ -242,52 +249,52 @@ import { SITE_CONTACTS } from "../../../content/contacts";
       >10:15</text
     >
     <text x="340" y="19" text-anchor="end" font-size="14" font-weight="500" fill="#c2c2ca"
-      >ДЕМО</text
+      >{t("ДЕМО", "DEMO")}</text
     >
     <text x="16" y="57" text-anchor="start" font-size="21" font-weight="600" fill="#fafafa"
-      >← Палеты</text
+      >{t("← Палеты", "← Pallets")}</text
     >
     <text x="16" y="94" text-anchor="start" font-size="13" font-weight="400" fill="#c2c2ca"
-      >данные на 08:32</text
+      >{t("данные на 08:32", "as of 08:32")}</text
     >
     <rect x="0" y="104" width="360" height="43" rx="0" fill="#103222"></rect>
     <text x="16" y="130" text-anchor="start" font-size="16" font-weight="600" fill="#4bdd8c"
-      >✓ Принят …000054</text
+      >{t("✓ Принят …000054", "✓ Accepted …000054")}</text
     >
     <text x="180.0" y="185" text-anchor="middle" font-size="18" font-weight="600" fill="#fafafa"
-      >3 / 84 коробов</text
+      >{t("3 / 84 коробов", "3 / 84 cases")}</text
     >
     <text x="16" y="217" text-anchor="start" font-size="14" font-weight="400" fill="#c2c2ca"
-      >Вода питьевая «Родник» газированная 1,5 л</text
+      >{t("Вода питьевая «Родник» газированная 1,5 л", "Rodnik sparkling water, 1.5 L")}</text
     >
     <rect x="16" y="233" width="328" height="56" rx="9" fill="#242329"></rect>
     <text x="31" y="266" text-anchor="start" font-size="17" font-weight="400" fill="#fafafa"
-      >короб …000054</text
+      >{t("короб …000054", "case …000054")}</text
     >
     <rect x="231" y="246" width="98" height="30" rx="15" fill="#113223"></rect>
     <text x="280.0" y="265" text-anchor="middle" font-size="15" font-weight="500" fill="#4bdd8c"
-      >принят</text
+      >{t("принят", "accepted")}</text
     >
     <rect x="16" y="297" width="328" height="56" rx="9" fill="#242329"></rect>
     <text x="31" y="330" text-anchor="start" font-size="17" font-weight="400" fill="#fafafa"
-      >короб …000078</text
+      >{t("короб …000078", "case …000078")}</text
     >
     <rect x="231" y="310" width="98" height="30" rx="15" fill="#113223"></rect>
     <text x="280.0" y="329" text-anchor="middle" font-size="15" font-weight="500" fill="#4bdd8c"
-      >принят</text
+      >{t("принят", "accepted")}</text
     >
     <rect x="16" y="361" width="328" height="56" rx="9" fill="#242329"></rect>
     <text x="31" y="394" text-anchor="start" font-size="17" font-weight="400" fill="#fafafa"
-      >короб …000061</text
+      >{t("короб …000061", "case …000061")}</text
     >
     <rect x="231" y="374" width="98" height="30" rx="15" fill="#113223"></rect>
     <text x="280.0" y="393" text-anchor="middle" font-size="15" font-weight="500" fill="#4bdd8c"
-      >принят</text
+      >{t("принят", "accepted")}</text
     >
     <rect x="16" y="455" width="328" height="56" rx="10" fill="#424149"></rect>
     <rect x="17" y="456" width="326" height="54" rx="9" fill="#1c1c22"></rect>
     <text x="180.0" y="488" text-anchor="middle" font-size="16" font-weight="600" fill="#fafafa"
-      >Закрыть палету досрочно</text
+      >{t("Закрыть палету досрочно", "Close pallet early")}</text
     >
     <rect x="127" y="625" width="106" height="4" rx="2" fill="#fafafa"></rect>
   </svg></template
@@ -298,53 +305,53 @@ import { SITE_CONTACTS } from "../../../content/contacts";
       >10:15</text
     >
     <text x="340" y="19" text-anchor="end" font-size="14" font-weight="500" fill="#c2c2ca"
-      >ДЕМО</text
+      >{t("ДЕМО", "DEMO")}</text
     >
     <text x="16" y="57" text-anchor="start" font-size="21" font-weight="600" fill="#fafafa"
-      >← Палеты</text
+      >{t("← Палеты", "← Pallets")}</text
     >
     <text x="16" y="94" text-anchor="start" font-size="13" font-weight="400" fill="#c2c2ca"
-      >данные на 08:32</text
+      >{t("данные на 08:32", "as of 08:32")}</text
     >
     <rect x="0" y="104" width="360" height="43" rx="0" fill="#103222"></rect>
     <text x="16" y="130" text-anchor="start" font-size="16" font-weight="600" fill="#4bdd8c"
-      >✓ Этикетка напечатана</text
+      >{t("✓ Этикетка напечатана", "✓ Label printed")}</text
     >
     <text x="180.0" y="185" text-anchor="middle" font-size="18" font-weight="600" fill="#fafafa"
-      >Палета закрыта · 3 короба</text
+      >{t("Палета закрыта · 3 короба", "Pallet closed · 3 cases")}</text
     >
     <text x="16" y="217" text-anchor="start" font-size="14" font-weight="400" fill="#c2c2ca"
-      >Вода питьевая «Родник» газированная 1,5 л</text
+      >{t("Вода питьевая «Родник» газированная 1,5 л", "Rodnik sparkling water, 1.5 L")}</text
     >
     <rect x="16" y="233" width="328" height="56" rx="9" fill="#242329"></rect>
     <text x="31" y="266" text-anchor="start" font-size="17" font-weight="400" fill="#fafafa"
-      >короб …000054</text
+      >{t("короб …000054", "case …000054")}</text
     >
     <rect x="231" y="246" width="98" height="30" rx="15" fill="#113223"></rect>
     <text x="280.0" y="265" text-anchor="middle" font-size="15" font-weight="500" fill="#4bdd8c"
-      >принят</text
+      >{t("принят", "accepted")}</text
     >
     <rect x="16" y="297" width="328" height="56" rx="9" fill="#242329"></rect>
     <text x="31" y="330" text-anchor="start" font-size="17" font-weight="400" fill="#fafafa"
-      >короб …000078</text
+      >{t("короб …000078", "case …000078")}</text
     >
     <rect x="231" y="310" width="98" height="30" rx="15" fill="#113223"></rect>
     <text x="280.0" y="329" text-anchor="middle" font-size="15" font-weight="500" fill="#4bdd8c"
-      >принят</text
+      >{t("принят", "accepted")}</text
     >
     <rect x="16" y="361" width="328" height="56" rx="9" fill="#242329"></rect>
     <text x="31" y="394" text-anchor="start" font-size="17" font-weight="400" fill="#fafafa"
-      >короб …000061</text
+      >{t("короб …000061", "case …000061")}</text
     >
     <rect x="231" y="374" width="98" height="30" rx="15" fill="#113223"></rect>
     <text x="280.0" y="393" text-anchor="middle" font-size="15" font-weight="500" fill="#4bdd8c"
-      >принят</text
+      >{t("принят", "accepted")}</text
     >
     <text x="180.0" y="490" text-anchor="middle" font-size="21" font-weight="600" fill="#4bdd8c"
-      >Напечатано</text
+      >{t("Напечатано", "Printed")}</text
     >
     <text x="180.0" y="520" text-anchor="middle" font-size="15" font-weight="600" fill="#c2c2ca"
-      >Палета · TSC TE200</text
+      >{t("Палета · TSC TE200", "Pallet · TSC TE200")}</text
     >
     <rect x="127" y="625" width="106" height="4" rx="2" fill="#fafafa"></rect>
   </svg></template

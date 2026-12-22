@@ -33,4 +33,8 @@ const siteConfig = readPublicSiteConfig({ PUBLIC_PHONE: import.meta.env.PUBLIC_P
     </div>
   </main>
   <LandingFooter page={metadata} />
+  <script>
+    import { browserLandingRuntime, initLanding } from "../scripts/site";
+    initLanding(document, browserLandingRuntime(window));
+  </script>
 </BaseLayout>

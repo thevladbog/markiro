@@ -53,12 +53,26 @@ const homeNav = [
 ];
 const nav: readonly { readonly href: string; readonly label: string }[] =
   locale === "en"
-    ? SITE_NAV_EN
+    ? path === "/en/"
+      ? [
+        { href: "#workplaces", label: "Workstations" },
+        { href: "#features", label: "Features" },
+        { href: "#work", label: "Office" },
+        { href: "#chz", label: "Chestny ZNAK" },
+        { href: "#unf", label: "1C" },
+        { href: "#prices", label: "Pricing" },
+        { href: "#faq", label: "FAQ" },
+      ] : SITE_NAV_EN
     : path === "/"
       ? homeNav
       : ["/skachat/", "/stoimost/"].includes(path)
         ? [...SITE_NAV.slice(0, 3), { href: "/stati/", label: "Статьи" }, ...SITE_NAV.slice(3)]
         : SITE_NAV;
+const menuNav = path === "/"
+  ? [...nav, {href:"/instruktsii/",label:"Инструкции"}, {href:"/stati/",label:"Статьи"}]
+  : path === "/en/"
+    ? [...nav, {href:"/en/instructions/",label:"Instructions"}, {href:"/en/articles/",label:"Articles"}]
+    : nav;
 // The download page is Russian only, so English links to it say so with hreflang.
 const downloadLang = locale === "en" ? "ru" : undefined;
 const themes = [
@@ -68,7 +82,7 @@ const themes = [
 ] as const;
 ---
 
-<header class:list={["ax-header",{ "production-header": path === "/" }]} data-header>
+<header class="ax-header production-header" data-header>
   <div class="ax-header__bar">
     <a class="ax-header__brand" href={copy.home} aria-label={copy.homeLabel}>
       <BrandMark locale={locale} />
@@ -81,6 +95,7 @@ const themes = [
     </nav>
 
     <div class="ax-header__actions">
+      <slot name="languages" />
       <div class="ax-theme">
         <button
           class="ax-icon-button ax-theme__toggle"
@@ -124,6 +139,7 @@ const themes = [
         aria-label={copy.menuOpen}
         data-menu-open-label={copy.menuOpen}
         data-menu-close-label={copy.menuClose}
+        data-menu-label={locale === "en" ? "Menu" : "Меню"}
         data-menu-trigger
       >
         <Icon name="menu" class="ax-menu-icon ax-menu-icon--open" />
@@ -134,7 +150,7 @@ const themes = [
 
   <div class="ax-menu" id="ax-menu" data-menu>
     <nav class="ax-menu__nav" aria-label={copy.sections}>
-      {(path==="/"?[...nav,{href:"/instruktsii/",label:"Инструкции"},{href:"/stati/",label:"Статьи"}]:nav).map((item) => (
+      {menuNav.map((item) => (
         <a href={item.href} aria-current={item.href === path ? "page" : undefined}>
           {item.label}
           <Icon name="arrow-right" />

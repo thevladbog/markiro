@@ -1,5 +1,5 @@
 ---
-import { Picture } from "astro:assets";
+import { Image } from "astro:assets";
 
 import pereval from "../../assets/standalone/clients/mikhaylovsky-pereval-logo.png";
 import perevalWhite from "../../assets/standalone/clients/mikhaylovsky-pereval-logo-white.png";
@@ -14,34 +14,24 @@ interface Props {
 const { kicker, locale = "ru" } = Astro.props;
 // Logos of customers who agreed to be shown (ООО «АТОЛЛ» for «Михайловский перевал», Rebel Apple).
 const clients = [
-  { name: "Rebel Apple", light: rebelApple, dark: rebelAppleWhite, width: 168, wordmark: false },
+  { name: "Rebel Apple", light: rebelApple, dark: rebelAppleWhite, width: 145 },
   {
     name: locale === "en" ? "Mikhaylovsky Pereval" : "Михайловский перевал",
     light: pereval,
     dark: perevalWhite,
-    width: 72,
-    wordmark: true,
+    width: 78,
   },
 ] as const;
-const loops = [0, 1] as const;
-const repeatedClients = Array.from({ length: 8 }, () => clients).flat();
 ---
 
-<section class="ax-clients" aria-labelledby="clients-title">
-  <p class="ax-kicker ax-kicker--muted ax-clients__kicker" id="clients-title">{kicker}</p>
-  <div class="ax-clients__viewport">
-    <div class="ax-clients__track">
-      {loops.map((loop) => (
-        <ul class="ax-clients__list" aria-hidden={loop === 0 ? undefined : "true"}>
-          {repeatedClients.map((client, index) => (
-            <li class="ax-clients__item" aria-hidden={index >= clients.length ? "true" : undefined}>
-              <Picture class="ax-clients__logo ax-on-light" src={client.light} alt="" widths={[client.width, client.width * 2]} sizes={`${client.width}px`} formats={["avif", "webp"]} loading="lazy" />
-              <Picture class="ax-clients__logo ax-on-dark" src={client.dark} alt="" widths={[client.width, client.width * 2]} sizes={`${client.width}px`} formats={["avif", "webp"]} loading="lazy" />
-              <span class:list={[client.wordmark ? "ax-clients__name" : "ax-visually-hidden"]}>{client.name}</span>
-            </li>
-          ))}
-        </ul>
-      ))}
-    </div>
+<section class="partners inner" aria-labelledby="clients-title">
+  <h2 id="clients-title">{kicker}</h2>
+  <div class="logos">
+    {clients.map(({ name, light, dark, width }) => (
+      <span>
+        <Image class="ax-on-light" src={light} alt={name} width={width * 2} format="webp" loading="lazy" />
+        <Image class="ax-on-dark" src={dark} alt={name} width={width * 2} format="webp" loading="lazy" />
+      </span>
+    ))}
   </div>
 </section>

@@ -3,9 +3,9 @@ import { findSeoPage } from "../content/pages";
 import { buildPageGraph } from "./seo";
 
 describe("English V4 home", () => {
-  it("matches the manual-packing message and separates office, station and handheld roles", () => {
+  it("matches the production shift message and separates office, station and handheld roles", () => {
     const page = findSeoPage("/en/");
-    expect(page.heading).toBe("Aggregation software for manually packed products");
+    expect(page.heading).toBe("Product marking on the production line");
     const nodes = buildPageGraph(page)["@graph"];
     expect(nodes.find((n) => n["@type"] === "WebPage")).toMatchObject({
       name: page.heading,
@@ -16,6 +16,18 @@ describe("English V4 home", () => {
     expect(software).toMatchObject({
       operatingSystem: ["Windows 10", "Windows 11"],
       inLanguage: "ru",
+      offers: [
+        {
+          price: 60000,
+          addOn: {
+            price: 18000,
+            priceCurrency: "RUB",
+            name: "Direct Chestny ZNAK integration for one year",
+          },
+        },
+        { price: 120000 },
+        { price: 240000 },
+      ],
     });
     expect(software?.featureList).toEqual(
       expect.arrayContaining([

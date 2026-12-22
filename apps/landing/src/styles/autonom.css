@@ -707,71 +707,9 @@
 
 /* ───── Clients ───── */
 
-.ax-clients {
-  overflow: hidden;
-  padding: 3rem 0;
-  border-block: 1px solid var(--line);
-  background: var(--ax-section);
-  text-align: center;
-}
-
-.ax-clients__kicker {
-  margin-bottom: 1.75rem;
-  letter-spacing: 0.16em;
-}
-
-.ax-clients__viewport {
-  position: relative;
-  overflow: hidden;
-  mask-image: linear-gradient(90deg, transparent, #000 15%, #000 85%, transparent);
-}
-
-.ax-clients__track {
-  display: flex;
-  width: max-content;
-  animation: ax-marquee 40s linear infinite;
-}
-
-.ax-clients__list {
-  display: flex;
-  align-items: center;
-  flex: none;
-  justify-content: space-around;
-  min-width: 100vw;
-  gap: 4rem;
-  margin: 0;
-  padding: 0 2rem;
-  list-style: none;
-}
-
-.ax-clients__item {
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-}
-
-.ax-clients__logo {
-  display: block;
-  width: auto;
-  height: 4.25rem;
-}
-
-.ax-clients__name {
-  color: var(--fg-1);
-  font: 600 1rem / 1.15 var(--font-ui);
-  text-align: left;
-  white-space: pre-line;
-}
-
 [data-theme="light"] .ax-on-dark,
 [data-theme="dark"] .ax-on-light {
   display: none;
-}
-
-@keyframes ax-marquee {
-  to {
-    transform: translateX(-50%);
-  }
 }
 
 /* ───── Local network (dark) ───── */
@@ -3051,10 +2989,6 @@ li.ax-compare__ours {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ax-clients__track {
-    animation: none;
-  }
-
   .ax-spinner {
     animation-duration: 2s;
   }

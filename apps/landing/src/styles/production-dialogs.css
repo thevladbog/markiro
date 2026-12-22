@@ -28,7 +28,8 @@
   width: 22px;
 }
 .production .close:hover {
-  background: #deeee7;
+  background: var(--control-hover);
+  color: var(--ink);
 }
 .production dialog h2 {
   font-size: 31px;
@@ -311,7 +312,8 @@
   padding-right: 50px;
 }
 .production #viewer #scale:hover {
-  background: #d7f0e2;
+  background: var(--control-hover);
+  color: var(--ink);
 }
 @media (max-width: 700px) {
   .production #selection h2 {
@@ -625,7 +627,7 @@
 }
 .production #launchModes {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
 }
 .production #launchModes button {
@@ -891,7 +893,7 @@
   min-height: 110px;
 }
 .production #request :is(input, textarea):focus-visible {
-  outline: 3px solid #1972b6;
+  outline: 3px solid var(--focus-ring);
   outline-offset: 2px;
 }
 .production #request .recipient strong {
@@ -1693,6 +1695,8 @@
   overflow: hidden;
 }
 .production #selection .details {
+  padding-block: 8px 12px;
+  scroll-padding-block: 8px 12px;
   min-height: 0;
   overflow-y: auto;
   flex: 0 1 auto;
@@ -1737,6 +1741,8 @@
 }
 .production #selection .approvalRow .cta {
   min-height: 50px;
+  height: auto;
+  min-width: 0;
   flex: 1 1 50%;
 }
 .production #seatRestore {
@@ -2105,13 +2111,13 @@
   border-radius: 11px;
   font-size: 15px;
   font-weight: 600;
-  color: #134739;
+  color: var(--ink);
   line-height: 1.2;
 }
 .production #viewer #peer button[aria-pressed="true"],
 .production #handParts button[aria-pressed="true"] {
   color: white;
-  background: var(--green);
+  background: var(--action);
 }
 .production #viewer #peer button[aria-pressed="true"]:before,
 .production #handParts button[aria-pressed="true"]:before {
@@ -2129,7 +2135,7 @@
   min-height: 44px;
 }
 .production #viewer.compareHandheld[open] p {
-  color: #28443e;
+  color: var(--ink);
 }
 .production #viewer.compareHandheld[open] :is(#peer, #handParts) {
   background: var(--surface-card);
@@ -2162,7 +2168,7 @@
 }
 .production #viewer #peer button:focus-visible,
 .production #viewer #handParts button:focus-visible {
-  outline: 3px solid #1972b6;
+  outline: 3px solid var(--focus-ring);
   outline-offset: 1px;
 }
 .production #viewer:has(#parts:not([hidden])) #peer button {

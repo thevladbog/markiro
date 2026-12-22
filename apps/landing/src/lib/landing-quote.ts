@@ -1,9 +1,20 @@
 import { invoiceHref } from "../content/autonom";
-import { EXTRAS, SETUP, SETUP_LABELS, money, formatRoubles, type Tariff } from "../content/pricing";
+import { homeLocale } from "../content/home-locale";
+import type { Locale } from "../content/pages";
+import { EXTRAS, SETUP, formatRoubles, type Tariff } from "../content/pricing";
 
 // More counts all additional workplaces, including the one bundled with a new line.
 // Custom configurations go into a draft: the invoice form only knows the base tariff.
-export function quote(p: Tariff, add: boolean, i: number, more = 0, line = false, logo = false) {
+export function quote(
+  p: Tariff,
+  add: boolean,
+  i: number,
+  more = 0,
+  line = false,
+  logo = false,
+  locale: Locale = "ru",
+) {
+  const { t, money, setupLabels: SETUP_LABELS } = homeLocale(locale);
   const once = SETUP[i];
   const lines = p.features[0];
   if (
@@ -15,64 +26,89 @@ export function quote(p: Tariff, add: boolean, i: number, more = 0, line = false
     (add && p.code !== "start") ||
     (more && p.code === "start")
   )
-    throw new RangeError("Недопустимый расчёт");
+    throw new RangeError(t("Недопустимый расчёт", "Invalid estimate"));
   const quantity = p.baseSeats + more,
     seatCount = more - Number(line),
     seatCost = seatCount * EXTRAS.seat;
   if (seatCount < 0 || (logo && p.code !== "line") || (line && p.code === "start"))
-    throw Error("Недопустимый состав тарифа");
+    throw Error(t("Недопустимый состав тарифа", "Invalid plan configuration"));
   const lineCost = line ? EXTRAS.line : 0,
     logoCost = logo ? EXTRAS.logo : 0;
-  const lineText = line ? (p.code === "line" ? "2 линии" : "до 4 линий") : lines.toLowerCase();
+  const lineText = line
+    ? p.code === "line"
+      ? t("2 линии", "2 lines")
+      : t("до 4 линий", "up to 4 lines")
+    : lines.toLowerCase();
   const logoText =
     p.code === "workshop"
-      ? "включён"
+      ? t("включён", "included")
       : logo
-        ? formatRoubles(EXTRAS.logo) + " ₽ в год"
+        ? formatRoubles(EXTRAS.logo) + t(" ₽ в год", " RUB per year")
         : p.code === "start"
-          ? "не включён"
-          : "не добавлен";
+          ? t("не включён", "not included")
+          : t("не добавлен", "not added");
   const extra = add ? EXTRAS.exchange : 0,
     annual = p.pricePerYear + extra + seatCost + lineCost + logoCost,
-    travel = i === 2 ? " + дорога" : "";
-  if (!Number.isSafeInteger(annual + once)) throw new RangeError("Слишком много мест");
-  const subject = "Счёт за «" + p.name + "»" + (add ? " с обменом с ЧЗ" : "");
-  const seats = "Рабочих мест — " + quantity + " · " + lineText;
+    travel = i === 2 ? t(" + дорога", " + travel") : "";
+  if (!Number.isSafeInteger(annual + once))
+    throw new RangeError(t("Слишком много мест", "Too many workstations"));
+  const subject =
+    t("Счёт за «", "Invoice for «") +
+    p.name +
+    "»" +
+    (add ? t(" с обменом с ЧЗ", " with Chestny ZNAK integration") : "");
+  const seats = t("Рабочих мест — ", "Workstations — ") + quantity + " · " + lineText;
   const summary = [
-    "Маркиро Автоном · «" + p.name + "» · 1 площадка",
+    t("Маркиро Автоном · «", "Markiro · «") + p.name + t("» · 1 площадка", "» · 1 site"),
     seats,
-    "Лицензия на год — " + money(p.pricePerYear),
+    t("Лицензия на год — ", "Annual licence — ") + money(p.pricePerYear),
   ];
-  if (line) summary.push("Линия с местом — " + money(EXTRAS.line) + " в год");
-  if (seatCount) summary.push("Доп. места — " + seatCount + " × " + money(EXTRAS.seat) + " в год");
-  summary.push("Логотип — " + logoText);
+  if (line)
+    summary.push(
+      t("Линия с местом — ", "Line with one seat — ") +
+        money(EXTRAS.line) +
+        t(" в год", " per year"),
+    );
+  if (seatCount)
+    summary.push(
+      t("Доп. места — ", "Extra seats — ") +
+        seatCount +
+        " × " +
+        money(EXTRAS.seat) +
+        t(" в год", " per year"),
+    );
+  summary.push(t("Логотип — ", "Logo — ") + logoText);
   summary.push(
-    "Обмен с ЧЗ — " +
-      (add ? money(extra) + " в год" : p.code === "start" ? "не подключён" : "включён"),
+    t("Обмен с ЧЗ — ", "Chestny ZNAK integration — ") +
+      (add
+        ? money(extra) + t(" в год", " per year")
+        : p.code === "start"
+          ? t("не подключён", "off")
+          : t("включён", "included")),
   );
   const sums = [
-    "Первый год — " + money(annual + once) + travel,
-    "Продление — " + money(annual) + " в год",
+    t("Первый год — ", "First year — ") + money(annual + once) + travel,
+    t("Продление — ", "Annual renewal — ") + money(annual) + t(" в год", " per year"),
   ];
   const body = [
     ...summary,
-    "Прошу выставить счёт на " + money(annual) + ".",
+    t("Прошу выставить счёт на ", "Please issue an invoice for ") + money(annual) + ".",
     once
-      ? "Запуск — " +
-        SETUP_LABELS[i]?.toLocaleLowerCase("ru") +
+      ? t("Запуск — ", "Setup — ") +
+        SETUP_LABELS[i]?.toLocaleLowerCase(locale) +
         ", " +
         money(once) +
         travel +
-        ". Прошу согласовать отдельно."
-      : "Самостоятельный запуск — 0 ₽.",
+        t(". Прошу согласовать отдельно.", ". Please confirm separately.")
+      : t("Самостоятельный запуск — 0 ₽.", "Self-service setup — 0 RUB."),
     ...sums,
   ].join("\n");
   const neutral = [
     ...summary,
     p.features[2],
-    "Запуск разово · " + SETUP_LABELS[i] + " — " + money(once) + travel,
+    t("Запуск разово · ", "One-time setup · ") + SETUP_LABELS[i] + " — " + money(once) + travel,
     ...sums,
-    "Без НДС и оборудования.",
+    t("Без НДС и оборудования.", "Excludes VAT and equipment."),
   ].join("\n");
   return {
     quantity,

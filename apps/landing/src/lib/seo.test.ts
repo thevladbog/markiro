@@ -575,6 +575,8 @@ describe("SEO generators", () => {
       softwareHelp: { "@type": "CreativeWork", url: "https://markiro.app/en/instructions/" },
     });
     expect(en?.featureList).toEqual([
+      "Direct Chestny ZNAK integration for supported product categories",
+      "CSV export of case and pallet contents for 1C:UNF",
       "Office on PC: shifts, products and production results.",
       "Station: code checks, case and pallet aggregation, and SSCC label printing.",
       "Build cases and pallets in one aggregation shift, on a station or a handheld.",

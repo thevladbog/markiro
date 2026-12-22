@@ -787,7 +787,7 @@ export const SEO_PAGES: readonly SeoPageDefinition[] = [
     path: "/en/",
     alternatePath: "/",
     locale: "en",
-    title: "Aggregation software for manual packing | Markiro",
+    title: "Product marking and aggregation on PC and handheld | Markiro",
     description: PRODUCT_FACTS_EN.description,
     heading: PRODUCT_FACTS_EN.heading,
     navigationLabel: "Markiro",
