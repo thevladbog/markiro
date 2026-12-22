@@ -3812,3 +3812,12 @@ html:has(.production) {
     width: min(1440px, 96%);
   }
 }
+
+/* Reserve the mobile link grid while the footer is off screen. Its two headings
+   are the only text on the home page that needs the bold font files. */
+@media screen and (max-width: 700px) {
+  .production-header ~ .v4-footer .v4-footer__grid {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 38.25rem;
+  }
+}

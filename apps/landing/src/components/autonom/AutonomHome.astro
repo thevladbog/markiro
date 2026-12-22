@@ -11,7 +11,7 @@ import type { SeoPageDefinition } from "../../content/pages";
 import { buildPageGraph } from "../../lib/seo";
 import { readPublicSiteConfig } from "../../lib/site-config";
 import AutonomPage from "./AutonomPage.astro";
-import "../../styles/production.css";
+import homeStyles from "../../styles/production.css?inline";
 interface Props {
   page: SeoPageDefinition;
 }
@@ -26,14 +26,16 @@ const phone = readPublicSiteConfig({ PUBLIC_PHONE: import.meta.env.PUBLIC_PHONE 
 ---
 
 <AutonomPage metadata={page} graph={buildPageGraph(page)} phone={phone}>
-  <link
-    slot="preload"
-    rel="preload"
-    as="image"
-    fetchpriority="high"
-    imagesrcset={scene.srcSet.attribute}
-    imagesizes={sceneSizes}
-  />
+  <Fragment slot="preload">
+    <link
+      rel="preload"
+      as="image"
+      fetchpriority="high"
+      imagesrcset={scene.srcSet.attribute}
+      imagesizes={sceneSizes}
+    />
+    <style is:inline data-home set:html={homeStyles} />
+  </Fragment>
   <div class="production">
     <Demo>
       <img

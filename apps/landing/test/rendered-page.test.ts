@@ -2376,6 +2376,9 @@ describe("standalone pages: home, /skachat/, /stoimost/", () => {
     expect(preload?.getAttribute("imagesrcset")).toBe(scene?.getAttribute("srcset"));
     expect(preload?.getAttribute("imagesizes")).toBe(scene?.getAttribute("sizes"));
     expect(home?.querySelector('link[rel="preload"]')).toBe(preload);
+    expect(home?.querySelector("head style[data-home]")?.textContent).toContain(
+      ".production .hero",
+    );
     for (const font of home?.querySelectorAll('link[rel="preload"][as="font"]') ?? []) {
       expect(font.getAttribute("media")).toBe("(min-width: 701px)");
     }

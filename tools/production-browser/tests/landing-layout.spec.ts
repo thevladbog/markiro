@@ -147,6 +147,44 @@ test("download never contains a third-party captcha", async ({ page }) => {
 
 test.describe("mobile device preview", () => {
   test.use({ viewport: { width: 412, height: 823 }, deviceScaleFactor: 1.75 });
+  test("reserves the footer links without loading their bold face above the fold", async ({
+    page,
+  }) => {
+    // A Playwright trace snapshot can force offscreen layout. Observe the first
+    // skipped render in the page itself, before the trace reads the footer.
+    await page.addInitScript(() => {
+      document.addEventListener(
+        "contentvisibilityautostatechange",
+        (event) => {
+          const grid = event.target;
+          if (!(grid instanceof HTMLElement) || !grid.matches(".v4-footer__grid")) return;
+          if (!("skipped" in event && event.skipped) || grid.dataset.firstSkip) return;
+          grid.dataset.firstSkip = [...document.fonts].some(
+            (font) => font.weight === "700" && font.status !== "unloaded",
+          )
+            ? "loaded"
+            : "deferred";
+        },
+        true,
+      );
+    });
+    await page.goto("/");
+    const footer = page.locator(".v4-footer__grid");
+    await expect(footer).toHaveAttribute("data-first-skip", "deferred");
+    const height = () => footer.evaluate((el) => el.getBoundingClientRect().height);
+    const reserved = await height();
+    const boldLoaded = () =>
+      page.evaluate(() =>
+        [...document.fonts].some(
+          (font) =>
+            font.family === "IBM Plex Sans" && font.weight === "700" && font.status === "loaded",
+        ),
+      );
+    await footer.scrollIntoViewIfNeeded();
+    await expect(footer.getByText("Продукт", { exact: true })).toBeInViewport();
+    await expect.poll(boldLoaded).toBe(true);
+    expect(Math.abs((await height()) - reserved)).toBeLessThan(8);
+  });
   test("serves a station screenshot close to the visible screen's pixel width", async ({
     page,
   }) => {
