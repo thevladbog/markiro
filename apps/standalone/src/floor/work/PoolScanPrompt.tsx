@@ -1,7 +1,7 @@
 import { Button, UiSymbol } from "@markiro/ui";
 import { useTranslation } from "react-i18next";
 
-import type { PoolStock } from "../../host/pools.js";
+import type { PoolStockTotals } from "./pool.js";
 import type { SsccPool } from "../../host/protocol.js";
 import "./pool-scan.css";
 
@@ -10,7 +10,7 @@ interface Props {
   policy: SsccPool;
   shiftNumber: string;
   completed: { B: boolean; P: boolean; M: boolean };
-  stock: PoolStock | null;
+  stock: PoolStockTotals | null;
   online: boolean;
   onShowShift: () => void;
 }

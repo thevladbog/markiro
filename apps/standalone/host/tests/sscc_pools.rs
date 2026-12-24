@@ -179,6 +179,111 @@ async fn incomplete_restore_holds_only_new_issuance_on_disputed_counters() {
 }
 
 #[tokio::test]
+async fn conditional_stock_binds_the_checked_grants_device_and_restore_epoch() {
+    let a = admin().await;
+    let setup = shift_setup(&a).await;
+    let (other, second) = pair_device(&a.app, "station").await;
+    sqlx::query("UPDATE lines SET max_stations=2 WHERE id=?")
+        .bind(&setup.line)
+        .execute(&a.app.state.pool)
+        .await
+        .unwrap();
+    let mut body = shift_body(&setup);
+    body["ssccPool"] = json!({"source":"general","order":"BM"});
+    let shift = plan_shift(&a, body).await;
+    let id = shift["id"].as_str().unwrap();
+    for key in [&a.key, &second] {
+        select_line(&a, key, &setup.line).await;
+        let (status, result) = device_call(
+            &a,
+            key,
+            "POST",
+            &format!("/v1/device/shifts/{id}/enter"),
+            Some(json!({"supports":["sscc_pool","multi-station-v1","sscc-extensions-v1"]})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{result}");
+    }
+    let (_, roll) = a
+        .call(
+            "POST",
+            "/v1/office/sscc/pools",
+            Some(json!({"requestId":uuid::Uuid::new_v4(),"boxes":2,"pallets":0,"copies":0})),
+        )
+        .await;
+    let path = format!("/v1/device/sscc/stock/{id}");
+    let get = async |key: &str, version: &str| {
+        let (status, result) =
+            device_call(&a, key, "GET", &format!("{path}?ifVersion={version}"), None).await;
+        assert_eq!(status, StatusCode::OK, "{result}");
+        result
+    };
+    // Older stations receive exactly the previous response.
+    let legacy = device_call(&a, &a.key, "GET", &path, None).await.1;
+    assert_eq!(legacy, json!({"boxes":2,"pallets":0,"assigned":[]}));
+    let first = get(&second, "").await;
+    let version = first["version"].as_str().expect("full versioned stock");
+    assert_eq!(version.len(), 64);
+    assert_eq!(get(&second, version).await, json!({"unchanged":version}));
+    let other_station = get(&a.key, version).await;
+    assert_eq!(other_station["assigned"], json!([]));
+    assert_ne!(other_station["version"], version);
+
+    // Assignment moves a box from free to dedicated without changing the total.
+    let action = format!("/v1/office/sscc/pools/{}", roll["id"].as_str().unwrap());
+    let (status, result) = a
+        .call(
+            "POST",
+            &action,
+            Some(json!({"action":"assign","shiftId":id,"deviceId":other,"from":1,"to":1})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    let assigned = get(&second, version).await;
+    assert_eq!(assigned["boxes"], first["boxes"]);
+    assert_eq!(assigned["assigned"][0]["sscc"], roll["items"][0]["sscc"]);
+    assert_ne!(assigned["version"], version);
+    let version = assigned["version"].as_str().unwrap();
+    assert_eq!(get(&second, version).await, json!({"unchanged":version}));
+    // Two snapshots with one claimed and one assigned box each. Even the
+    // length of the assignment list stays the same while its contents change.
+    let (status, result) = a
+        .call(
+            "POST",
+            &action,
+            Some(json!({"action":"assign","shiftId":id,"deviceId":other,"from":2,"to":2})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    let select_assignment = async |position: i64| {
+        sqlx::query("UPDATE sscc_pool_items SET assigned=(position=?) WHERE pool_id=?")
+            .bind(position)
+            .bind(roll["id"].as_str().unwrap())
+            .execute(&a.app.state.pool)
+            .await
+            .unwrap();
+    };
+    select_assignment(1).await;
+    let before = get(&second, version).await;
+    select_assignment(2).await;
+    let assigned = get(&second, before["version"].as_str().unwrap()).await;
+    assert_eq!(assigned["boxes"], before["boxes"]);
+    assert_eq!(assigned["pallets"], before["pallets"]);
+    assert_eq!(assigned["assigned"].as_array().unwrap().len(), 1);
+    assert_eq!(assigned["assigned"][0]["sscc"], roll["items"][1]["sscc"]);
+    assert_ne!(assigned["version"], before["version"]);
+    let version = assigned["version"].as_str().unwrap();
+    sqlx::query("UPDATE site SET restore_epoch=? WHERE id=1")
+        .bind(uuid::Uuid::new_v4().to_string())
+        .execute(&a.app.state.pool)
+        .await
+        .unwrap();
+    let restored = get(&second, version).await;
+    assert_eq!(restored["assigned"], assigned["assigned"]);
+    assert_ne!(restored["version"], version);
+}
+
+#[tokio::test]
 async fn concurrent_claim_has_one_winner_and_one_replay() {
     let admin = admin().await;
     let setup = shift_setup(&admin).await;
@@ -291,6 +396,327 @@ async fn concurrent_claim_has_one_winner_and_one_replay() {
 }
 
 #[tokio::test]
+async fn dedicated_roll_locks_label_fields_from_issue_even_before_paper_is_confirmed() {
+    use support::app::{audit_trail, host_revision, office_template};
+    let a = admin().await;
+    let setup = shift_setup(&a).await;
+    let another = office_template(&a, "box", true, Value::Null).await;
+    let mut body = shift_body(&setup);
+    body["ssccPool"] = json!({"source":"shift","order":"BM"});
+    let shift = plan_shift(&a, body).await;
+    let id = shift["id"].as_str().unwrap();
+    let path = format!("/v1/office/shifts/{id}");
+    let (status, roll) = a
+        .call(
+            "POST",
+            "/v1/office/sscc/pools",
+            Some(json!({
+                "requestId":uuid::Uuid::new_v4(),"shiftId":id,"boxes":2,"pallets":0,"copies":0
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{roll}");
+    assert_eq!(roll["shiftLabel"]["productionDate"], "2026-10-08");
+    assert_eq!(roll["shiftLabel"]["boxCapacity"], 12);
+    let url = format!("/v1/office/sscc/pools/{}", roll["id"].as_str().unwrap());
+    let revision = host_revision(&a.app).await;
+    for printed in [0, 2] {
+        let current = if printed == 0 {
+            roll.clone()
+        } else {
+            a.call(
+                "POST",
+                &url,
+                Some(json!({"action":"printed","position":printed})),
+            )
+            .await
+            .1
+        };
+        assert_eq!(current["printed"], printed);
+        for mut edit in [
+            json!({"productionDate":"2026-10-12","boxCapacity":6}),
+            json!({"productionDate":"2026-10-12"}),
+            json!({"boxCapacity":6}),
+            json!({"boxTemplateId":another}),
+            json!({"lotNumber":"B42"}),
+        ] {
+            edit["expectedRev"] = shift["rev"].clone();
+            let (status, error) = a.call("PUT", &path, Some(edit)).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{error}");
+            assert_eq!(error["error"]["details"]["constraint"], "sscc_pool");
+        }
+        assert_eq!(host_revision(&a.app).await, revision);
+        assert!(audit_trail(&a.app, "shift.update").await.is_empty());
+        assert_eq!(a.call("GET", &path, None).await.1, shift);
+        assert_eq!(a.call("GET", &url, None).await.1, current);
+    }
+    let (status, changed) = a
+        .call(
+            "PUT",
+            &path,
+            Some(json!({
+                "expectedRev":shift["rev"],"plannedQty":96,"plannedDate":"2026-10-12",
+                "boxCapacity":12,"boxTemplateId":setup.template,"productionDate":"2026-10-08"
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    assert_eq!(changed["plannedQty"], 96);
+    assert_eq!(changed["plannedDate"], "2026-10-12");
+    assert_eq!(
+        a.call("GET", &url, None).await.1["shiftLabel"],
+        roll["shiftLabel"]
+    );
+    // A held roll can still return to service after inspection. Only permanent
+    // spoilage of every label releases the plan, never the history.
+    sqlx::query("UPDATE sscc_pool_items SET held_at='restore' WHERE pool_id=?")
+        .bind(roll["id"].as_str().unwrap())
+        .execute(&a.app.state.pool)
+        .await
+        .unwrap();
+    let update = || {
+        a.call(
+            "PUT",
+            &path,
+            Some(json!({
+                "expectedRev":changed["rev"],"productionDate":"2026-10-12","boxCapacity":6
+            })),
+        )
+    };
+    for item in roll["items"].as_array().unwrap() {
+        assert_eq!(update().await.0, StatusCode::CONFLICT);
+        assert_eq!(
+            a.call(
+                "POST",
+                &url,
+                Some(json!({
+                    "action":"spoil","sscc":item["sscc"]
+                }))
+            )
+            .await
+            .0,
+            StatusCode::OK
+        );
+    }
+    let (status, changed) = update().await;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    assert_eq!(changed["boxCapacity"], 6);
+    assert_eq!(
+        a.call("GET", &url, None).await.1["shiftLabel"],
+        roll["shiftLabel"]
+    );
+    let (_, replacement) = a
+        .call(
+            "POST",
+            "/v1/office/sscc/pools",
+            Some(json!({
+                "requestId":uuid::Uuid::new_v4(),"shiftId":id,"boxes":2,"pallets":0,"copies":0
+            })),
+        )
+        .await;
+    assert_eq!(replacement["shiftLabel"]["boxCapacity"], 6);
+    assert_eq!(replacement["shiftLabel"]["productionDate"], "2026-10-12");
+}
+
+#[tokio::test]
+async fn dedicated_roll_replays_issued_product_lot_and_layout_through_first_entry() {
+    let a = admin().await;
+    let setup = shift_setup(&a).await;
+    sqlx::query("UPDATE label_templates SET spec=json_set(spec,'$.elements',json(?)) WHERE id=?")
+        .bind(json!([{"kind":"field","field":"shift.lotNumber"}]).to_string())
+        .bind(&setup.template)
+        .execute(&a.app.state.pool)
+        .await
+        .unwrap();
+    let mut body = shift_body(&setup);
+    body["lotNumber"] = json!("A123");
+    body["ssccPool"] = json!({"source":"shift","order":"BM"});
+    let shift = plan_shift(&a, body).await;
+    let id = shift["id"].as_str().unwrap();
+    let make =
+        || json!({"requestId":uuid::Uuid::new_v4(),"shiftId":id,"boxes":2,"pallets":0,"copies":0});
+    let issue = |request| a.call("POST", "/v1/office/sscc/pools", Some(request));
+    let request = make();
+    let (status, roll) = issue(request.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{roll}");
+    let url = format!("/v1/office/sscc/pools/{}", roll["id"].as_str().unwrap());
+    let label = &roll["shiftLabel"];
+    assert_eq!(label["lotNumber"], "A123");
+    let (status, error) = a
+        .call(
+            "PUT",
+            &format!("/v1/office/shifts/{id}"),
+            Some(json!({
+                "expectedRev":shift["rev"],"lotNumber":null
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{error}");
+    assert_eq!(error["error"]["details"]["constraint"], "sscc_pool");
+    sqlx::query("UPDATE products SET print_name='Другой товар', shelf_life_days=3 WHERE id=?")
+        .bind(&setup.product)
+        .execute(&a.app.state.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE label_templates SET spec=json_set(spec,'$.widthMm',100),rev=rev+1 WHERE id=?",
+    )
+    .bind(&setup.template)
+    .execute(&a.app.state.pool)
+    .await
+    .unwrap();
+    assert_eq!(a.call("GET", &url, None).await.1, roll);
+    assert_eq!(issue(request).await.1, roll);
+    assert_eq!(label["boxTemplate"]["spec"]["widthMm"], 58);
+    assert_eq!(issue(make()).await.1["shiftLabel"], *label);
+    select_line(&a, &a.key, &setup.line).await;
+    let (status, entered) = device_call(
+        &a,
+        &a.key,
+        "POST",
+        &format!("/v1/device/shifts/{id}/enter"),
+        Some(
+            json!({"supports":["sscc_pool","lot-number","multi-station-v1","sscc-extensions-v1"]}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{entered}");
+    for key in ["product", "boxTemplate", "lotNumber"] {
+        assert_eq!(entered["snapshot"][key], label[key]);
+    }
+    assert_eq!(issue(make()).await.1["shiftLabel"], *label);
+    let (status, repeat) = a
+        .call(
+            "POST",
+            &url,
+            Some(json!({
+                "action":"reprint","sscc":roll["items"][0]["sscc"]
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{repeat}");
+    assert_eq!(repeat, roll);
+}
+
+#[tokio::test]
+async fn upgrade_uses_only_a_snapshot_that_predates_the_legacy_roll() {
+    use markiro_host::{
+        backup::{copy::make_copy, Backups},
+        restore::restore,
+        server::AppState,
+    };
+    use markiro_proto::backup::BackupTrigger;
+    use sqlx::Connection;
+    use support::app::{bootstrap_body, host_revision, login};
+    use support::backup::{stop, worker_conn};
+    let mut a = admin().await;
+    let setup = shift_setup(&a).await;
+    let mut body = shift_body(&setup);
+    body["ssccPool"] = json!({"source":"shift","order":"BM"});
+    let planned = plan_shift(&a, body.clone()).await;
+    let shift = plan_shift(&a, body).await;
+    let id = shift["id"].as_str().unwrap();
+    let issue = |id: &str| {
+        a.call(
+            "POST",
+            "/v1/office/sscc/pools",
+            Some(json!({
+                "requestId":uuid::Uuid::new_v4(),"shiftId":id,"boxes":2,"pallets":0,"copies":0
+            })),
+        )
+    };
+    let (status, pending) = issue(planned["id"].as_str().unwrap()).await;
+    assert_eq!(status, StatusCode::OK, "{pending}");
+    let (status, before) = issue(id).await;
+    assert_eq!(status, StatusCode::OK, "{before}");
+    select_line(&a, &a.key, &setup.line).await;
+    let (status, entered) = device_call(
+        &a,
+        &a.key,
+        "POST",
+        &format!("/v1/device/shifts/{id}/enter"),
+        Some(json!({"supports":["sscc_pool","multi-station-v1","sscc-extensions-v1"]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{entered}");
+    let (status, after) = issue(id).await;
+    assert_eq!(status, StatusCode::OK, "{after}");
+    // Both records share the same clock tick. The audit sequence, not a
+    // comparison of timestamps, proves the order of the transactions.
+    assert_eq!(before["createdAt"], after["createdAt"]);
+    // Simulate the last release in a throwaway test database. Only the
+    // fixture loses the two new tables before the real backup and restore.
+    let mut conn = worker_conn(&a.app).await;
+    sqlx::raw_sql(
+        "DROP VIEW sscc_usable_shift_pools;
+         DROP TABLE sscc_pool_labels;
+         DROP TRIGGER sscc_pool_issued;
+         DROP TABLE sscc_pool_number_floors;
+         DELETE FROM _sqlx_migrations WHERE version IN (84,85);
+         UPDATE products SET shelf_life_days=3;",
+    )
+    .execute(&mut conn)
+    .await
+    .unwrap();
+    let dir = a.app.dir().join("backups");
+    std::fs::create_dir_all(&dir).unwrap();
+    let copy = make_copy(
+        &mut conn,
+        &dir,
+        a.app.state.now(),
+        BackupTrigger::Scheduled,
+        &a.app.state.host_id,
+    )
+    .await
+    .unwrap();
+    conn.close().await.unwrap();
+    let paths = stop(&a.app).await;
+    restore(&paths, &dir.join(copy.file), false, a.app.state.now())
+        .await
+        .unwrap();
+    let db = markiro_host::db::open(&paths.database_file())
+        .await
+        .unwrap();
+    let host = a.app.state.host_id.clone();
+    a.app.state = AppState::new(db, host.clone(), a.app.clock.clone())
+        .with_backups(Backups::from_paths(&paths, host));
+    let user = &bootstrap_body()["admin"];
+    a.token = login(
+        &a.app,
+        &a.key,
+        user["login"].as_str().unwrap(),
+        user["password"].as_str().unwrap(),
+    )
+    .await;
+    let revision = host_revision(&a.app).await;
+    let (status, error) = a
+        .call(
+            "PUT",
+            &format!("/v1/office/shifts/{}", planned["id"].as_str().unwrap()),
+            Some(json!({"expectedRev":planned["rev"],"boxCapacity":6})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{error}");
+    assert_eq!(error["error"]["details"]["constraint"], "sscc_pool");
+    assert_eq!(host_revision(&a.app).await, revision);
+    assert_eq!(
+        a.call("POST", "/v1/office/backups/resume", None).await.0,
+        StatusCode::OK
+    );
+    let url = |roll: &Value| format!("/v1/office/sscc/pools/{}", roll["id"].as_str().unwrap());
+    for roll in [&pending, &before] {
+        let (status, uncertain) = a.call("GET", &url(roll), None).await;
+        assert_eq!(status, StatusCode::OK, "{uncertain}");
+        assert_eq!(uncertain["items"][0]["sscc"], roll["items"][0]["sscc"]);
+        assert_eq!(uncertain["items"][0]["status"], "held");
+        assert_eq!(uncertain["shiftLabel"], Value::Null);
+    }
+    let (_, proven) = a.call("GET", &url(&after), None).await;
+    assert_eq!(proven["shiftLabel"], after["shiftLabel"]);
+    assert_eq!(proven["shiftLabel"]["product"]["shelfLifeDays"], 10);
+}
+
+#[tokio::test]
 async fn dedicated_roll_copies_spoilage_and_exclusive_offline_stock() {
     use support::app::{pallet_shift_body, pallet_template};
     let admin = admin().await;
@@ -313,6 +739,17 @@ async fn dedicated_roll_copies_spoilage_and_exclusive_offline_stock() {
     assert_eq!(label["product"]["printName"], "Молоко 3,2%");
     assert_eq!(label["product"]["gtin14"], "04600682000013");
     assert_eq!(label["palletTemplateId"], template);
+    for mut edit in [
+        json!({"palletBoxCapacity":30}),
+        json!({"palletTemplateId":setup.template}),
+    ] {
+        edit["expectedRev"] = shift["rev"].clone();
+        let (status, error) = admin
+            .call("PUT", &format!("/v1/office/shifts/{id}"), Some(edit))
+            .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{error}");
+        assert_eq!(error["error"]["details"]["constraint"], "sscc_pool");
+    }
     assert_eq!(items[0]["kind"], "pallet");
     assert_eq!(items[1]["position"], 3);
     assert_eq!(items[57]["position"], 59);

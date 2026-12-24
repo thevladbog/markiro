@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { Alert, Button, Card, Textarea } from "@markiro/ui";
+import { Alert, Button, Card, Checkbox, Textarea } from "@markiro/ui";
 
 import type { HostApi } from "../../host/api.js";
 import { PROTOCOL_VERSION } from "../../host/protocol.js";
@@ -31,12 +31,8 @@ function stamp(when: Date): string {
 }
 
 /**
- * «Сведения для поддержки»: one click builds the text (versions, role, link,
- * the last copy, the license state: `buildSupportReport`'s allowlist, no
- * secrets, and the usage statistics as one encrypted token only the maker
- * can open) and copies it. The text stays on screen to copy by hand when the
- * clipboard refuses, to save into a file, and «Написать в поддержку» opens a
- * letter with no body: the text is pasted, never put into the link.
+ * The user reviews a snapshot before copying or saving it. Changing the
+ * disclosure option invalidates the snapshot. Mail always opens empty.
  */
 export function SupportSection() {
   const { t } = useTranslation();
@@ -55,11 +51,18 @@ export function SupportSection() {
   const [copied, setCopied] = useState<Copied | null>(null);
   const [saved, setSaved] = useState<Saved | null>(null);
   const [mailFailed, setMailFailed] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [includeNetwork, setIncludeNetwork] = useState(false);
+  const [busy, setBusy] = useState<"build" | "copy" | "save" | null>(null);
+  const [buildFailed, setBuildFailed] = useState(false);
 
-  const build = async () => {
-    setBusy(true);
+  const resetPreview = () => {
+    setText(null);
+    setCopied(null);
     setSaved(null);
+    setBuildFailed(false);
+  };
+
+  const prepare = async () => {
     // The host's answer as of this click, not as of the page's opening.
     const fresh = await loadAboutData(about);
     queryClient.setQueryData(ABOUT_KEY, fresh);
@@ -80,30 +83,50 @@ export function SupportSection() {
       hostReachable: fresh.hello !== null,
       linkState: link.status?.state ?? null,
       hostAddress: fresh.hostAddress,
+      includeNetwork,
       hostId: fresh.hostId,
       lastBackupAt: backupState?.local.copies[0]?.createdAt ?? null,
     };
     // The counts by month, as of this click: an administrator's, else the block says why not.
-    const [usageResult, licenseResult] = await Promise.allSettled([
+    const [usageResult, licenseResult, queues] = await Promise.allSettled([
       session.call((token) => session.api.getUsageStats(token)),
       session.call((token) => session.api.getLicense(token)),
+      fresh.station === null ? null : (about.readQueues?.(fresh.station) ?? null),
     ]);
     const blocks = await collectSupportBlocks(SUPPORT_CONTRIBUTORS, {
       t,
       facts,
       about: fresh,
       read: readHost,
-      ...(usageResult === undefined ? {} : { usage: usageLoadOf(usageResult) }),
-      ...(licenseResult === undefined ? {} : { license: licenseLoadOf(licenseResult) }),
+      queues: queues.status === "fulfilled" ? queues.value : null,
+      usage: usageLoadOf(usageResult),
+      license: licenseLoadOf(licenseResult),
     });
-    const report = buildSupportReport(facts, t, blocks);
-    setText(report);
-    setCopied((await copyText(report)) ? "copied" : "failed");
-    setBusy(false);
+    return buildSupportReport(facts, t, blocks);
+  };
+
+  const build = async () => {
+    resetPreview();
+    setBusy("build");
+    try {
+      setText(await prepare());
+    } catch {
+      setBuildFailed(true);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const copy = async () => {
+    if (text === null) return;
+    setBusy("copy");
+    setCopied((await copyText(text)) ? "copied" : "failed");
+    setBusy(null);
   };
 
   const save = async () => {
     if (text === null) return;
+    setBusy("save");
     setSaved(null);
     try {
       const folder = await files.save(SAVE_SEGMENTS, [
@@ -115,6 +138,8 @@ export function SupportSection() {
       setSaved({ kind: "saved", path: folder.path, segments: folder.segments });
     } catch {
       setSaved({ kind: "failed" });
+    } finally {
+      setBusy(null);
     }
   };
 
@@ -125,10 +150,33 @@ export function SupportSection() {
 
   return (
     <Card title={t("office.about.support.title")} titleAs="h2">
-      <div className="standalone-form">
+      {/* The office scanner leaves form keys to their controls, including Space. */}
+      <form
+        className="standalone-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (busy === null) void build();
+        }}
+      >
         <p>{t("office.about.support.intro")}</p>
+        <p className="office-note">{t("office.about.support.usage.description")}</p>
+        <Checkbox
+          label={t("office.about.support.includeNetwork")}
+          checked={includeNetwork}
+          disabled={busy !== null}
+          onCheckedChange={(checked) => {
+            resetPreview();
+            setIncludeNetwork(checked);
+          }}
+        />
         <div className="standalone-form__actions">
-          <Button size="md" variant="primary" loading={busy} onClick={() => void build()}>
+          <Button
+            size="md"
+            variant={text === null ? "primary" : "secondary"}
+            disabled={busy !== null}
+            loading={busy === "build"}
+            type="submit"
+          >
             {t("office.about.support.build")}
           </Button>
           <Button variant="secondary" onClick={mail}>
@@ -136,6 +184,11 @@ export function SupportSection() {
           </Button>
         </div>
         <div aria-live="polite">
+          {buildFailed && (
+            <Alert tone="error" role="presentation">
+              {t("office.about.support.buildFailed")}
+            </Alert>
+          )}
           {copied === "copied" && (
             <Alert tone="ok" role="presentation">
               {t("office.about.support.copied")}
@@ -170,13 +223,27 @@ export function SupportSection() {
             <Textarea
               label={t("office.about.support.textLabel")}
               readOnly
+              autoFocus
+              spellCheck={false}
               rows={18}
               value={text}
-              onFocus={(event) => event.currentTarget.select()}
               style={{ fontFamily: "var(--font-mono)" }}
             />
             <div className="standalone-form__actions">
-              <Button variant="secondary" onClick={() => void save()}>
+              <Button
+                variant="primary"
+                disabled={busy !== null}
+                loading={busy === "copy"}
+                onClick={() => void copy()}
+              >
+                {t("office.about.support.copy")}
+              </Button>
+              <Button
+                variant="secondary"
+                disabled={busy !== null}
+                loading={busy === "save"}
+                onClick={() => void save()}
+              >
                 {t("office.about.support.save")}
               </Button>
               {saved?.kind === "saved" && (
@@ -191,7 +258,7 @@ export function SupportSection() {
             <p className="office-note">{t("office.about.support.pasteHint")}</p>
           </>
         )}
-      </div>
+      </form>
     </Card>
   );
 }

@@ -1226,14 +1226,32 @@ jobs:
           mkdir -p apps/standalone/src-tauri/binaries
           cp apps/standalone/target/release/markiro-host.exe \
             apps/standalone/src-tauri/binaries/markiro-host-x86_64-pc-windows-msvc.exe
-      - name: Build the installer (NSIS, per machine, with roles)
-        run: pnpm --filter @markiro/standalone tauri build --config src-tauri/tauri.installer.conf.json --bundles nsis
+      # Build the binaries once. The full WebView2 runtime is only for
+      # offline first installs. Existing updaters accept at most 256 MiB.
+      - name: Build the offline installer with WebView2
+        run: pnpm --filter @markiro/standalone tauri build --config src-tauri/tauri.installer.conf.json --config src-tauri/tauri.offline.conf.json --bundles nsis
+      - name: Keep the offline installer separate from updates
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem apps/standalone/target/release/bundle/nsis/*-setup.exe)
+          if ($files.Count -ne 1) { throw 'Expected one offline installer' }
+          $dir = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/standalone-offline"
+          $version = (Get-Content -Raw apps/standalone/src-tauri/tauri.conf.json | ConvertFrom-Json).version
+          if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Invalid installer version' }
+          $name = "markiro-standalone-$version-windows-x86_64-offline-setup.exe"
+          $path = Join-Path $dir.FullName $name
+          Move-Item -LiteralPath $files[0].FullName -Destination $path
+          $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $name" | Set-Content -Encoding ascii (Join-Path $dir.FullName 'SHA256SUMS')
+          Write-Host "Offline installer size: $((Get-Item -LiteralPath $path).Length) bytes"
+      - name: Bundle the update from the same binaries
+        run: pnpm --filter @markiro/standalone tauri bundle --config src-tauri/tauri.installer.conf.json --bundles nsis
       - name: Install, crash, reinstall and uninstall on this runner
         shell: pwsh
         # Each installer run is bounded inside the script; this stops a hang
         # that is not an installer run (the first Windows run waited 49 minutes).
         timeout-minutes: 25
-        run: ./tools/standalone-release/smoke.ps1 -BundleDir apps/standalone/target/release/bundle/nsis
+        run: ./tools/standalone-release/smoke.ps1 -BundleDir apps/standalone/target/release/bundle/nsis -OfflineDir "$env:RUNNER_TEMP/standalone-offline"
       - name: Prepare the installer artifact
         shell: pwsh
         # On pull_request GITHUB_SHA is the synthetic merge commit: the
@@ -1243,6 +1261,8 @@ jobs:
         run: |
           $installer = Get-ChildItem apps/standalone/target/release/bundle/nsis/*-setup.exe
           $status = (Get-AuthenticodeSignature $installer.FullName).Status.ToString()
+          Write-Host "Update installer size: $($installer.Length) bytes"
+          $env:PR_HEAD_SHA | Set-Content -Encoding ascii "$env:RUNNER_TEMP/standalone-offline/source-sha.txt"
           node tools/standalone-release/prepare.mjs `
             --bundle-dir apps/standalone/target/release/bundle/nsis `
             --output-dir "$env:RUNNER_TEMP/standalone-installer" `
@@ -1260,6 +1280,12 @@ jobs:
           path: ${{ runner.temp }}/standalone-installer
           if-no-files-found: error
           retention-days: 30
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: standalone-offline-${{ github.sha }}
+          path: ${{ runner.temp }}/standalone-offline
+          if-no-files-found: error
+          retention-days: 7
       # Compile-only check that the load-test crate (apps/standalone/loadtest)
       # builds on Windows; the tests job excludes it because its ~170 tests cost
       # ~5.5 min there (ubuntu's standalone-rust runs them). It lives here, not

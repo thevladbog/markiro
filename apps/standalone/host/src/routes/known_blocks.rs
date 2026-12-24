@@ -74,6 +74,9 @@ fn result(id: &str, outcome: KnownBlockOutcome) -> KnownBlockResult {
 
 /// The block's serials as stored, if they are a range of its prefix.
 fn serials(block: &KnownBlock) -> Option<(i64, i64)> {
+    if !(4..=12).contains(&block.issuer_prefix.len()) {
+        return None;
+    }
     let capacity = validate::serial_capacity(&block.issuer_prefix);
     if block.from_serial > block.to_serial || block.to_serial >= capacity {
         return None;
@@ -90,6 +93,32 @@ async fn decide(
     device_id: &str,
     block: &KnownBlock,
 ) -> Result<(KnownBlockResult, Option<(i64, i64)>), ApiError> {
+    // Pool assignments are restored from the host's own history. A station
+    // can confirm one, but cannot create or change the assignment here.
+    if let Some(binding) = &block.pool {
+        let matches = if let Some((from, to)) = serials(block).filter(|(from, to)| from == to) {
+            sqlx::query_scalar::<_,bool>(
+                "SELECT EXISTS(SELECT 1 FROM sscc_blocks b JOIN sscc_pool_items i ON i.block_id=b.id
+                WHERE b.id=? AND b.device_id=? AND b.issuer_prefix=? AND b.extension=?
+                 AND b.from_serial=? AND b.to_serial=? AND b.revoked_at IS NULL
+                 AND i.sscc=? AND i.kind=? AND i.claim_shift IS ? AND i.issuer_prefix=b.issuer_prefix
+                 AND i.serial=b.from_serial AND i.extension=b.extension
+                 AND i.spoiled_at IS NULL AND i.held_at IS NULL)",
+            ).bind(&block.id).bind(device_id).bind(&block.issuer_prefix).bind(i64::from(block.extension))
+            .bind(from).bind(to).bind(&binding.sscc).bind(&binding.kind).bind(&binding.shift_id)
+            .fetch_one(&mut *conn).await.map_err(ApiError::internal)?
+        } else {
+            false
+        };
+        return Ok((
+            if matches {
+                result(&block.id, KnownBlockOutcome::Known)
+            } else {
+                refused(&block.id, known_block_codes::BLOCK_MISMATCH)
+            },
+            None,
+        ));
+    }
     let stored: Option<(String, String, i64, i64, i64)> = sqlx::query_as(
         "SELECT device_id, issuer_prefix, extension, from_serial, to_serial \
          FROM sscc_blocks WHERE id = ?",
@@ -274,7 +303,22 @@ pub async fn register_known_blocks(
     // The station gave its blocks back for this epoch, whatever became of
     // each, once its last part is in (plan ОЧ): the office lists the stations
     // that did not yet.
-    let marked = if request.more {
+    let unverified = request
+        .blocks
+        .iter()
+        .zip(&results)
+        .any(|(block, row)| block.pool.is_some() && row.outcome == KnownBlockOutcome::Refused);
+    let marked = if unverified {
+        sqlx::query(
+            "UPDATE devices SET known_blocks_epoch=NULL WHERE id=? AND known_blocks_epoch=?",
+        )
+        .bind(&device.id)
+        .bind(&epoch)
+        .execute(&mut *tx)
+        .await
+        .map_err(ApiError::internal)?
+        .rows_affected()
+    } else if request.more {
         0
     } else {
         sqlx::query(

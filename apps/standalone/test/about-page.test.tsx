@@ -7,8 +7,10 @@ import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import { ThemeProvider } from "@markiro/ui";
 
+import { createKeyboardWedgeSource } from "../src/floor/scan-source.js";
 import type { HostStatus } from "../src/host/protocol.js";
 import { PROTOCOL_VERSION } from "../src/host/protocol.js";
+import { officeUpdateStatusSchema } from "../src/host/distribution.js";
 import { usageStatsSchema } from "../src/host/usage-stats.js";
 import { ExternalLinkError, type AboutApi } from "../src/office/info/about-api.js";
 import { AboutProvider } from "../src/office/info/about-context.js";
@@ -18,11 +20,12 @@ import { OfficeFilesProvider } from "../src/office/exports/office-files-context.
 import { OfficeLinkProvider } from "../src/office/office-link.js";
 import { createOfficeQueryClient } from "../src/office/office-query.js";
 import { OfficeSessionProvider } from "../src/office/office-session.js";
+import { listenOfficeScans } from "../src/office/search/office-scan.js";
 import { fakeOfficeFiles, type FakeOfficeFiles } from "./support/office-files.js";
 import { DEVICE_STATUS, HOST_ID, observation } from "./support/fixtures.js";
 import { fakeOfficeSession, renderOffice, TECHNOLOGIST } from "./support/office.js";
 
-type FakeAbout = { [K in keyof AboutApi]: Mock<AboutApi[K]> };
+type FakeAbout = { [K in keyof AboutApi]: Mock<NonNullable<AboutApi[K]>> };
 
 function fakeAbout(overrides: Partial<FakeAbout> = {}): FakeAbout {
   return {
@@ -207,7 +210,7 @@ describe("Информация", () => {
     ).toBeTruthy();
   });
 
-  it("builds the support text from the allowlist, copies it and shows it", async () => {
+  it("shows a private preview before copying exactly the reviewed report on request", async () => {
     const about = fakeAbout();
     const { session } = renderAbout(about, fakeOfficeFiles(), ONLINE, "/about#support");
     session.api.getUsageStats.mockResolvedValue(
@@ -215,7 +218,12 @@ describe("Информация", () => {
         JSON.parse(readFileSync(join(__dirname, "../proto/fixtures/usage-stats.json"), "utf8")),
       ),
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Сформировать и скопировать" }));
+    expect(screen.queryByRole("button", { name: "Скопировать отчёт" })).toBeNull();
+    expect(screen.getByText(/полный идентификатор хоста/)).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Сформировать отчёт" }));
+    const shown = await screen.findByRole("textbox", { name: "Сведения для поддержки" });
+    expect(writeText).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Скопировать отчёт" }));
     await screen.findByText("Сведения скопированы в буфер обмена.");
     const text = writeText.mock.calls[0]?.[0] ?? "";
     expect(text).toContain("Версия приложения: 0.1.0");
@@ -223,7 +231,9 @@ describe("Информация", () => {
     expect(text).toContain("Роль компьютера: Хост и станция");
     expect(text).toContain("Хост отвечает: да");
     expect(text).toContain("Связь с хостом: на связи");
-    expect(text).toContain("Хост: https://127.0.0.1:45710 (id 3f1c2d4e)");
+    expect(text).toContain("Хост: id 3f1c2d4e");
+    expect(text).not.toContain(DEVICE_STATUS.hostAddress);
+    expect(text).toContain("Нет данных об очередях на этом компьютере.");
     expect(text).toContain("Последняя копия (UTC): 2026-10-09T14:00:00.000Z");
     // The license is a block of its own after the base text (plan ЛЦ-3), read through the session.
     expect(text).toContain("\r\nЛицензия\r\nСостояние: Действует (active)\r\n");
@@ -240,24 +250,135 @@ describe("Информация", () => {
     expect(text).not.toContain("Статистика");
     expect(text).not.toContain("Отсутствуют");
     expect(text).toMatch(/MKS1\.sup-d11c3182\.[A-Za-z0-9_-]+/u);
-    const shown = screen.getByRole("textbox", { name: "Сведения для поддержки" });
     // A text field keeps line breaks as LF; the copy and the file keep the CRLF of the text.
     expect((shown as HTMLTextAreaElement).value).toBe(text.replaceAll("\r\n", "\n"));
     expect(about.openLink).not.toHaveBeenCalled();
   });
 
+  it("invalidates the preview on changing disclosure and never copies names after opting out", async () => {
+    const about = fakeAbout({
+      pairing: vi.fn(async () => ({
+        ...DEVICE_STATUS,
+        hostAddress: "https://secret-host.test:45710",
+      })),
+    });
+    const { session, files } = renderAbout(about, fakeOfficeFiles(), ONLINE, "/about#support");
+    const status = officeUpdateStatusSchema.parse(
+      JSON.parse(
+        readFileSync(join(__dirname, "../proto/fixtures/office-update-status.json"), "utf8"),
+      ),
+    );
+    session.api.getUpdateStatus.mockResolvedValue({
+      ...status,
+      devices: status.devices.map((device) => ({ ...device, name: "Скрытый станок" })),
+    });
+    const checkbox = await screen.findByRole("checkbox", {
+      name: "Добавить адрес хоста и имена устройств",
+    });
+    const build = screen.getByRole("button", { name: "Сформировать отчёт" });
+    const preview = async () => {
+      fireEvent.click(build);
+      const text = await screen.findByRole("textbox", { name: "Сведения для поддержки" });
+      if (!(text instanceof HTMLTextAreaElement)) throw new Error("Missing report preview");
+      return text.value;
+    };
+    expect(await preview()).not.toMatch(/secret-host|Скрытый станок/);
+    fireEvent.click(checkbox);
+    expect(screen.queryByRole("button", { name: "Скопировать отчёт" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Сохранить в файл" })).toBeNull();
+    const disclosed = await preview();
+    expect(disclosed).toContain("https://secret-host.test:45710");
+    expect(disclosed).toContain("Скрытый станок");
+    fireEvent.click(checkbox);
+    expect(screen.queryByRole("textbox", { name: "Сведения для поддержки" })).toBeNull();
+    const hidden = await preview();
+    expect(hidden).not.toMatch(/secret-host|Скрытый станок/);
+    expect(files.save).not.toHaveBeenCalled();
+    expect(writeText).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Скопировать отчёт" }));
+    await screen.findByText("Сведения скопированы в буфер обмена.");
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(hidden.replaceAll("\n", "\r\n"));
+  });
+
+  it("keeps Space and Enter on disclosure and preview controls out of global barcode search", async () => {
+    renderAbout(fakeAbout(), fakeOfficeFiles(), ONLINE, "/about#support");
+    const checkbox = await screen.findByRole("checkbox", {
+      name: "Добавить адрес хоста и имена устройств",
+    });
+    const build = screen.getByRole("button", { name: "Сформировать отчёт" });
+    const search = vi.fn();
+    const stop = listenOfficeScans(createKeyboardWedgeSource(), search);
+    try {
+      checkbox.focus();
+      fireEvent.keyDown(checkbox, { key: " " });
+      fireEvent.keyUp(checkbox, { key: " " });
+      build.focus();
+      expect(fireEvent.keyDown(build, { key: "Enter" })).toBe(true);
+      fireEvent.click(build);
+      const copy = await screen.findByRole("button", { name: "Скопировать отчёт" });
+      const save = screen.getByRole("button", { name: "Сохранить в файл" });
+      copy.focus();
+      fireEvent.keyDown(copy, { key: " " });
+      fireEvent.keyUp(copy, { key: " " });
+      save.focus();
+      expect(fireEvent.keyDown(save, { key: "Enter" })).toBe(true);
+      expect(search).not.toHaveBeenCalled();
+    } finally {
+      stop();
+    }
+  });
+
   it("keeps the text on screen to copy by hand when the clipboard refuses", async () => {
     writeText.mockRejectedValue(new Error("denied"));
     renderAbout(fakeAbout(), fakeOfficeFiles(), ONLINE, "/about#support");
-    fireEvent.click(await screen.findByRole("button", { name: "Сформировать и скопировать" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Сформировать отчёт" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Скопировать отчёт" }));
     await screen.findByText(/Не удалось скопировать в буфер обмена/);
     expect(screen.getByRole("textbox", { name: "Сведения для поддержки" })).toBeTruthy();
+  });
+
+  it("only reads local queue aggregates for a paired station, and reports an unavailable database without inventing zeros", async () => {
+    const readQueues = vi
+      .fn<NonNullable<AboutApi["readQueues"]>>()
+      .mockResolvedValueOnce([
+        { kind: "facts", pending: 2, oldest: new Date(Date.now() - 12 * 60_000).toISOString() },
+        { kind: "reprints", pending: 0, oldest: null },
+        { kind: "pallets", pending: 1, oldest: new Date().toISOString() },
+      ])
+      .mockRejectedValueOnce(new Error("private-path"));
+    const about = fakeAbout({ readQueues });
+    renderAbout(about, fakeOfficeFiles(), ONLINE, "/about#support");
+    const build = await screen.findByRole("button", { name: "Сформировать отчёт" });
+    const preview = async () => {
+      fireEvent.click(build);
+      const text = await screen.findByRole("textbox", { name: "Сведения для поддержки" });
+      if (!(text instanceof HTMLTextAreaElement)) throw new Error("Missing report preview");
+      return text.value;
+    };
+    expect(readQueues).not.toHaveBeenCalled();
+    const shown = await preview();
+    expect(readQueues).toHaveBeenCalledExactlyOnceWith({
+      hostId: HOST_ID,
+      deviceId: DEVICE_STATUS.deviceId,
+    });
+    expect(shown).toContain("События смен: 2, возраст старейшей записи 12 мин");
+    expect(shown).toContain("Складская перепечатка: 0");
+    expect(shown).toContain("Сборка палет: 1, возраст старейшей записи меньше минуты");
+    expect(shown).not.toContain(DEVICE_STATUS.deviceId);
+    const missing = await preview();
+    expect(missing).toContain("Нет данных об очередях на этом компьютере.");
+    expect(missing).not.toMatch(/Складская перепечатка: 0|private-path/);
+    about.pairing.mockResolvedValueOnce(null);
+    expect(await preview()).toContain("Нет данных об очередях на этом компьютере.");
+    about.pairing.mockResolvedValueOnce({ ...DEVICE_STATUS, kind: "office" });
+    expect(await preview()).toContain("Нет данных об очередях на этом компьютере.");
+    expect(readQueues).toHaveBeenCalledTimes(2);
   });
 
   it("saves the text into a file through the office's files and shows the folder", async () => {
     const files = fakeOfficeFiles();
     renderAbout(fakeAbout(), files, ONLINE, "/about#support");
-    fireEvent.click(await screen.findByRole("button", { name: "Сформировать и скопировать" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Сформировать отчёт" }));
     fireEvent.click(await screen.findByRole("button", { name: "Сохранить в файл" }));
     await screen.findByText(/Файл сохранён: /);
     expect(files.save).toHaveBeenCalledTimes(1);
@@ -267,6 +388,10 @@ describe("Информация", () => {
     expect(saved[0]!.name).toMatch(/^markiro-support-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.txt$/);
     const body = new TextDecoder("utf-8", { ignoreBOM: true }).decode(saved[0]!.bytes);
     expect(body.startsWith("﻿Markiro Автоном — сведения для поддержки")).toBe(true);
+    expect(writeText).not.toHaveBeenCalled();
+    const preview = screen.getByRole("textbox", { name: "Сведения для поддержки" });
+    if (!(preview instanceof HTMLTextAreaElement)) throw new Error("Missing report preview");
+    expect(body).toBe("\uFEFF" + preview.value.replaceAll("\n", "\r\n"));
     fireEvent.click(screen.getByRole("button", { name: "Показать папку" }));
     expect(files.open).toHaveBeenCalledWith(["Выгрузки", "Сведения для поддержки"]);
   });
@@ -275,7 +400,7 @@ describe("Информация", () => {
     const files = fakeOfficeFiles();
     files.save.mockRejectedValue(new Error("disk full"));
     renderAbout(fakeAbout(), files, ONLINE, "/about#support");
-    fireEvent.click(await screen.findByRole("button", { name: "Сформировать и скопировать" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Сформировать отчёт" }));
     fireEvent.click(await screen.findByRole("button", { name: "Сохранить в файл" }));
     await screen.findByText(/Не удалось сохранить файл/);
   });
@@ -283,8 +408,9 @@ describe("Информация", () => {
   it("opens a letter with no body for «Написать в поддержку»: the text is never in the link", async () => {
     const about = fakeAbout();
     renderAbout(about, fakeOfficeFiles(), ONLINE, "/about#support");
-    fireEvent.click(await screen.findByRole("button", { name: "Сформировать и скопировать" }));
-    await screen.findByText("Сведения скопированы в буфер обмена.");
+    fireEvent.click(await screen.findByRole("button", { name: "Сформировать отчёт" }));
+    await screen.findByRole("textbox", { name: "Сведения для поддержки" });
+    expect(writeText).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Написать в поддержку" }));
     expect(about.openLink).toHaveBeenCalledWith("mailto:hello@v-b.tech");
   });

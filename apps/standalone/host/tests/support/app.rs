@@ -47,6 +47,10 @@ impl TestApp {
         let pool = markiro_host::db::open(&dir.path().join("host.db"))
             .await
             .unwrap();
+        Self::with_database(dir, pool, host_id)
+    }
+
+    pub fn with_database(dir: tempfile::TempDir, pool: sqlx::SqlitePool, host_id: &str) -> Self {
         let clock = Arc::new(ManualClock::new(
             time::OffsetDateTime::from_unix_timestamp(START).unwrap(),
         ));

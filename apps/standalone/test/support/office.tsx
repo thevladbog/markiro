@@ -279,6 +279,7 @@ export function fakeHostApi(overrides: Partial<FakeHostApi> = {}): FakeHostApi {
     changePool: vi.fn<HostApi["changePool"]>(() => unexpected("changePool")),
     claimLabel: vi.fn<HostApi["claimLabel"]>(() => unexpected("claimLabel")),
     labelStock: vi.fn<HostApi["labelStock"]>(() => unexpected("labelStock")),
+    pollLabelStock: vi.fn<HostApi["pollLabelStock"]>(() => unexpected("pollLabelStock")),
     requestSsccBlock: vi.fn<HostApi["requestSsccBlock"]>(() => unexpected("requestSsccBlock")),
     checkCode: vi.fn<HostApi["checkCode"]>(() => unexpected("checkCode")),
     getDeviceProductPhoto: vi.fn<HostApi["getDeviceProductPhoto"]>(async () => ({ photo: null })),

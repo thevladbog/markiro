@@ -21,6 +21,7 @@ import {
   warehouseRecord,
   type NewWarehouseJob,
 } from "../src/floor/warehouse/warehouse-store.js";
+import { RESEND_WINDOW_MS, WAREHOUSE_REOPEN_SQL } from "../src/local/restore-reconcile.js";
 import { OPERATOR_ID, PAIRING, rows } from "./support/floor-work.js";
 import { openLocalDb } from "./support/local-db.js";
 import { ZEBRA } from "./support/printing.js";
@@ -277,18 +278,41 @@ describe("the warehouse reprint's own tables (migration 0012)", () => {
       ),
     ]);
     expect(await finishSession(executor, PAIRING, SESSION, OPERATOR_ID, AT)).toBe("finished");
-    const later = new Date(Date.parse(AT) + 31 * 24 * 3600 * 1000);
+    const day = 24 * 3600 * 1000;
+    const later = new Date(Date.parse(AT) + 31 * day);
     // The record has no receipt yet: the session stays.
     expect(await purgeWarehouseSessions(executor, PAIRING, later)).toBe(0);
     db.prepare(
       "UPDATE wh_outbox SET outcome = 'rejected', outcome_code = 'subject_unknown', acked_at = ?",
     ).run(AT);
     expect(await purgeWarehouseSessions(executor, PAIRING, later)).toBe(0);
-    db.prepare("UPDATE wh_outbox SET outcome = 'accepted', outcome_code = NULL").run();
-    expect(await purgeWarehouseSessions(executor, PAIRING, new Date(Date.parse(AT) + 1000))).toBe(
-      0,
+    // The host accepted the reprint after three days offline. Even on day 31 it
+    // can still ask for the record again after restoring an older backup.
+    const accepted = Date.parse(AT) + 3 * day;
+    db.prepare("UPDATE wh_outbox SET outcome = 'accepted', outcome_code = NULL, acked_at = ?").run(
+      new Date(accepted).toISOString(),
     );
-    expect(await purgeWarehouseSessions(executor, PAIRING, later)).toBe(1);
+    expect(await purgeWarehouseSessions(executor, PAIRING, later)).toBe(0);
+    const boundary = accepted + RESEND_WINDOW_MS;
+    expect(await purgeWarehouseSessions(executor, PAIRING, new Date(boundary))).toBe(0);
+    expect(
+      await executor.transaction([
+        {
+          sql: WAREHOUSE_REOPEN_SQL,
+          values: [PAIRING.hostId, PAIRING.deviceId, new Date(accepted).toISOString()],
+        },
+      ]),
+    ).toEqual([1]);
+    const after = new Date(boundary + 1);
+    expect(await purgeWarehouseSessions(executor, PAIRING, after)).toBe(0);
+    db.prepare("UPDATE wh_outbox SET outcome = 'accepted', acked_at = ?").run(after.toISOString());
+    expect(
+      await purgeWarehouseSessions(
+        executor,
+        PAIRING,
+        new Date(after.getTime() + RESEND_WINDOW_MS + 1),
+      ),
+    ).toBe(1);
     for (const table of ["wh_sessions", "wh_jobs", "wh_outbox"]) {
       expect(
         await executor.query(`SELECT count(*) AS n FROM ${table}`, [], z.object({ n: z.number() })),

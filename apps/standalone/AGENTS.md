@@ -2255,8 +2255,15 @@ codes, and the system's own words go to the shell's stderr only.
   ends keeps it busy until the webview starts again.
 - Driver printing (plan ДРВ, `src-tauri/src/printer/{raster,driver,driver_commands}.rs`,
   ported from the cloud station's #696): `supports_windows_printing` answers
-  `true` exactly on Windows; `print_windows_raster { queue, payloadBase64, documentName }`
-  prints one `mono-raster-v1` page (`@markiro/domain` `encodeMonoRaster`; magic
+  `true` exactly on Windows. The webview calls `print_windows_raster_binary` with
+  a raw `Uint8Array` body and one `x-markiro-print` header (up to 4096 bytes of
+  standard base64 containing UTF-8 JSON with `queue`, `documentName` and optional
+  `paper`). Queue names must be nonblank, free of control characters and at most
+  1024 UTF-8 bytes. The shell still accepts the original `print_windows_raster`
+  command with `payloadBase64`. Never retry through it on a lost response.
+  Tauri can replay a failed request via postMessage as a JSON array, so the binary
+  command returns `delivery_unknown` for JSON without submitting another job.
+  Both commands print one `mono-raster-v1` page (`@markiro/domain` `encodeMonoRaster`, magic
   `MKRMNO1\0`, 203 or 300 dpi, 10–300 mm, at most 2 MiB, black dots only inside the
   required bounds) to a Windows queue as the document `Markiro:<uuid>`: the driver's
   DEVMODE is set to user paper of the page's millimetres, portrait, one copy, 100 %,
@@ -2270,11 +2277,11 @@ codes, and the system's own words go to the shell's stderr only.
   its answer can be lost after the spooler took the job — or a later call failed and the
   document was aborted; a label may come out). `get_windows_print_job { receipt }` answers
   `present` with `statusFlags`, `absent`, `identity_mismatch` or `unavailable` — never a
-  printed label. Each runs on a blocking thread with a 30 s limit (`delivery_unknown` /
-  `unavailable` past it; the Win32 call is not cancelled, and the print runtime frees the
-  queue's address when the command answers at 30 s, so a later label to the same queue can
-  start a second GDI job while the first call still runs: labels can come out of order,
-  and a reprint of the `timeout` label can double one when the hung one finally prints).
+  printed label. Each runs on a blocking thread with a 30 s limit (`delivery_unknown`
+  or `unavailable` past it). A Win32 call can outlive that limit and still print.
+  The worker holds a process-local `QueueLease` until it exits. Concurrent print
+  attempts to the same trimmed, lowercased queue fail before starting with
+  `queue_unavailable` (driver page or batch) or `not_sent` (RAW).
   A failed driver call leaves one stderr line (`standalone: driver print step=` the call,
   `error=` the Win32 code, then numbers; step `geometry` sets the page's dots, resolution and
   bounds against `GetDeviceCaps` and the merged DEVMODE), and a refusal ends with a line
@@ -4029,15 +4036,29 @@ planned shift offline or bypasses the license/participation rules.
 
 ## Shifts
 
+Dedicated SSCC rolls (host migration `0084_pool_labels.sql`) freeze the
+product, counterparty name, logo, lot, production date, capacities and both
+label layouts at **issue**, before the operator confirms paper. The first
+usable roll supplies the label data at first entry and on further issues.
+Entry still checks product and template eligibility, station support and the
+license. An active shift supplies its opening snapshot. A planned shift can
+change its planned quantity and planned date while labels exist. Edits to
+printed fields return `conflict` on `sscc_pool` while a dedicated label is
+usable, including labels held for verification. Permanently spoiled labels
+keep their own model. General rolls carry no shift data. For legacy rolls
+only an audited opening before issue proves the snapshot. Otherwise
+`shiftLabel: null` requires an explicit SSCC-only selection in the office.
+See `host/tests/sscc_pools.rs` and `test/office-sscc-pools.test.tsx`.
+
 The organization setting `useLotNumbers` controls the optional input in the
 office, on the station and on the handheld. The handheld sends `?lotNumbers=1`
 on `GET /v1/device/shift-create-options` and `POST /v1/device/shifts`. The
 opted-in options carry the setting, `supportsLotNumber` on every template, and
 `lotNumberSourceId` on linked variants. Older handhelds keep their filtered
 options and can create shifts without a lot. Planned shifts can change
-`lotNumber`. On the first entry the host freezes it in the shift snapshot used
-for printing. Linked stock
-variants are separate templates, leaving previous IDs and snapshots intact.
+`lotNumber` until a dedicated roll locks it. On the first entry the host
+freezes it in the shift snapshot used for printing. Linked stock variants
+are separate templates, leaving previous IDs and snapshots intact.
 Entry advertises `lot-number` in `ShiftEnter.supports`. Warehouse lookup
 advertises `?lotNumbers=1`, and warehouse close sends its optional frozen lot
 only when the station's box registry advertises `lotNumbersSupported`. These
@@ -4139,11 +4160,12 @@ from its own lists. The office's page is «Смены» (plan 2a3, «Office page
 it bounds a period to 366 days, since the host's list has no paging and one
 request reads the whole period.
 
-An edit (`PUT …/{id}`, with `expectedRev`) changes only what it sends: a
-planned shift every field but its product, which is no field of the request;
-an active one only its plan, which neither its label nor its snapshot shows
-(another field sent with another value is `conflict` on `shift_status`, with
-`details.status`); a closed one nothing. A line, a template or a counterparty
+An edit (`PUT …/{id}`, with `expectedRev`) changes only the fields it sends.
+A planned shift allows edits except to fields locked by SSCC pools and its
+product, which is absent from the request. An active shift allows only its
+plan to change, which neither its label nor its snapshot shows. Another field
+sent with another value is `conflict` on `shift_status`, with `details.status`.
+A closed shift cannot change. A line, a template or a counterparty
 that changes is checked as at planning (a changed template also needs the
 product still in use); one that stays is kept even if it was archived,
 disabled or narrowed since, and the station's opening refuses it then
@@ -5009,6 +5031,25 @@ same change, since the list runs them once per shift listed.
 
 ## Floor work
 
+For preprinted rolls, `cacheStock` in `src/floor/work/pool.ts` compares the
+complete assignments in one writer transaction for the current host, device
+and shift. It removes missing or changed `assigned` rows and adds new grants.
+Repeating the list in any order changes no rows. The station keeps `pending`,
+`active` and `used` labels through a refresh. Activation checks the grant or
+request again in the write and refuses a concurrent claim for the same SSCC
+in another shift. Shell migration `0032` indexes active and used labels by
+SSCC across shifts and pairings.
+
+The work screen polls `GET /v1/device/sscc/stock/{id}?ifVersion=` every
+15 seconds online. An empty value requests a full snapshot. The host checks
+access and stock on every request and hashes the verified grants ordered by
+SSCC, totals, host, station, shift and restore epoch. A matching version
+returns only `unchanged` with that version. Only a snapshot successfully
+applied locally can be reused. A scan, reconnection, new pairing or restore
+requires a full read. Both local writes recheck the epoch to keep a delayed
+answer from reintroducing invalidated grants. Older hosts always send the
+full list. Requests without `ifVersion` keep the original response shape.
+
 Stage 2a, plan 2a6 (`src/floor/work`). The work screen of a shift
 (`WorkScreen.tsx`) reads the floor's scan source — the keyboard wedge and the
 shell's COM scanners at once (`mergeScanSources`, `createComScanSource`; the
@@ -5368,14 +5409,17 @@ last RAW language for switching back, and its resolution is required: the job's 
 `mono-raster-v1` page of the snapshot's template at that resolution (`renderMonoLabel` +
 `encodeMonoRaster` in the emitters' chunk) drawn with `rasterizeDriverText`, which refuses
 (`render_failed`) rather than freeze a fallback face. The print runtime sends it through
-the same per-address queue and 20 s limit as RAW, as `print_windows_raster` with a fresh
-`Markiro:<uuid>`; the job walks the same states: `failed` for the driver's `before_start`
+the same per-address queue and 20 s limit as RAW, as `print_windows_raster_binary` with a fresh
+`Markiro:<uuid>`. A send that expires while waiting leaves the queue and `inFlight()`
+immediately. It returns `busy` and never reaches the shell. A send already handed to the
+shell remains in flight until the command answers. The job becomes `failed` for the driver's `before_start`
 codes (`queue_unavailable`, `geometry_mismatch`, `driver_not_started`, `unsupported`,
 `invalid_payload`), `unknown` `driver_unknown` for a delivery in doubt, and nothing is
-ever sent again without the operator. The spooler receipt of a job's newest driver send is
-kept in memory by the runtime (one that answered after the limit too; a new send forgets
-it, a restart loses it) for «Проверить очередь Windows» on the label panel (unknown, or a
-check waiting; driver printers only), whose answer is diagnostic and decides nothing.
+ever sent again without the operator. For «Проверить очередь Windows» the runtime keeps
+up to 128 recent receipts for successful sends and separately up to 128 for uncertain
+deliveries, including replies after the 20 s limit. A new send invalidates that job's
+receipt and any pending observation. Older replies cannot supersede a newer send.
+Eviction and restart yield `no_receipt`. Observations are diagnostic only.
 `printAgain` renders again when the way of printing changes, even at one language and
 resolution (and when the paper changes, below). The setup offers «Способ печати» for a Windows queue only where
 `supports_windows_printing` is `true` (or the profile is already in driver mode), hides the
@@ -5415,7 +5459,7 @@ recovery's «Другой принтер» prints the thermal label elsewhere. `
 bytes only when the mode, the paper, the language and the resolution of the profile are the
 job's; otherwise it renders again from the snapshot (a sheet from a label job and the thermal
 label from a sheet job alike). The runtime's `send(jobId, target, bytes, mode, paper)` hands
-`paper` to `print_windows_raster` only for `"a4"` (a label's call is as it was) and refuses an
+`paper` to `print_windows_raster_binary` only for `"a4"` and refuses an
 A4 sheet bound for RAW as `invalid_target`, sending nothing. The setup's «Бумага» field appears
 for a Windows queue in driver mode; «Лист А4» sets 300 dpi and locks the resolution, and a
 printer made A4 loses its box and duplicate assignments. «Пробная печать» on an A4 printer
@@ -6220,9 +6264,12 @@ retry of the facts runs; that one sends the records after the facts). Only
 `restore_pending` — the host holds both routes — holds the facts too
 (`factsHeld`, 60 s). A record names a
 code's hash or an SSCC, never a full code; reprint records write no audit row
-and take no revision, and change no box, pallet, code or SSCC. A finished
-session whose records were all accepted goes 30 days after its finish
-(`purgeWarehouseSessions`, in the hourly retention pass).
+and take no revision, and change no box, pallet, code or SSCC.
+`purgeWarehouseSessions` removes a finished session only when the host has
+accepted every record and both the finish and the last receipt are older
+than 30 days. A receipt exactly 30 days old can still be reopened after a
+restore. The hourly pass checks both times on selection and again when it
+deletes the session, its jobs and records in one transaction.
 
 On the floor (`FloorApp`) the reprint is a view of its own, `warehouse`, beside
 the shifts' `work`: the list shows its button only when the app hands the floor
@@ -7024,14 +7071,25 @@ prefix (`range_invalid`) or shares a serial with any block, revoked ones
 included (`block_overlap`). One revision when anything was registered, one
 `sscc.block.register` row per block; the station is marked for the epoch
 (`devices.known_blocks_epoch`) on the LAST part (the request without `more`),
-whatever became of each block. Only a station, only after a restore (`conflict`
-on `no_restore`), 0–64 blocks, none only in the last part (an empty part with
-`more` is `blocks`); every part but the last says `more`, which the last never
-writes. An older host reads the last part of a new station only:
-`KnownBlocksRequest` is `deny_unknown_fields`, so a host built before plan ОЧ
-refuses a part with `more: true`, which only a station holding more than 64
-blocks sends; host and stations ship in one version. An empty last part
-(a station that never took a block, plan ХП) only marks the station.
+even when it refused ordinary ranges. Stations and handhelds may send
+0–64 records per part after a restore. An empty part is only valid as
+the last part. Earlier parts say `more: true`.
+
+Roll grants have stricter rules. Migration `0085` keeps annual number
+floors across rollback and business replacement. Years with incomplete
+history keep UUID export folders even after another restore. Only the
+original readable host database of the same dataset can supply a lost
+binding to a matching item in the copy (`restore/pools.rs`). An unused
+offline allocation remains with its original device. A consumed grant
+cannot replenish stock or manufacture a closed package. A revoked
+grant stays revoked. Unproved free items stay held for office review.
+
+After its ranges a station sends separate pages of used grants from
+`floor_pool_labels` with `pool` evidence. The host checks block, owner,
+shift, level and SSCC. It never registers these as ordinary ranges.
+A refusal clears the office confirmation and the station withholds the
+final marker for that pass. A legacy host rejecting the extra property
+leaves those labels disputed. Never retry them as unrestricted blocks.
 
 A receipt is kept for good (plan 2a2), and a copy may lack the shift, the
 participant row or the block a station's fact names. So from a restore until
@@ -7072,8 +7130,9 @@ trail back; they go after the facts, as always — and settles the epoch with
 the count of refused blocks, only if the epoch is still the one read (a later restore noted
 meanwhile fails it with `changes_mismatch` and the next run settles that one);
 which blocks were refused, each with the host's code, are kept beside the count
-(`refused_blocks`, a JSON list for support; a new epoch empties it, and nothing
-on screen shows it).
+(`refused_blocks`, a JSON list cleared by the next epoch). The station
+shows the disputed label count and the last six digits of the first one
+separately from refused ranges.
 The host answers a record it has with the receipt it keeps, so nothing is
 applied twice. A send answered `restore_pending` is the failure `held` and
 waits `RESTORE_HOLD_RETRY_MS` (60 s, the host's `RESTORE_RETRY_AFTER_SECS`,
@@ -7792,16 +7851,28 @@ a grouped aggregate driven by an index (`tests/usage_stats.rs` reads each plan a
 fails on a scan of a table of facts), so no migration was needed for `scans`;
 `warehouse_reprints` and `disaggregation_documents` are read whole (a handful of rows).
 
-The webview asks for it at the click of «Сформировать и скопировать»
-(`SupportSection`) and puts it into the support text only ENCRYPTED
-(`office/info/support-usage.ts`, `support-crypto.ts`): the payload is copied field by
-field from the answer (`usagePayload`), deflated when the webview can, and sealed for
-the maker's public key — ephemeral ECDH P-256, HKDF-SHA256, AES-256-GCM — into
-`MKS1.<kid>.<base64url>`. The text shows a neutral label and that one token; a build
-whose keyset is empty (`proto/fixtures/support-keys.json`, public JWKs only, in the
-shape of `trust-keys.json`; the current bundle includes `sup-d11c3182`)
-says «недоступна в этой сборке» instead of printing counts, and so does a role that is
-not an administrator or a host that did not answer. `tools/standalone-support/decrypt.mjs`
+«Сформировать отчёт» builds a preview in `SupportSection`. The host address
+and device names are omitted by default. Opting in includes the host origin
+and the names in the update section. A change to this choice clears the
+preview. Copying and saving use only the displayed report. The mail link
+always opens an empty letter.
+
+The local queue section (`office/info/support-queues.ts`) reads the count
+and oldest creation time of unacknowledged records in `outbox`, `wh_outbox`
+and `pallet_assembly_outbox` for the current station pairing. Only these
+aggregates cross IPC. The text shows ages in minutes and distinguishes a
+zero count from an unavailable database or an office-only PC.
+
+Monthly usage statistics stay encrypted (`office/info/support-usage.ts`,
+`support-crypto.ts`). The v2 payload includes the report time, full host
+id, PC role, system and versions, license details when available, device
+counts and monthly aggregates. `usagePayload` copies fields individually.
+The webview compresses them when possible and seals the data for the
+maker's public key using ephemeral ECDH P-256, HKDF-SHA256 and AES-256-GCM
+into `MKS1.<kid>.<base64url>`. The support keyset in
+`proto/fixtures/support-keys.json` contains public JWKs only. If a key or
+the statistics are unavailable, the text says «Отсутствуют».
+`tools/standalone-support/decrypt.mjs`
 opens a token with the private key (`--key support-private.pem`, a whole support text on
 stdin or a file) and prints the JSON and a table; its Node contract
 (`pnpm test:standalone-support:contract`) uses an independent writer, and

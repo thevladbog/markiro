@@ -1,14 +1,123 @@
-import { fireEvent, within } from "@testing-library/react";
+import { act, fireEvent, within } from "@testing-library/react";
 import { buildSscc } from "@markiro/domain";
 import { describe, it, expect, vi } from "vitest";
 import type { SsccPool } from "../src/host/protocol.js";
 import type { PoolClaim } from "../src/host/pools.js";
+import { noteRestoreEpoch } from "../src/local/restore-reconcile.js";
 import { renderWork } from "./support/work-screen.js";
 import { palletStation } from "./support/pallets.js";
 import { printStation } from "./support/printing.js";
-import { km, PREFIX, rows } from "./support/floor-work.js";
+import { km, PAIRING, PREFIX, rows } from "./support/floor-work.js";
+
+function boxGrant(serial: number) {
+  return {
+    kind: "box" as const,
+    sscc: buildSscc(0, PREFIX, serial),
+    counterpartyId: null,
+    block: {
+      id: crypto.randomUUID(),
+      issuerPrefix: PREFIX,
+      fromSerial: serial,
+      toSerial: serial,
+      extension: 0,
+    },
+  };
+}
 
 describe("WorkScreen · labels scanned in packing order", () => {
+  it("only reuses applied stock while online in the same pairing, epoch and scan sequence", async () => {
+    const at = await printStation();
+    at.shift.snapshot.ssccPool = { source: "general", order: "BM" };
+    const grant = boxGrant(101);
+    const version = "c".repeat(64);
+    const stock = { boxes: 1, pallets: 0, assigned: [grant], version };
+    const pollLabelStock = vi.fn(async (_id: string, previous?: string) =>
+      previous === version ? null : stock,
+    );
+    const labelStock = vi.fn(async () => stock);
+    const claimLabel = vi.fn();
+    const transact = at.local.transaction.bind(at.local);
+    let attempts = 0;
+    vi.spyOn(at.local, "transaction").mockImplementation(async (statements) => {
+      if (statements.some((s) => s.sql.includes("INSERT OR IGNORE INTO floor_pool_labels"))) {
+        if (++attempts === 1) throw Error("local write failed");
+      }
+      return transact(statements);
+    });
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const work = renderWork(at, {
+        overrides: { online: true, poolApi: { claimLabel, labelStock, pollLabelStock } },
+      });
+      const tick = async () => {
+        act(() => {
+          vi.advanceTimersByTime(15_000);
+        });
+        await work.settled();
+      };
+      const id = at.shift.copy.id;
+      await work.scanner.listening();
+      await work.settled();
+      expect(pollLabelStock).toHaveBeenLastCalledWith(id, undefined);
+      expect(attempts).toBe(1);
+      await tick();
+      expect(pollLabelStock).toHaveBeenLastCalledWith(id, undefined);
+      expect(attempts).toBe(2);
+      await tick();
+      await tick();
+      expect(pollLabelStock).toHaveBeenLastCalledWith(id, version);
+      expect(attempts).toBe(2);
+      await noteRestoreEpoch(at.local, work.props.pairing, "restored", new Date());
+      await tick();
+      expect(pollLabelStock).toHaveBeenLastCalledWith(id, undefined);
+      expect(attempts).toBe(3);
+      await work.scan("]C100" + grant.sscc);
+      expect(claimLabel).not.toHaveBeenCalled();
+      await tick();
+      expect(pollLabelStock).toHaveBeenLastCalledWith(id, undefined);
+      expect(attempts).toBe(4);
+      expect(rows(at.db, "SELECT state FROM floor_pool_labels")).toEqual([{ state: "active" }]);
+      work.rerender({ online: false });
+      await tick();
+      expect(pollLabelStock).toHaveBeenCalledTimes(6);
+      work.rerender({ online: true });
+      await work.settled();
+      expect(attempts).toBe(5);
+      work.rerender({ pairing: { ...work.props.pairing, deviceId: crypto.randomUUID() } });
+      await work.settled();
+      expect(pollLabelStock).toHaveBeenLastCalledWith(id, undefined);
+      expect(attempts).toBe(6);
+      expect(labelStock).not.toHaveBeenCalled();
+      work.view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not restore stale grants when an immediate refresh after a retried claim crosses epochs", async () => {
+    const at = await printStation();
+    at.shift.snapshot.ssccPool = { source: "general", order: "BM" };
+    const grant = boxGrant(101);
+    const claimLabel = vi.fn().mockRejectedValueOnce(Error("lost")).mockResolvedValue(grant);
+    const labelStock = vi.fn(async () => {
+      await noteRestoreEpoch(at.local, PAIRING, "restored", new Date());
+      return { boxes: 1, pallets: 0, assigned: [boxGrant(102)] };
+    });
+    const pollLabelStock = async () => ({ boxes: 2, pallets: 0, assigned: [] });
+    const work = renderWork(at, {
+      overrides: { online: true, poolApi: { claimLabel, labelStock, pollLabelStock } },
+    });
+    await work.scanner.listening();
+    await work.settled();
+    await work.scan("]C100" + grant.sscc);
+    await work.scan("]C100" + grant.sscc);
+    await work.settled();
+    expect(labelStock).toHaveBeenCalledOnce();
+    expect(rows(at.db, "SELECT state,sscc FROM floor_pool_labels")).toEqual([
+      { state: "pending", sscc: grant.sscc },
+    ]);
+  });
+
   it("can show the figures without bypassing the required box or accepting a product instead", async () => {
     const at = await printStation();
     at.shift.snapshot.ssccPool = { source: "general", order: "BM" };

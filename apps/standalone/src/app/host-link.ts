@@ -34,18 +34,8 @@ import {
   type SyncFailure,
 } from "./shell.js";
 
-/** The waits before the first retries of a failed sync, in milliseconds. */
-const RETRY_MS = [2000, 4000, 8000, 16000, 32000] as const;
-/** The wait before every later retry. */
-const RETRY_CAP_MS = 60_000;
-
-/**
- * How long to wait before retrying after `attempt` failed runs in a row (1
- * after the first): 2 s, 4 s, 8 s, 16 s, 32 s, then 60 s for every later one.
- */
-export function nextSyncRetryMs(attempt: number): number {
-  return RETRY_MS[attempt - 1] ?? RETRY_CAP_MS;
-}
+import { createSyncRetry, nextSyncRetryMs } from "./sync-retry.js";
+export { nextSyncRetryMs };
 
 /**
  * How long the outbox waits after the host answered `restore_pending` (plan
@@ -226,34 +216,14 @@ export function useHostLink({
     // anyway, so going online need not send the outbox a second time.
     let watching = false;
     let running = false;
-    // Failed runs in a row; a successful run starts the count again.
-    let failures = 0;
-    // The pending retry. It exists only while no run is in flight, the last
-    // run failed and the link is online.
-    let retry: ReturnType<typeof setTimeout> | null = null;
-    const cancelRetry = () => {
-      if (retry === null) return;
-      clearTimeout(retry);
-      retry = null;
-    };
-    // The same for reading this device's record again: failed reads in a row,
-    // and the pending retry, which exists only while no read is in flight,
-    // the last read failed and the link is online.
-    let refreshFailures = 0;
-    let refreshRetry: ReturnType<typeof setTimeout> | null = null;
-    const cancelRefreshRetry = () => {
-      if (refreshRetry === null) return;
-      clearTimeout(refreshRetry);
-      refreshRetry = null;
-    };
-    // And for reading the station's shifts.
-    let shiftFailures = 0;
-    let shiftRetry: ReturnType<typeof setTimeout> | null = null;
-    const cancelShiftRetry = () => {
-      if (shiftRetry === null) return;
-      clearTimeout(shiftRetry);
-      shiftRetry = null;
-    };
+    // Each queue retains its own delay across loss of the link. A revision
+    // starts a pass immediately and cancels that queue's pending timer.
+    const referenceRetry = createSyncRetry();
+    const refreshRetry = createSyncRetry();
+    const shiftRetry = createSyncRetry();
+    const noticeRetry = createSyncRetry();
+    const leaveRetry = createSyncRetry();
+    const reconcileRetry = createSyncRetry();
     // And for sending the outbox.
     let factFailures = 0;
     let factRetry: ReturnType<typeof setTimeout> | null = null;
@@ -286,30 +256,6 @@ export function useHostLink({
       if (palletRetry === null) return;
       clearTimeout(palletRetry);
       palletRetry = null;
-    };
-    // And for what the host tells this station of its conflicts (plan КНФ).
-    let noticeFailures = 0;
-    let noticeRetry: ReturnType<typeof setTimeout> | null = null;
-    const cancelNoticeRetry = () => {
-      if (noticeRetry === null) return;
-      clearTimeout(noticeRetry);
-      noticeRetry = null;
-    };
-    // And for the pauses this station owes the host (plan 2b).
-    let leaveFailures = 0;
-    let leaveRetry: ReturnType<typeof setTimeout> | null = null;
-    const cancelLeaveRetry = () => {
-      if (leaveRetry === null) return;
-      clearTimeout(leaveRetry);
-      leaveRetry = null;
-    };
-    // And for settling a restore of the host.
-    let reconcileFailures = 0;
-    let reconcileRetry: ReturnType<typeof setTimeout> | null = null;
-    const cancelReconcileRetry = () => {
-      if (reconcileRetry === null) return;
-      clearTimeout(reconcileRetry);
-      reconcileRetry = null;
     };
     const pairing = { hostId, deviceId };
     // The restore epoch the link's last online status named, and the write of
@@ -345,19 +291,19 @@ export function useHostLink({
       reconciler.stop();
       noticeReader.stop();
       leaveSender.stop();
-      cancelRetry();
+      referenceRetry.cancel();
       if (photoRetry !== null) {
         clearTimeout(photoRetry);
         photoRetry = null;
       }
-      cancelRefreshRetry();
-      cancelShiftRetry();
+      refreshRetry.cancel();
+      shiftRetry.cancel();
       cancelFactRetry();
       cancelWarehouseRetry();
       cancelPalletRetry();
-      cancelReconcileRetry();
-      cancelNoticeRetry();
-      cancelLeaveRetry();
+      reconcileRetry.cancel();
+      noticeRetry.cancel();
+      leaveRetry.cancel();
     };
     // The products' photos (beta 3), fetched after a sync: best effort, never
     // a sync failure. A failed pass is tried again after `nextSyncRetryMs`
@@ -405,13 +351,13 @@ export function useHostLink({
       if (!active) return;
       // Any run — a revision's, a request's or the retry itself — replaces
       // the pending retry.
-      cancelRetry();
+      referenceRetry.cancel();
       running = true;
       dispatch({ type: "sync_started" });
       try {
         const result = await syncReferences({ changes, local, hostId, deviceId });
         if (!active) return;
-        failures = 0;
+        referenceRetry.succeed();
         if (result.kind === "other_host") {
           // A run a revision already queued during this one must not also
           // reach that host: the effect's cleanup (`active = false`, which
@@ -449,13 +395,7 @@ export function useHostLink({
         if (!active) return;
         dispatch({ type: "sync_failed", failure: syncFailureOf(error), quarantined });
         if (action === null) {
-          failures += 1;
-          if (online) {
-            retry = setTimeout(() => {
-              retry = null;
-              scheduler.trigger();
-            }, nextSyncRetryMs(failures));
-          }
+          referenceRetry.fail(online, () => scheduler.trigger());
         }
       } finally {
         running = false;
@@ -470,11 +410,11 @@ export function useHostLink({
       if (!active) return;
       // Any read — an event's, a request's or the retry itself — replaces
       // the pending retry.
-      cancelRefreshRetry();
+      refreshRetry.cancel();
       try {
         const status = await refresh();
         if (!active) return;
-        refreshFailures = 0;
+        refreshRetry.succeed();
         dispatch({ type: "device_refreshed", status });
       } catch (error) {
         if (!active) return;
@@ -497,13 +437,7 @@ export function useHostLink({
         // Anything else — the host away, an answer this build cannot read, a
         // failed write of `device.json` — keeps the line this station already
         // has, and the read is tried again while the link is online.
-        refreshFailures += 1;
-        if (online) {
-          refreshRetry = setTimeout(() => {
-            refreshRetry = null;
-            refresher.trigger();
-          }, nextSyncRetryMs(refreshFailures));
-        }
+        refreshRetry.fail(online, () => refresher.trigger());
       }
     });
     // One read of the station's shifts at a time, retried like the reads
@@ -512,13 +446,13 @@ export function useHostLink({
     // database — keeps the copies the station has (offline first).
     const shiftReader = createSyncScheduler(async () => {
       if (!active) return;
-      cancelShiftRetry();
+      shiftRetry.cancel();
       try {
         const shifts = await deviceShifts();
         if (!active) return;
         await replaceShiftCopies(local, { hostId, deviceId }, shifts, Date.now());
         if (!active) return;
-        shiftFailures = 0;
+        shiftRetry.succeed();
         dispatch({ type: "shifts_read", ok: true });
       } catch (error) {
         if (!active) return;
@@ -529,14 +463,8 @@ export function useHostLink({
           return;
         }
         if (error instanceof HostError && error.code === "not_paired") return;
-        shiftFailures += 1;
         dispatch({ type: "shifts_read", ok: false });
-        if (online) {
-          shiftRetry = setTimeout(() => {
-            shiftRetry = null;
-            shiftReader.trigger();
-          }, nextSyncRetryMs(shiftFailures));
-        }
+        shiftRetry.fail(online, () => shiftReader.trigger());
       }
     });
     // One read of the conflict notices at a time, retried like the reads above
@@ -547,7 +475,7 @@ export function useHostLink({
     // station has. A host without the routes is no failure (`readConflictNotices`).
     const noticeReader = createSyncScheduler(async () => {
       if (!active || conflictStatus === undefined || listDisplacements === undefined) return;
-      cancelNoticeRetry();
+      noticeRetry.cancel();
       try {
         const { changed } = await readConflictNotices({
           local,
@@ -557,7 +485,7 @@ export function useHostLink({
           now: () => new Date(),
         });
         if (!active) return;
-        noticeFailures = 0;
+        noticeRetry.succeed();
         if (changed) dispatch({ type: "outbox_changed" });
       } catch (error) {
         if (!active) return;
@@ -568,13 +496,7 @@ export function useHostLink({
           return;
         }
         if (error instanceof HostError && error.code === "not_paired") return;
-        noticeFailures += 1;
-        if (online) {
-          noticeRetry = setTimeout(() => {
-            noticeRetry = null;
-            noticeReader.trigger();
-          }, nextSyncRetryMs(noticeFailures));
-        }
+        noticeRetry.fail(online, () => noticeReader.trigger());
       }
     });
     // One sending of the pauses at a time (plan 2b), retried like the reads above, only with the
@@ -583,7 +505,7 @@ export function useHostLink({
     const leaveSender = createSyncScheduler(async () => {
       if (!active || leaveShift === undefined) return;
       if (!online && !watchFailed) return;
-      cancelLeaveRetry();
+      leaveRetry.cancel();
       try {
         const { sent, stale } = await sendPendingLeaves(
           local,
@@ -592,7 +514,7 @@ export function useHostLink({
           () => new Date(),
         );
         if (!active) return;
-        leaveFailures = 0;
+        leaveRetry.succeed();
         if (sent + stale > 0) shiftReader.trigger();
       } catch (error) {
         if (!active) return;
@@ -603,13 +525,7 @@ export function useHostLink({
           return;
         }
         if (error instanceof HostError && error.code === "not_paired") return;
-        leaveFailures += 1;
-        if (online) {
-          leaveRetry = setTimeout(() => {
-            leaveRetry = null;
-            leaveSender.trigger();
-          }, nextSyncRetryMs(leaveFailures));
-        }
+        leaveRetry.fail(online, () => leaveSender.trigger());
       }
     });
 
@@ -767,7 +683,7 @@ export function useHostLink({
     // asks nothing of the host while nothing is owed.
     const reconciler = createSyncScheduler(async () => {
       if (!active) return;
-      cancelReconcileRetry();
+      reconcileRetry.cancel();
       try {
         await noteEpoch();
         const result = await reconcileRestore({
@@ -777,7 +693,7 @@ export function useHostLink({
           now: () => new Date(),
         });
         if (!active) return;
-        reconcileFailures = 0;
+        reconcileRetry.succeed();
         if (result.kind === "reconciled") {
           // The status bar, the copies from zero and the records waiting again.
           dispatch({ type: "outbox_changed" });
@@ -793,13 +709,7 @@ export function useHostLink({
           return;
         }
         if (error instanceof HostError && error.code === "not_paired") return;
-        reconcileFailures += 1;
-        if (online) {
-          reconcileRetry = setTimeout(() => {
-            reconcileRetry = null;
-            reconciler.trigger();
-          }, nextSyncRetryMs(reconcileFailures));
-        }
+        reconcileRetry.fail(online, () => reconciler.trigger());
       }
     });
     const everything = () => {
@@ -833,37 +743,37 @@ export function useHostLink({
           if (!online) {
             // Nothing to retry against: the first revision event after the
             // reconnect syncs and reads the device again.
-            cancelRetry();
-            cancelRefreshRetry();
-            cancelShiftRetry();
+            referenceRetry.cancel();
+            refreshRetry.cancel();
+            shiftRetry.cancel();
             cancelFactRetry();
             cancelWarehouseRetry();
             cancelPalletRetry();
-            cancelReconcileRetry();
-            cancelNoticeRetry();
-            cancelLeaveRetry();
+            reconcileRetry.cancel();
+            noticeRetry.cancel();
+            leaveRetry.cancel();
             return;
           }
           if (status.restoreEpoch !== undefined && status.restoreEpoch !== epochSeen) {
             epochSeen = status.restoreEpoch;
             reconciler.trigger();
           }
-          if (failures > 0 && !running && retry === null) {
+          if (referenceRetry.due() && !running) {
             // Back online after a failed run whose retry the lost link
             // dropped: no need to wait for the revision event.
             scheduler.trigger();
           }
           // The same for a failed read of this device and of its shifts.
-          if (refreshFailures > 0 && refreshRetry === null) refresher.trigger();
-          if (shiftFailures > 0 && shiftRetry === null) shiftReader.trigger();
+          if (refreshRetry.due()) refresher.trigger();
+          if (shiftRetry.due()) shiftReader.trigger();
           // The outbox waits for the link (`factSender`): going online sends it.
           if ((watching && !wasOnline) || (factFailures > 0 && factRetry === null)) {
             factSender.trigger();
           }
-          if (reconcileFailures > 0 && reconcileRetry === null) reconciler.trigger();
-          if (noticeFailures > 0 && noticeRetry === null) noticeReader.trigger();
+          if (reconcileRetry.due()) reconciler.trigger();
+          if (noticeRetry.due()) noticeReader.trigger();
           // The pauses wait for the link, as the outbox: going online sends them.
-          if ((watching && !wasOnline) || (leaveFailures > 0 && leaveRetry === null)) {
+          if ((watching && !wasOnline) || leaveRetry.due()) {
             leaveSender.trigger();
           }
         },

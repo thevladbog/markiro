@@ -52,8 +52,18 @@ pub fn error_class(status: Option<u16>, body: &Value, net: Option<&str>) -> Opti
     }
 }
 
+/// At most one histogram per accepted batch size (1..=MAX_RECORDS).
+/// The count in each histogram is the frequency of that exact size.
+#[derive(Default)]
+struct Writes {
+    begin: Histogram,
+    transaction: Histogram,
+    by_size: BTreeMap<usize, Histogram>,
+}
+
 #[derive(Default)]
 pub struct Metrics {
+    writes: Mutex<Writes>,
     latency: Mutex<BTreeMap<&'static str, Histogram>>,
     errors: Mutex<BTreeMap<String, u64>>,
     during_backup: AtomicBool,
@@ -78,6 +88,33 @@ impl Metrics {
                 .or_default()
                 .record(micros);
         }
+    }
+
+    pub fn committed(&self, batch: markiro_host::server::FactTiming) {
+        let mut writes = self.writes.lock().expect("metrics lock");
+        let micros = batch.transaction.as_micros() as u64;
+        writes.begin.record(batch.begin_write.as_micros() as u64);
+        writes.transaction.record(micros);
+        writes
+            .by_size
+            .entry(batch.records)
+            .or_default()
+            .record(micros);
+    }
+
+    pub fn write_summaries(&self) -> BTreeMap<String, crate::histogram::LatencySummary> {
+        let writes = self.writes.lock().expect("metrics lock");
+        if writes.by_size.is_empty() {
+            return BTreeMap::new();
+        }
+        let mut all = BTreeMap::from([
+            ("facts_begin_write".to_owned(), writes.begin.summary()),
+            ("facts_transaction".to_owned(), writes.transaction.summary()),
+        ]);
+        for (size, latency) in &writes.by_size {
+            all.insert(format!("facts_transaction_size_{size}"), latency.summary());
+        }
+        all
     }
 
     pub fn error(&self, route: Route, class: &str) {
@@ -137,6 +174,25 @@ mod tests {
         assert_eq!(latency["facts_during_backup"].count(), 1);
         assert_eq!(latency["code_check"].count(), 1);
         assert!(!latency.contains_key("sscc_block"));
+    }
+
+    #[test]
+    fn committed_batches_keep_wait_and_execution_separate() {
+        let metrics = Metrics::new();
+        assert!(metrics.write_summaries().is_empty());
+        for records in [1, 100, 1] {
+            metrics.committed(markiro_host::server::FactTiming {
+                records,
+                begin_write: std::time::Duration::from_millis(2),
+                transaction: std::time::Duration::from_millis(7),
+            });
+        }
+        let summary = metrics.write_summaries();
+        assert_eq!(summary["facts_begin_write"].max_ms, 2.0);
+        assert_eq!(summary["facts_transaction"].max_ms, 7.0);
+        assert_eq!(summary["facts_transaction_size_1"].count, 2);
+        assert_eq!(summary["facts_transaction_size_100"].count, 1);
+        assert!(metrics.latency().is_empty());
     }
 
     #[test]

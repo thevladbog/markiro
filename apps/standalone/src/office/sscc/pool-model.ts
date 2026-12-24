@@ -8,8 +8,10 @@ import { OfficeFilesError } from "../exports/office-files.js";
 export type PoolList = Awaited<ReturnType<HostApi["listPools"]>>;
 export type Pool = PoolList["pools"][number];
 // Older hosts do not allocate display numbers. Never guess a sequence from a filtered list.
-export const poolName = (pool: Pool) =>
-  pool.number ?? new Date(pool.createdAt).toLocaleString("ru-RU");
+export function poolName(pool: Pool): string {
+  const name = pool.number ?? new Date(pool.createdAt).toLocaleString("ru-RU");
+  return pool.useIdForExport ? name + " · " + pool.id.slice(0, 8) : name;
+}
 
 export function deviceName(device: Registry["devices"][number], devices: Registry["devices"]) {
   const name = [device.name, device.lineName].filter(Boolean).join(" · ");

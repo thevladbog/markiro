@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { verifyPreparedStandaloneRelease } from "./prepare.mjs";
+import { MAX_INSTALLER_BYTES, verifyPreparedStandaloneRelease } from "./prepare.mjs";
 
 const exec = promisify(execFile);
 const decimal = /^[1-9][0-9]{0,19}$/u;
@@ -15,7 +15,7 @@ const requiredJobs = [
   "standalone-windows-build",
   "standalone-windows-tests",
 ];
-export const MAX_INSTALLER_BYTES = 256 * 1024 * 1024;
+export { MAX_INSTALLER_BYTES };
 const MAX_ARCHIVE_BYTES = MAX_INSTALLER_BYTES + 2 * 1024 * 1024;
 
 function validateRun({ repository, repositoryId, runId, run }) {

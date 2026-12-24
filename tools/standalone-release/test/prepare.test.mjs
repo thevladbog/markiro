@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, stat, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -132,6 +132,41 @@ test("refuses a bundle with no installer or with two", async () => {
       }),
       /exactly one NSIS installer/,
     );
+  }
+});
+
+test("never turns an offline first install into an update, even if it fits", async () => {
+  const { bundleDir, outputDir } = await bundle(
+    "markiro-standalone-0.1.0-windows-x86_64-offline-setup.exe",
+  );
+  await assert.rejects(
+    prepareStandaloneRelease({
+      version: VERSION,
+      ...SOURCE,
+      bundleDir,
+      outputDir,
+      authenticode: "NotSigned",
+    }),
+    /offline installer/u,
+  );
+});
+
+test("refuses empty and oversized installers before writing any update files", async () => {
+  for (const size of [0, 256 * 1024 * 1024 + 1]) {
+    const { bundleDir, outputDir } = await bundle("x-setup.exe");
+    await truncate(join(bundleDir, "x-setup.exe"), size);
+    await mkdir(outputDir);
+    await assert.rejects(
+      prepareStandaloneRelease({
+        version: VERSION,
+        ...SOURCE,
+        bundleDir,
+        outputDir,
+        authenticode: "NotSigned",
+      }),
+      /installer size/u,
+    );
+    assert.deepEqual(await readdir(outputDir), []);
   }
 });
 

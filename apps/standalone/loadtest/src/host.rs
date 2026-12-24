@@ -127,12 +127,20 @@ async fn wait_ready(base: &str, fingerprint: &str, limit: Duration) -> Result<()
 impl Host {
     /// The host in this process on a loopback port of its own.
     pub async fn in_process(data_dir: &Path) -> Result<Host, Error> {
-        let running = markiro_host::start(
+        Self::observed(data_dir, None).await
+    }
+
+    pub(crate) async fn observed(
+        data_dir: &Path,
+        observer: Option<markiro_host::server::FactObserver>,
+    ) -> Result<Host, Error> {
+        let running = markiro_host::start_observed(
             &HostPaths::new(data_dir),
             StartOptions {
                 port_override: None,
                 bind: Some(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))),
             },
+            observer,
         )
         .await?;
         Ok(Host {

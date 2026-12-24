@@ -167,6 +167,17 @@ impl RunningHost {
 
 /// Open everything under `paths` and start serving.
 pub async fn start(paths: &HostPaths, options: StartOptions) -> Result<RunningHost, BoxError> {
+    start_observed(paths, options, None).await
+}
+
+/// The same server with a local-only observer for the load harness.
+/// No endpoint or response header exposes these measurements.
+#[doc(hidden)]
+pub async fn start_observed(
+    paths: &HostPaths,
+    options: StartOptions,
+    observer: Option<server::FactObserver>,
+) -> Result<RunningHost, BoxError> {
     paths.ensure()?;
     let lock = paths.lock()?;
     // A restore cut off between its renames left its marker: the database
@@ -228,6 +239,7 @@ pub async fn start(paths: &HostPaths, options: StartOptions) -> Result<RunningHo
             markiro_proto::trust::license_keyset(),
             license::trial_mark::system(),
         )));
+    state.fact_observer = observer;
     // A cloud-only failure must not prevent local production or local backups.
     match uuid::Uuid::parse_str(&config.host_id) {
         Ok(host_id) => match yandex::connection::YandexService::new(&paths.data_dir, host_id).await

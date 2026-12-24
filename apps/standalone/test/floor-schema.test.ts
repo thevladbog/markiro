@@ -1,4 +1,5 @@
 import { SSCC_HELD_SQL } from "../src/floor/sscc-held.js";
+import { POOL_SSCC_HELD_SQL } from "../src/floor/work/pool.js";
 import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
@@ -1182,6 +1183,7 @@ describe("the shape of the production tables (migration 0006)", () => {
       "floor_sscc_blocks_prefix (host_id=? AND device_id=? AND issuer_prefix=? AND extension=?)",
     );
     expect(plan(SSCC_HELD_SQL)).toContain("floor_boxes_sscc (sscc=?)");
+    expect(plan(POOL_SSCC_HELD_SQL)).toContain("floor_pool_held_sscc (sscc=?)");
     expect(
       plan(
         "UPDATE floor_sscc_blocks SET next_serial = next_serial + 1 " +
@@ -1446,6 +1448,7 @@ describe("the shape of the production tables (migration 0006)", () => {
       JOIN_PALLET_SQL,
       BOX_ONTO_PALLET_SQL,
       SSCC_HELD_SQL,
+      POOL_SSCC_HELD_SQL,
       OPEN_PALLET_GUARD_SQL,
       CLOSE_SUMMARY_SQL,
       OPEN_JOB_READ_SQL,
@@ -1461,7 +1464,7 @@ describe("the shape of the production tables (migration 0006)", () => {
       SHIFT_CODES_SQL,
       VALIDATION_COUNTS_SQL,
     ];
-    expect(new Set(statements).size).toBe(32);
+    expect(new Set(statements).size).toBe(33);
     for (const sql of statements) expect(source).toContain(`"${sql}"`);
     // The retention pass's statements, as `tests/local_db.rs` plans them (the refused closes' read
     // among them): the long ones as constants, every table's delete by shift as a literal (each

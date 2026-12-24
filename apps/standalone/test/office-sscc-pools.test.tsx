@@ -117,32 +117,51 @@ describe("office preprinted SSCC", () => {
     expect(await screen.findByText(/Выгрузить этикетки · P26001/)).toBeTruthy();
     expect(screen.queryByText(/de51a487/)).toBeNull();
   });
+  it("pairs the printed number with its folder prefix only for a year with lost history", async () => {
+    const restored = { ...pool, useIdForExport: true };
+    const session = setup(shift, [restored]);
+    session.api.getPool.mockResolvedValue(restored);
+    renderOffice(session, { initialPath: "/shifts/pools" });
+    await press(/Открыть пул P26001 · de51a487/);
+    expect(await screen.findByText("Пул P26001 · de51a487")).toBeTruthy();
+    await press("Выгрузить этикетки");
+    expect(await screen.findByText(/Выгрузить этикетки · P26001 · de51a487/)).toBeTruthy();
+  });
   function printer(failAt = 0, rejectCheck = 0) {
     let checked = 0;
     const pages: { queue: string; payloadBase64: string; documentName: string }[] = [];
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
-    const invoke = vi.fn(async (command: string, args: (typeof pages)[number]) => {
-      if (command === "supports_windows_printing") return true;
-      if (command === "list_usb_printers")
-        return [
-          { name: "Этикетки", port: "USB001" },
-          { name: "Склад", port: "USB002" },
-        ];
-      if (command === "chz_order_printer_dpi") return 203;
-      if (command === "chz_order_check_print_label") {
-        if (++checked === rejectCheck) throw new Error("geometry_mismatch");
-        return null;
-      }
-      if (command === "print_windows_raster") {
-        pages.push(args);
-        if (pages.length === failAt) throw new Error("driver timeout");
-        return {
-          ok: true,
-          receipt: { queue: args.queue, jobId: pages.length, documentName: args.documentName },
-        };
-      }
-      throw new Error(command);
-    });
+    const invoke = vi.fn(
+      async (
+        command: string,
+        body: Uint8Array,
+        options?: { headers: { "x-markiro-print": string } },
+      ) => {
+        if (command === "supports_windows_printing") return true;
+        if (command === "list_usb_printers")
+          return [
+            { name: "Этикетки", port: "USB001" },
+            { name: "Склад", port: "USB002" },
+          ];
+        if (command === "chz_order_printer_dpi") return 203;
+        if (command === "chz_order_check_print_label") {
+          if (++checked === rejectCheck) throw new Error("geometry_mismatch");
+          return null;
+        }
+        if (command === "print_windows_raster_binary" && options) {
+          const args: { queue: string; documentName: string } = JSON.parse(
+            Buffer.from(options.headers["x-markiro-print"], "base64").toString("utf8"),
+          );
+          pages.push({ ...args, payloadBase64: Buffer.from(body).toString("base64") });
+          if (pages.length === failAt) throw new Error("driver timeout");
+          return {
+            ok: true,
+            receipt: { queue: args.queue, jobId: pages.length, documentName: args.documentName },
+          };
+        }
+        throw new Error(command);
+      },
+    );
     vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
     return { pages, invoke };
   }
@@ -254,6 +273,44 @@ describe("office preprinted SSCC", () => {
     await press("Печать на принтере");
     return session;
   }
+  it("uses the frozen layouts even after the templates have changed in the catalog", async () => {
+    const { pages } = printer();
+    const roll = poolDetailSchema.parse({
+      ...linked,
+      shiftLabel: {
+        ...label,
+        boxTemplate: { ...MILK_BOX, name: "Короб при выдаче", spec: simpleSscc(false) },
+        palletTemplate: { ...PALLET, name: "Палета при выдаче", spec: simpleSscc(true) },
+      },
+    });
+    const session = await openShiftRoll(roll);
+    const boxSelect = await screen.findByRole("combobox", { name: "Шаблон короба" });
+    const palletSelect = await screen.findByRole("combobox", { name: "Шаблон палеты" });
+    expect(boxSelect.textContent).toContain("Короб при выдаче");
+    expect(palletSelect.textContent).toContain("Палета при выдаче");
+    await press("Отправить на печать");
+    await screen.findByText(/В очередь отправлено: 3/);
+    expect(pages).toHaveLength(3);
+    expect(session.api.getTemplate).not.toHaveBeenCalled();
+  });
+  it("asks the operator to choose SSCC-only printing when a legacy roll has no snapshot", async () => {
+    const { pages } = printer();
+    const session = await openShiftRoll({ ...linked, shiftLabel: null });
+    await screen.findByText(/только SSCC/);
+    for (const name of ["Шаблон короба", "Шаблон палеты"]) {
+      expect(screen.getByRole("combobox", { name }).textContent).not.toContain("58 × 40");
+    }
+    expect(screen.getByRole("button", { name: "Отправить на печать" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    chooseValue("Шаблон короба", "compact");
+    chooseValue("Шаблон палеты", "wide");
+    await press("Отправить на печать");
+    await screen.findByText(/В очередь отправлено: 3/);
+    expect(pages).toHaveLength(3);
+    expect(session.api.getTemplate).not.toHaveBeenCalled();
+  });
   it("uses the shift templates, previews both kinds and sends the planned figures in roll order", async () => {
     const { pages, invoke } = printer();
     await openShiftRoll();

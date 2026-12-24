@@ -1102,6 +1102,25 @@ describe("the outbox and the serials on the floor's status bar", () => {
     expect(screen.queryByText(/станция возвращает ему свои блоки/)).toBeNull();
   });
 
+  it("distinguishes a disputed used label from a retired range without displaying full codes", async () => {
+    const { db, executor } = openLocalDb();
+    await noteRestoreEpoch(executor, PAIRING, crypto.randomUUID(), new Date());
+    const errors = [
+      { id: crypto.randomUUID(), code: "block_mismatch", labelSuffix: "391874" },
+      { id: crypto.randomUUID(), code: "block_overlap" },
+    ];
+    db.prepare(
+      "UPDATE floor_restore_epochs SET reconciled_at=seen_at,refused=2,refused_blocks=?",
+    ).run(JSON.stringify(errors));
+    render(workBar({ local: executor }));
+    expect(
+      await screen.findByText(/Хост не подтвердил назначение этикеток из рулона.*1.*391874/),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(/Блоков номеров SSCC, которые хост не принял после восстановления: 1/),
+    ).toBeTruthy();
+  });
+
   it("does not call a wait of weeks stuck while the host holds the records or blocks are owed", async () => {
     const { executor } = openLocalDb();
     await unsentScans(executor, 2);

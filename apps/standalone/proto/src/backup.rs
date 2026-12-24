@@ -178,6 +178,18 @@ pub struct KnownBlock {
     pub extension: u8,
     pub from_serial: u64,
     pub to_serial: u64,
+    /// Verification only. A missing pool grant cannot be registered as an ordinary block.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pool: Option<PoolBinding>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PoolBinding {
+    pub sscc: String,
+    pub kind: String,
+    /// The warehouse has no shift.
+    pub shift_id: Option<String>,
 }
 
 /// `POST /v1/device/sscc/blocks/known`: after the host's `restoreEpoch`

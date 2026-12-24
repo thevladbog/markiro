@@ -41,6 +41,38 @@ pub mod raster;
 pub mod sheet;
 pub mod spooler;
 
+// A 30 s timeout releases the IPC caller, but cannot stop a Win32 call.
+// The worker holds its queue until it actually returns, across driver, batch
+// and RAW calls. A later call fails before starting, never waits to print.
+#[cfg(any(windows, test))]
+mod active_queues {
+    use std::collections::HashSet;
+    use std::sync::{LazyLock, Mutex};
+
+    static BUSY: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
+
+    pub(super) struct QueueLease(String);
+
+    impl QueueLease {
+        pub(super) fn acquire(queue: &str) -> Option<Self> {
+            let key = queue.trim().to_lowercase();
+            let mut busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+            busy.insert(key.clone()).then(|| Self(key))
+        }
+    }
+
+    impl Drop for QueueLease {
+        fn drop(&mut self) {
+            BUSY.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&self.0);
+        }
+    }
+}
+
+#[cfg(any(windows, test))]
+use active_queues::QueueLease;
+
 /// The longest label `print_bytes` takes: 32 MiB of decoded bytes (a 100 x 150
 /// mm bitmap at 300 dpi is about 280 KiB). A longer one is `invalid_payload`,
 /// not a send that fills a printer's buffer or the spooler's disk.
@@ -326,6 +358,8 @@ pub fn print_to(
 
 #[cfg(windows)]
 fn print_usb(printer: &str, bytes: &[u8]) -> Result<(), PrintFailure> {
+    let _lease = QueueLease::acquire(printer)
+        .ok_or_else(|| PrintFailure::new(PrintError::NotSent, "queue busy"))?;
     spooler::print_raw(printer, bytes).map_err(PrintFailure::from)
 }
 

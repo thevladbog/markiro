@@ -825,6 +825,13 @@ pub async fn enter_shift(
             .await?;
             snapshot.sscc_pool = super::pools::decode(shift.sscc_pool.as_deref())?;
             snapshot.lot_number = shift.lot_number;
+            if snapshot
+                .sscc_pool
+                .as_ref()
+                .is_some_and(|pool| pool.source == "shift")
+            {
+                super::pools::apply_issued_label(&mut tx, &id, &mut snapshot).await?;
+            }
             require_snapshot_support(
                 &snapshot,
                 &enter,

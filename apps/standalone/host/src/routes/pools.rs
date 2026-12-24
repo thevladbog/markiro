@@ -4,12 +4,14 @@ use crate::{
     audit::{self, Actor, Entry, Outcome},
     auth::{AuthDevice, OfficeContext},
     db::{begin_write, commit_with_revision, next_revision},
-    error::{ApiError, ApiJson, ApiPath},
+    error::{ApiError, ApiJson, ApiPath, ApiQuery},
     server::AppState,
     validate,
 };
 use axum::{extract::State, http::StatusCode, Json};
-use markiro_proto::{DeviceKind, SsccBlock, SsccExtensions, SsccPool};
+use markiro_proto::{
+    DeviceKind, ShiftMode, ShiftSnapshot, SsccBlock, SsccExtensions, SsccPool, ValidationPrint,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::SqliteConnection;
@@ -42,6 +44,18 @@ pub(super) async fn ensure_editable(c: &mut Db, id: &str) -> Result<(), E> {
     .map_err(E::internal)?;
     if locked {
         return Err(E::conflict("sscc_pool", "shift already has labels"));
+    }
+    Ok(())
+}
+pub(super) async fn ensure_label_editable(c: &mut Db, id: &str) -> Result<(), E> {
+    let locked: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM sscc_usable_shift_pools WHERE shift_id=?)")
+            .bind(id)
+            .fetch_one(c)
+            .await
+            .map_err(E::internal)?;
+    if locked {
+        return Err(E::conflict("sscc_pool", "shift labels already issued"));
     }
     Ok(())
 }
@@ -310,8 +324,9 @@ pub async fn issue(
     sqlx::query(
         "INSERT INTO sscc_pools(id,request_id,payload,created_at,counterparty_id,shift_id,
           issuer_prefix,box_extension,pallet_extension,boxes,pallets,copies,pool_seq)
- VALUES(?,?,?,?,?,?,?,?,?,?,?,?,(SELECT coalesce(max(pool_seq),0)+1 FROM sscc_pools
-   WHERE substr(created_at,1,4)=substr(?,1,4)))",
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,(SELECT max(coalesce(max(pool_seq),0),
+   coalesce((SELECT last_seq FROM sscc_pool_number_floors WHERE issue_year=substr(?13,1,4)),0))+1
+   FROM sscc_pools WHERE substr(created_at,1,4)=substr(?13,1,4)))",
     )
     .bind(&id)
     .bind(&r.request_id)
@@ -329,6 +344,9 @@ pub async fn issue(
     .execute(&mut *tx)
     .await
     .map_err(E::internal)?;
+    if let Some(shift_id) = &r.shift_id {
+        freeze_label(&app, &mut tx, &id, shift_id).await?;
+    }
     let step = 1 + r.boxes / r.pallets.max(1);
     let mut pos = 1;
     for i in 0..r.boxes + r.pallets {
@@ -384,6 +402,8 @@ struct Pool {
     used: u32,
     id: String,
     number: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    use_id_for_export: Option<bool>,
     created_at: String,
     shift_id: Option<String>,
     counterparty_id: Option<String>,
@@ -404,75 +424,161 @@ struct Item {
     status: String,
     device_id: Option<String>,
 }
-// Only a dedicated roll has a product. Read it in the same transaction as
-// the roll, without loading the shift's scans or exposing its full snapshot.
-async fn shift_label(c: &mut Db, id: &str) -> Result<Value, E> {
+// The first usable roll fixes the product and label layouts for the rest
+// of the plan. Retiring every label allows a new plan without rewriting it.
+async fn issued_snapshot(c: &mut Db, shift_id: &str) -> Result<Option<ShiftSnapshot>, E> {
+    let text: Option<String> = sqlx::query_scalar(
+        "SELECT l.snapshot FROM sscc_usable_shift_pools p
+         JOIN sscc_pool_labels l ON l.pool_id=p.id WHERE p.shift_id=? LIMIT 1",
+    )
+    .bind(shift_id)
+    .fetch_optional(c)
+    .await
+    .map_err(E::internal)?;
+    text.map(|s| serde_json::from_str(&s))
+        .transpose()
+        .map_err(E::internal)
+}
+
+// Keep first-entry validation and the current sheet, issuer and license
+// checks. Only the data printed on the issued labels has already been fixed.
+pub(super) async fn apply_issued_label(
+    c: &mut Db,
+    id: &str,
+    shift: &mut ShiftSnapshot,
+) -> Result<(), E> {
+    if let Some(issued) = issued_snapshot(c, id).await? {
+        shift.product = issued.product;
+        shift.box_template = issued.box_template;
+        shift.pallet_template = issued.pallet_template;
+        shift.counterparty_name = issued.counterparty_name;
+        if let Some(org) = &mut shift.organization {
+            org.logo = issued.organization.and_then(|org| org.logo);
+        }
+    }
+    Ok(())
+}
+
+async fn freeze_label(app: &AppState, c: &mut Db, pool_id: &str, shift_id: &str) -> Result<(), E> {
     #[derive(sqlx::FromRow)]
     struct Plan {
+        product_id: String,
+        counterparty_id: Option<String>,
+        lot_number: Option<String>,
+        box_template_id: String,
+        pallet_template_id: Option<String>,
+        snapshot: Option<String>,
+    }
+    let plan = sqlx::query_as::<_, Plan>(
+        "SELECT product_id, counterparty_id, lot_number, box_template_id, pallet_template_id,
+                snapshot FROM shifts WHERE id=?",
+    )
+    .bind(shift_id)
+    .fetch_one(&mut *c)
+    .await
+    .map_err(E::internal)?;
+    let mut frozen = if let Some(raw) = plan.snapshot {
+        serde_json::from_str(&raw).map_err(E::internal)?
+    } else if let Some(issued) = issued_snapshot(c, shift_id).await? {
+        issued
+    } else {
+        if plan.lot_number.is_some() {
+            crate::shifts::require_lot_templates(
+                c,
+                ShiftMode::Aggregation,
+                &plan.box_template_id,
+                plan.pallet_template_id.as_deref(),
+                None,
+                &ValidationPrint::None {},
+            )
+            .await?;
+        }
+        let mut snapshot = crate::shifts::snapshot(
+            c,
+            &plan.product_id,
+            &plan.box_template_id,
+            plan.pallet_template_id.as_deref(),
+            plan.counterparty_id.as_deref(),
+            None,
+            None,
+        )
+        .await?;
+        snapshot.lot_number = plan.lot_number;
+        if crate::license::gate::custom_branding(app, c).await? {
+            snapshot
+        } else {
+            crate::shifts::without_logo(snapshot)
+        }
+    };
+    frozen.pallet_sheet = None;
+    sqlx::query(
+        "INSERT INTO sscc_pool_labels(pool_id, production_date, box_capacity, pallet_box_capacity, snapshot)
+         SELECT ?,production_date,box_capacity,pallet_box_capacity,? FROM shifts WHERE id=?",
+    )
+    .bind(pool_id)
+    .bind(crate::shifts::snapshot_text(&frozen)?)
+    .bind(shift_id)
+    .execute(c).await.map_err(E::internal)?;
+    Ok(())
+}
+
+// The shift number is immutable. Every other label field belongs to the roll.
+async fn shift_label(c: &mut Db, pool_id: &str) -> Result<Value, E> {
+    #[derive(sqlx::FromRow)]
+    struct Model {
         number_month_key: String,
         number_seq: i64,
         number_origin: String,
         production_date: String,
-        lot_number: Option<String>,
         box_capacity: u32,
         pallet_box_capacity: Option<u32>,
-        box_template_id: String,
-        pallet_template_id: Option<String>,
-        snapshot: Option<String>,
-        status: String,
+        snapshot: String,
     }
-    let plan = sqlx::query_as::<_, Plan>(
-        "SELECT number_month_key, number_seq, number_origin, production_date, lot_number,
-                box_capacity, pallet_box_capacity, box_template_id, pallet_template_id,
-                snapshot, status FROM shifts WHERE id=?",
+    let Some(model) = sqlx::query_as::<_, Model>(
+        "SELECT s.number_month_key,s.number_seq,s.number_origin,l.production_date,
+                l.box_capacity,l.pallet_box_capacity,l.snapshot
+         FROM sscc_pool_labels l JOIN sscc_pools p ON p.id=l.pool_id
+         JOIN shifts s ON s.id=p.shift_id WHERE l.pool_id=?",
     )
-    .bind(id)
-    .fetch_one(&mut *c)
+    .bind(pool_id)
+    .fetch_optional(c)
     .await
-    .map_err(E::internal)?;
-    let origin = plan.number_origin.parse().map_err(E::internal)?;
-    let number = crate::shifts::format_number(&plan.number_month_key, plan.number_seq, origin);
-    let mut label = json!({
-        "number":number, "productionDate":plan.production_date, "lotNumber":plan.lot_number,
-        "boxCapacity":plan.box_capacity, "palletBoxCapacity":plan.pallet_box_capacity,
-        "boxTemplateId":plan.box_template_id, "palletTemplateId":plan.pallet_template_id,
-    });
-    if let Some(raw) = plan.snapshot {
-        let frozen: markiro_proto::ShiftSnapshot =
-            serde_json::from_str(&raw).map_err(E::internal)?;
-        label["product"] = json!(frozen.product);
-        label["counterpartyName"] = json!(frozen.counterparty_name);
-        label["logo"] = json!(frozen.organization.and_then(|org| org.logo));
-    } else if plan.status == "planned" {
-        let (product, customer): (String, Option<String>) = sqlx::query_as(
-            "SELECT json_object('id',p.id,'name',p.name,'printName',p.print_name,
-                     'gtin14',p.gtin14,'egaisCode',p.egais_code,
-                     'chzProductGroupCode',p.chz_group_code,'shelfLifeDays',p.shelf_life_days),
-                    cp.name
-             FROM shifts s JOIN products p ON p.id=s.product_id
-             LEFT JOIN counterparties cp ON cp.id=s.counterparty_id WHERE s.id=?",
-        )
-        .bind(id)
-        .fetch_one(&mut *c)
-        .await
-        .map_err(E::internal)?;
-        label["product"] = serde_json::from_str(&product).map_err(E::internal)?;
-        label["counterpartyName"] = json!(customer);
-        label["logo"] = json!(super::org_logo::read_logo(c).await?);
-    } else {
-        // Never reconstruct a historical shift from today's catalog.
+    .map_err(E::internal)?
+    else {
+        // A pre-upgrade planned roll has no reliable product or layout evidence.
         return Ok(Value::Null);
-    }
-    Ok(label)
+    };
+    let origin = model.number_origin.parse().map_err(E::internal)?;
+    let number = crate::shifts::format_number(&model.number_month_key, model.number_seq, origin);
+    let frozen: ShiftSnapshot = serde_json::from_str(&model.snapshot).map_err(E::internal)?;
+    Ok(json!({
+        "number":number, "productionDate":model.production_date, "lotNumber":frozen.lot_number,
+        "boxCapacity":model.box_capacity, "palletBoxCapacity":model.pallet_box_capacity,
+        "boxTemplateId":frozen.box_template.id,
+        "palletTemplateId":frozen.pallet_template.as_ref().map(|t| &t.id),
+        "boxTemplate":frozen.box_template, "palletTemplate":frozen.pallet_template,
+        "product":frozen.product, "counterpartyName":frozen.counterparty_name,
+        "logo":frozen.organization.and_then(|org| org.logo),
+    }))
+}
+
+// On years with an unreadable history, the list, card and export must
+// disambiguate rolls the same way. Leave other years' wire format alone.
+const SUMMARY: &str = "SELECT p.*, f.history_incomplete AS use_id_for_export
+    FROM sscc_pool_summary p LEFT JOIN sscc_pool_number_floors f
+      ON f.issue_year=substr(p.created_at,1,4) AND f.history_incomplete=1";
+
+async fn get_pool(c: &mut Db, id: &str) -> Result<Pool, E> {
+    sqlx::query_as::<_, Pool>(sqlx::AssertSqlSafe(format!("{SUMMARY} WHERE p.id=?")))
+        .bind(id)
+        .fetch_optional(c)
+        .await
+        .map_err(E::internal)?
+        .ok_or_else(|| E::not_found("pool"))
 }
 
 async fn read(c: &mut Db, id: &str) -> Response {
-    let roll = sqlx::query_as::<_, Pool>("SELECT * FROM sscc_pool_summary WHERE id=?")
-        .bind(id)
-        .fetch_optional(&mut *c)
-        .await
-        .map_err(E::internal)?
-        .ok_or_else(|| E::not_found("pool"))?;
+    let roll = get_pool(c, id).await?;
     let items = sqlx::query_as::<_, Item>(
         "SELECT i.sscc,i.position,i.kind,b.device_id,CASE
  WHEN i.spoiled_at IS NOT NULL THEN 'spoiled' WHEN i.held_at IS NOT NULL THEN 'held' WHEN b.consumed_through IS NOT NULL THEN 'used'
@@ -486,8 +592,8 @@ async fn read(c: &mut Db, id: &str) -> Response {
     .await
     .map_err(E::internal)?;
     let mut v = json!(roll);
-    if let Some(shift_id) = &roll.shift_id {
-        v["shiftLabel"] = shift_label(c, shift_id).await?;
+    if roll.shift_id.is_some() {
+        v["shiftLabel"] = shift_label(c, id).await?;
     }
     v["items"] = json!(items);
     Ok(Json(v))
@@ -517,9 +623,9 @@ pub async fn list(State(app): State<AppState>, _ctx: OfficeContext) -> Response 
     } else {
         Vec::new()
     };
-    let pools = sqlx::query_as::<_, Pool>(
-        "SELECT * FROM sscc_pool_summary ORDER BY created_at DESC,pool_seq DESC",
-    )
+    let pools = sqlx::query_as::<_, Pool>(sqlx::AssertSqlSafe(format!(
+        "{SUMMARY} ORDER BY p.created_at DESC,p.pool_seq DESC"
+    )))
     .fetch_all(&mut *tx)
     .await
     .map_err(E::internal)?;
@@ -722,10 +828,18 @@ pub async fn claim(
     tx.commit().await.map_err(E::internal)?;
     Ok(Json(grant))
 }
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StockQuery {
+    // Absent: original response. Empty: first full versioned snapshot.
+    if_version: Option<String>,
+}
+
 pub async fn stock(
     State(app): State<AppState>,
     d: AuthDevice,
     ApiPath(id): ApiPath<String>,
+    ApiQuery(query): ApiQuery<StockQuery>,
 ) -> Response {
     let mut tx = app.pool.begin().await.map_err(E::internal)?;
     device_ok(&mut tx, &d).await?;
@@ -763,7 +877,8 @@ pub async fn stock(
     .map_err(E::internal)?;
     let labels = sqlx::query_as::<_, Label>(sqlx::AssertSqlSafe(format!(
         "{LABEL} WHERE i.claim_shift IS ? AND i.assigned AND b.device_id=?
-         AND b.revoked_at IS NULL AND b.consumed_through IS NULL"
+         AND i.held_at IS NULL AND i.spoiled_at IS NULL
+         AND b.revoked_at IS NULL AND b.consumed_through IS NULL ORDER BY i.sscc"
     )))
     .bind(shift)
     .bind(&d.id)
@@ -796,9 +911,26 @@ pub async fn stock(
             pallets += 1
         }
     }
-    Ok(Json(
-        json!({"boxes":boxes,"pallets":pallets,"assigned":assigned}),
-    ))
+    let mut result = json!({"boxes":boxes,"pallets":pallets});
+    if let (Some(shift), Some(previous)) = (shift, query.if_version) {
+        // The checks above always run. Only the exact grants visible to this
+        // participant, ordered by SSCC, and their totals describe the stock.
+        // Read the epoch from the same snapshot, even after an identical restore.
+        let epoch: Option<String> = sqlx::query_scalar("SELECT restore_epoch FROM site WHERE id=1")
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(E::internal)?;
+        let version = crate::backup::identity::sha256_hex(
+            &serde_json::to_vec(&(&app.host_id, &d.id, shift, epoch, boxes, pallets, &assigned))
+                .map_err(E::internal)?,
+        );
+        if previous == version {
+            return Ok(Json(json!({"unchanged": version})));
+        }
+        result["version"] = Value::String(version);
+    }
+    result["assigned"] = Value::Array(assigned);
+    Ok(Json(result))
 }
 #[derive(Deserialize, Serialize)]
 #[serde(
@@ -836,12 +968,7 @@ pub async fn action(
     let mut tx = begin_write(&app.pool).await.map_err(E::internal)?;
     ctx.require_shift_planning_in(&mut tx).await?;
     let at = app.timestamp();
-    let pool = sqlx::query_as::<_, Pool>("SELECT * FROM sscc_pool_summary WHERE id=?")
-        .bind(&id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(E::internal)?
-        .ok_or_else(|| E::not_found("pool"))?;
+    let pool = get_pool(&mut tx, &id).await?;
     let size = pool.boxes + pool.copies * pool.pallets;
     match &a {
         Action::Printed { position } => {

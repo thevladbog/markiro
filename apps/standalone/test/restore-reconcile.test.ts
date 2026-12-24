@@ -150,6 +150,119 @@ describe("the host's restore epoch on the station", () => {
 });
 
 describe("the reconciliation after a restore", () => {
+  it("verifies the single-label grant for each used SSCC without registering it as a free block", async () => {
+    const { db, executor } = openLocalDb();
+    const shiftId = crypto.randomUUID();
+    const insert = db.prepare(
+      "INSERT INTO floor_pool_labels(host_id,device_id,shift_id,kind,sscc,block_id,state,payload) VALUES(?,?,?,?,?,?,'used',?)",
+    );
+    for (let i = 1; i <= 65; i++) {
+      const box = i !== 65;
+      const sscc = String(i).padStart(18, "0");
+      const kind = box ? "box" : "pallet";
+      const block = {
+        id: blockId(i),
+        issuerPrefix: PREFIX,
+        extension: box ? 0 : 1,
+        fromSerial: i,
+        toSerial: i,
+      };
+      insert.run(
+        PAIRING.hostId,
+        PAIRING.deviceId,
+        box ? shiftId : "warehouse",
+        kind,
+        sscc,
+        block.id,
+        JSON.stringify({ block, kind, sscc, counterpartyId: null }),
+      );
+    }
+    await noteRestoreEpoch(executor, PAIRING, EPOCH, NOW);
+    const register = answering({ [blockId(2)]: refused(blockId(2), "block_mismatch") });
+    const result = await reconcileRestore({
+      local: executor,
+      pairing: PAIRING,
+      register,
+      now: () => NOW,
+    });
+    expect(result).toMatchObject({ known: 64, refused: 1, registered: 0 });
+    const status = await readRestoreStatus(executor, PAIRING);
+    expect(status.refusedBlocks).toEqual([
+      { id: blockId(2), code: "block_mismatch", labelSuffix: "000002" },
+    ]);
+    const calls = register.mock.calls.map(([r]) => knownBlocksRequestSchema.parse(r));
+    expect(calls.map((r) => r.blocks.length)).toEqual([64, 1]);
+    expect(calls.map((r) => r.more)).toEqual([true, true]);
+    expect(calls[0]?.blocks[0]).toMatchObject({
+      id: blockId(1),
+      pool: { sscc: "000000000000000001", kind: "box", shiftId },
+    });
+    expect(calls[1]?.blocks[0]).toMatchObject({
+      id: blockId(65),
+      pool: { kind: "pallet", shiftId: null },
+    });
+    expect(
+      db.prepare("SELECT count(*) AS n FROM floor_pool_labels WHERE state='used'").get(),
+    ).toEqual({ n: 65 });
+    db.close();
+  });
+
+  it.each(["known", "unsupported", "unexpected_registration"])(
+    "sends ordinary blocks before pool evidence, including on an older host (%s)",
+    async (mode) => {
+      const { db, executor } = openLocalDb();
+      seedBlocks(db);
+      const block = {
+        id: blockId(999),
+        issuerPrefix: PREFIX,
+        extension: 1,
+        fromSerial: 31,
+        toSerial: 31,
+      };
+      const grant = { block, sscc: "000000000000000319", kind: "pallet", counterpartyId: null };
+      db.prepare(
+        "INSERT INTO floor_pool_labels(host_id,device_id,shift_id,kind,sscc,block_id,state,payload) VALUES(?,?,'warehouse','pallet',?,?,'used',?)",
+      ).run(PAIRING.hostId, PAIRING.deviceId, grant.sscc, block.id, JSON.stringify(grant));
+      await noteRestoreEpoch(executor, PAIRING, EPOCH, NOW);
+      const register = vi.fn(async (request: KnownBlocksRequest): Promise<KnownBlocksResponse> => {
+        const pool = request.blocks[0]?.pool;
+        if (pool && mode === "unsupported")
+          throw new HostError({
+            kind: "api",
+            code: "validation_failed",
+            status: 400,
+            message: "unknown field",
+            details: {},
+          });
+        const outcome = pool && mode === "unexpected_registration" ? "registered" : "known";
+        return { results: request.blocks.map(({ id }) => ({ id, code: null, outcome })) };
+      });
+      const pass = reconcileRestore({
+        local: executor,
+        pairing: PAIRING,
+        register,
+        now: () => NOW,
+      });
+      if (mode === "unexpected_registration") {
+        await expect(pass).rejects.toBeInstanceOf(KnownBlocksMismatchError);
+        expect(await restoreDue(executor, PAIRING)).toBe(true);
+      } else {
+        await expect(pass).resolves.toMatchObject({
+          known: mode === "known" ? 2 : 1,
+          refused: mode === "known" ? 0 : 1,
+          registered: 0,
+        });
+        expect(await restoreDue(executor, PAIRING)).toBe(false);
+      }
+      expect(register).toHaveBeenCalledTimes(2);
+      expect(register.mock.calls[0]?.[0]).toEqual({ ...REQUEST, more: true });
+      expect(register.mock.calls[1]?.[0]).toEqual({
+        blocks: [{ ...block, pool: { sscc: grant.sscc, kind: "pallet", shiftId: null } }],
+      });
+      db.close();
+    },
+  );
+
   it("sends every block of the pairing as the host issued it, in requests of 64", async () => {
     const { db, executor } = openLocalDb();
     seedBlocks(db, MAX_KNOWN_BLOCKS);

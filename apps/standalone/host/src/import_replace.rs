@@ -59,6 +59,7 @@ pub const BUSINESS_TABLES: &[&str] = &[
     "chz_direct_restored_shifts",
     "chz_remote_documents",
     "sscc_pool_items",
+    "sscc_pool_labels",
     "sscc_pools",
     "shifts",
     "sscc_blocks",

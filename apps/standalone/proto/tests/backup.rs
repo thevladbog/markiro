@@ -77,6 +77,19 @@ fn the_settings_update_is_strict_and_clears_with_null() {
 fn known_blocks_round_trip_and_the_request_is_strict() {
     let request: KnownBlocksRequest = round_trip("known-blocks-request.json");
     assert_eq!(request.blocks[0].to_serial, 5499);
+    assert!(request.blocks[0].pool.is_none());
+    let bound: KnownBlocksRequest = round_trip("known-blocks-request-pool.json");
+    let shift = bound.blocks[0].pool.as_ref().unwrap();
+    assert_eq!(shift.kind, "box");
+    assert_eq!(shift.sscc, "046006820000015000");
+    assert_eq!(
+        shift.shift_id.as_deref(),
+        Some("6e55c3b0-a47e-48f1-a976-3afa2e4fee77")
+    );
+    let warehouse = bound.blocks[1].pool.as_ref().unwrap();
+    assert_eq!(warehouse.kind, "pallet");
+    assert_eq!(warehouse.sscc, "146006820000000409");
+    assert_eq!(warehouse.shift_id, None);
     assert!(
         !request.more,
         "a request without the field is the last part"

@@ -38,6 +38,7 @@ import { parseArgs } from "node:util";
 
 import {
   EVIDENCE_FILE,
+  MAX_INSTALLER_BYTES,
   NOTES_DRAFT_FILE,
   UPDATE_PRODUCT,
   standaloneInstallerName,
@@ -213,6 +214,7 @@ export function checkManifest(manifest) {
     /^[0-9a-f]{64}$/u.test(m.installer.sha256 ?? "") &&
     Number.isSafeInteger(m.installer.sizeBytes) &&
     m.installer.sizeBytes > 0 &&
+    m.installer.sizeBytes <= MAX_INSTALLER_BYTES &&
     Number.isSafeInteger(m.protocol) &&
     Number.isSafeInteger(m.minProtocol) &&
     m.minProtocol >= 1 &&

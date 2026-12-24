@@ -61,6 +61,23 @@ async fn the_tiny_profile_passes_every_check_against_a_host_in_this_process() {
     assert!(report.restore.is_some());
     let first = &report.latency["facts"];
     assert!(first.count > 100);
+    // Each committed batch is measured exactly once inside this host.
+    let transactions = report.latency["facts_transaction"].count;
+    assert!(transactions > 100);
+    assert_eq!(report.latency["facts_begin_write"].count, transactions);
+    let grouped: u64 = report
+        .latency
+        .iter()
+        .filter_map(|(name, summary)| {
+            let size = name
+                .strip_prefix("facts_transaction_size_")?
+                .parse::<usize>()
+                .unwrap();
+            assert!((1..=100).contains(&size));
+            Some(summary.count)
+        })
+        .sum();
+    assert_eq!(grouped, transactions);
     // The participants' states in the host database agree with the ledger.
     assert!(
         report

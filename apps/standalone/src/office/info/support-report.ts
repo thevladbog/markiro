@@ -31,7 +31,9 @@ export interface SupportFacts {
   /** Whether the host answered `hello` just now. */
   hostReachable: boolean;
   linkState: ReportLinkState | null;
-  /** The paired host's address; only its scheme, name and port reach the text. */
+  /** Explicit choice for this preview only. Never inferred from the presence of an address. */
+  includeNetwork?: boolean;
+  /** The paired host's address. Only its origin may be included, on request. */
   hostAddress: string | null;
   /** The host's id; only its first eight characters reach the text. */
   hostId: string | null;
@@ -118,14 +120,15 @@ function lines(facts: SupportFacts, t: TFunction): [string, string][] {
     .filter((part): part is string => part !== null)
     .map(safeValue)
     .join(", ");
-  const address = plainAddress(facts.hostAddress);
+  const address = facts.includeNetwork === true ? plainAddress(facts.hostAddress) : null;
   const id = shortId(facts.hostId);
+  const short = id === null ? null : t("office.about.report.hostId", { id });
   const host =
     address === null
-      ? unknown
-      : id === null
+      ? (short ?? unknown)
+      : short === null
         ? safeValue(address)
-        : `${safeValue(address)} (${t("office.about.report.hostId", { id })})`;
+        : `${safeValue(address)} (${short})`;
   return [
     [t("office.about.report.appVersion"), known(facts.appVersion)],
     [t("office.about.report.build"), build],
