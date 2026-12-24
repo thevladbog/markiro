@@ -743,6 +743,20 @@
   outline: none;
 }
 
+.office-label-output {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: var(--sp-2) var(--sp-3);
+}
+.office-label-output > .mk-field {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.office-label-output > p {
+  flex-basis: 100%;
+}
+
 .office-note {
   margin: 0;
   color: var(--fg-2);

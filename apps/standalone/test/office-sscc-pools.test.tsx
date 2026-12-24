@@ -1,4 +1,4 @@
-import { buildSscc } from "@markiro/domain";
+import { buildSscc, decodeMonoRaster, mmToDots } from "@markiro/domain";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -104,6 +104,8 @@ async function openRoll() {
 }
 describe("office preprinted SSCC", () => {
   afterEach(() => {
+    localStorage.removeItem("markiro.office.labelOutput.v1:Этикетки");
+    localStorage.removeItem("markiro.office.labelOutput.v1:Склад");
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
@@ -127,7 +129,7 @@ describe("office preprinted SSCC", () => {
     await press("Выгрузить этикетки");
     expect(await screen.findByText(/Выгрузить этикетки · P26001 · de51a487/)).toBeTruthy();
   });
-  function printer(failAt = 0, rejectCheck = 0) {
+  function printer(failAt = 0, rejectCheck = 0, dpi = 203) {
     let checked = 0;
     const pages: { queue: string; payloadBase64: string; documentName: string }[] = [];
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
@@ -143,7 +145,7 @@ describe("office preprinted SSCC", () => {
             { name: "Этикетки", port: "USB001" },
             { name: "Склад", port: "USB002" },
           ];
-        if (command === "chz_order_printer_dpi") return 203;
+        if (command === "chz_order_printer_dpi") return dpi;
         if (command === "chz_order_check_print_label") {
           if (++checked === rejectCheck) throw new Error("geometry_mismatch");
           return null;
@@ -166,7 +168,7 @@ describe("office preprinted SSCC", () => {
     return { pages, invoke };
   }
   it("requires a real GS1-128 and rejects layouts with missing product data", () => {
-    const spec = simpleSscc(false);
+    const spec = simpleSscc("compact");
     expect(poolTemplate(spec)).toEqual(spec);
     expect(
       poolTemplate({ ...spec, elements: spec.elements.filter((e) => e.kind !== "barcode") }),
@@ -241,7 +243,7 @@ describe("office preprinted SSCC", () => {
     });
   });
   it("refuses a template that needs unavailable data, including an operator or unit code", () => {
-    const base = simpleSscc(false);
+    const base = simpleSscc("compact");
     const spec = (field: string) => ({
       ...base,
       elements: base.elements.map((e) => (e.kind === "field" ? { ...e, field } : e)),
@@ -255,7 +257,7 @@ describe("office preprinted SSCC", () => {
     const session = setup(dedicated, [roll]);
     session.api.getPool.mockResolvedValue(roll);
     session.api.getTemplate.mockImplementation(async (_token, id) => {
-      const base = simpleSscc(id === PALLET.id);
+      const base = simpleSscc(id === PALLET.id ? "wide" : "compact");
       return {
         ...(id === PALLET.id ? PALLET : MILK_BOX),
         spec: {
@@ -279,8 +281,8 @@ describe("office preprinted SSCC", () => {
       ...linked,
       shiftLabel: {
         ...label,
-        boxTemplate: { ...MILK_BOX, name: "Короб при выдаче", spec: simpleSscc(false) },
-        palletTemplate: { ...PALLET, name: "Палета при выдаче", spec: simpleSscc(true) },
+        boxTemplate: { ...MILK_BOX, name: "Короб при выдаче", spec: simpleSscc("compact") },
+        palletTemplate: { ...PALLET, name: "Палета при выдаче", spec: simpleSscc("wide") },
       },
     });
     const session = await openShiftRoll(roll);
@@ -413,6 +415,88 @@ describe("office preprinted SSCC", () => {
     expect(screen.queryByText(/Плановая вместимость/)).toBeNull();
     expect(session.api.getTemplate).not.toHaveBeenCalled();
   });
+  it.each([
+    ["portrait75", 203, 3],
+    ["portrait75", 300, 4],
+    ["landscape75", 203, 5],
+    ["landscape75", 300, 7],
+  ] as const)(
+    "centres %s at %i dpi using %i-dot modules and both quiet zones",
+    (size, dpi, dots) => {
+      const spec = simpleSscc(size, dpi);
+      const barcode = spec.elements.find((element) => element.kind === "barcode");
+      if (!barcode?.moduleWidthMm) throw new Error("Missing GS1-128");
+      expect(barcode.moduleWidthMm).toBeCloseTo((dots * 25.4) / dpi, 4);
+      const left = mmToDots(barcode.xMm, dpi);
+      const right = mmToDots(spec.widthMm, dpi) - left - 156 * dots;
+      expect(Math.abs(left - right)).toBeLessThanOrEqual(1);
+      expect(Math.min(left, right)).toBeGreaterThanOrEqual(mmToDots(4, dpi) + 10 * dots);
+    },
+  );
+  it.each([203, 300] as const)(
+    "previews and prints both SSCC orientations on a 75 mm roll at %i dpi",
+    async (dpi) => {
+      const { pages, invoke } = printer(0, 0, dpi);
+      await openRoll();
+      await press("Печать на принтере");
+      chooseValue("Шаблон короба", "portrait75");
+      chooseValue("Шаблон палеты", "landscape75");
+      await press("Отправить на печать");
+      await screen.findByText(/В очередь отправлено: 3/);
+      const proofs = invoke.mock.calls
+        .filter(([cmd]) => cmd === "chz_order_check_print_label")
+        .map(([, body]) => body);
+      expect(pages).toHaveLength(3);
+      expect(pages[0]?.payloadBase64).toBe(pages[1]?.payloadBase64);
+      for (const [index, page] of pages.entries()) {
+        expect(page).not.toHaveProperty("raw");
+        expect(proofs).toContainEqual({ queue: page.queue, payload: page.payloadBase64 });
+        const label = decodeMonoRaster(Uint8Array.from(Buffer.from(page.payloadBase64, "base64")));
+        expect(label).toMatchObject({
+          widthMm: 75,
+          heightMm: 120,
+          dpi,
+          widthDots: mmToDots(75, dpi),
+          heightDots: mmToDots(120, dpi),
+        });
+        const { left, right, top, bottom } = label.requiredBounds;
+        expect(right - left > bottom - top).toBe(index === 2);
+      }
+    },
+  );
+  it("binds the output mode to the selected Windows queue and requires the printer language", async () => {
+    const { pages } = printer();
+    await openRoll();
+    await press("Печать на принтере");
+    const send = screen.getByRole("button", { name: "Отправить на печать" });
+    await waitFor(() => expect(send).toHaveProperty("disabled", false));
+    chooseValue("Выдача этикетки", "cutter");
+    expect(send).toHaveProperty("disabled", true);
+    chooseValue("Язык принтера", "tspl");
+    expect(send).toHaveProperty("disabled", false);
+    chooseValue("Принтер Windows", "Склад");
+    expect(screen.queryByRole("combobox", { name: "Язык принтера" })).toBeNull();
+    chooseValue("Выдача этикетки", "peel");
+    chooseValue("Язык принтера", "zpl");
+    await press("Отправить на печать");
+    await screen.findByText(/В очередь отправлено: 3/);
+    expect(pages).toHaveLength(3);
+    for (const page of pages)
+      expect(page).toMatchObject({ queue: "Склад", raw: { language: "zpl", outputMode: "peel" } });
+    await press("Печать на принтере");
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Отправить на печать" })).toHaveProperty(
+        "disabled",
+        false,
+      ),
+    );
+    expect(screen.queryByRole("combobox", { name: "Язык принтера" })).toBeNull();
+    chooseValue("Принтер Windows", "Склад");
+    expect(screen.getByRole("combobox", { name: "Выдача этикетки" }).textContent).toContain(
+      "С отделителем",
+    );
+    expect(screen.getByRole("combobox", { name: "Язык принтера" }).textContent).toContain("ZPL");
+  });
   it("sends only the chosen range with the wide label", async () => {
     const { pages } = printer();
     await openRoll();
@@ -427,7 +511,7 @@ describe("office preprinted SSCC", () => {
   it("checks a saved layout revision again before sending any pages", async () => {
     const { pages } = printer();
     const session = await openRoll();
-    const template = { ...MILK_BOX, spec: simpleSscc(false) };
+    const template = { ...MILK_BOX, spec: simpleSscc("compact") };
     session.api.getTemplate.mockResolvedValue(template);
     await press("Печать на принтере");
     const trigger = await screen.findByRole("combobox", { name: "Шаблон короба" });
@@ -471,9 +555,18 @@ describe("office preprinted SSCC", () => {
     );
     expect(await screen.findByRole("combobox", { name: "Шаблон палеты" })).toBeTruthy();
     expect(screen.queryByRole("combobox", { name: "Шаблон короба" })).toBeNull();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Отправить на печать" })).toHaveProperty(
+        "disabled",
+        false,
+      ),
+    );
+    chooseValue("Выдача этикетки", "normal");
+    chooseValue("Язык принтера", "tspl");
     await press("Отправить на печать");
     await screen.findByText(/В очередь отправлено: 1/);
     expect(pages).toHaveLength(1);
+    expect(pages[0]).toMatchObject({ raw: { language: "tspl", outputMode: "normal" } });
     expect(session.api.changePool).toHaveBeenCalledExactlyOnceWith(expect.anything(), pool.id, {
       action: "reprint",
       sscc: pallet,

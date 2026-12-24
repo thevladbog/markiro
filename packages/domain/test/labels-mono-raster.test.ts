@@ -23,6 +23,35 @@ function vector(): Uint8Array {
 }
 
 describe("mono-raster-v1", () => {
+  it("rotates the exact pixels and exclusive quiet bounds clockwise without carrying row padding", () => {
+    const page = {
+      ...domain.decodeMonoRaster(vector()),
+      heightMm: 11.1,
+      heightDots: 89,
+      requiredBounds: { left: 0, top: 1, right: 7, bottom: 10 },
+      pixels: new Uint8Array(890),
+    };
+    page.pixels[10] = 0x40; // (1,1) becomes (87,1)
+    page.pixels[90] = 0x02; // (6,9) becomes (79,6)
+    const turned = domain.rotateMonoRasterClockwise(page);
+    expect(turned).toMatchObject({
+      widthMm: 11.1,
+      heightMm: 10,
+      widthDots: 89,
+      heightDots: 80,
+      stride: 12,
+      requiredBounds: { left: 79, top: 0, right: 88, bottom: 7 },
+    });
+    expect(turned.pixels[22]).toBe(0x01);
+    expect(turned.pixels[81]).toBe(0x01);
+    expect(
+      domain.encodeMonoRaster(
+        domain.rotateMonoRasterClockwise(
+          domain.rotateMonoRasterClockwise(domain.rotateMonoRasterClockwise(turned)),
+        ),
+      ),
+    ).toEqual(domain.encodeMonoRaster(page));
+  });
   it("exports the validated portable artifact codec", () => {
     expect(domain).toHaveProperty("decodeMonoRaster", expect.any(Function));
     expect(domain).toHaveProperty("encodeMonoRaster", expect.any(Function));

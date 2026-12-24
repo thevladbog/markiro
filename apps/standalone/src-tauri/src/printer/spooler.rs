@@ -2,10 +2,10 @@
 //! installed queues, ported from the cloud station's `spooler` module
 //! (`apps/station/src-tauri/src/printer.rs`).
 //!
-//! The order of the spooler calls, and the stage a failure leaves the job in
+//! For a station job, the order of the calls and the stage a failure leaves it in
 //! (`not_sent` or `outcome_unknown`), live in [`print_raw_via`], which is
-//! generic over the seven calls ([`Spooler`]) and so runs, and is tested, on
-//! every OS. Only the calls themselves, and everything unsafe, are
+//! generic over [`Spooler`]. Office labels use the same calls with named jobs
+//! and the driver's receipt and abort handling. Only the calls themselves are
 //! `cfg(windows)`: they use `std` and `windows-sys` only, so a probe crate can
 //! type-check this file for Windows on any computer (plan 2a4, tasks 6 and 7).
 
@@ -48,12 +48,13 @@ pub trait Spooler {
     type Queue;
 
     fn open(&self, printer: &str) -> Result<Self::Queue, String>;
-    fn start_document(&self, queue: &Self::Queue) -> Result<(), String>;
+    fn start_document(&self, queue: &Self::Queue, name: &str) -> Result<u32, String>;
     fn start_page(&self, queue: &Self::Queue) -> Result<(), String>;
     /// The number of bytes the spooler took.
     fn write(&self, queue: &Self::Queue, bytes: &[u8]) -> Result<usize, String>;
     fn end_page(&self, queue: &Self::Queue) -> Result<(), String>;
     fn end_document(&self, queue: &Self::Queue) -> Result<(), String>;
+    fn abort_document(&self, queue: &Self::Queue);
     fn close(&self, queue: Self::Queue);
 }
 
@@ -83,9 +84,9 @@ pub fn print_raw_via<S: Spooler>(
 ) -> Result<(), SpoolerError> {
     within_one_write(bytes.len())?;
     let queue = spooler.open(printer).map_err(not_sent)?;
-    let result = match spooler.start_document(&queue) {
+    let result = match spooler.start_document(&queue, "Markiro label") {
         Err(detail) => Err(not_sent(detail)),
-        Ok(()) => {
+        Ok(_) => {
             let page = print_page(spooler, &queue, bytes);
             match (spooler.end_document(&queue), page) {
                 (_, Err(failure)) => Err(failure),
@@ -118,9 +119,9 @@ fn print_page<S: Spooler>(spooler: &S, queue: &S::Queue, bytes: &[u8]) -> Result
 #[cfg(windows)]
 mod native {
     use windows_sys::Win32::Graphics::Printing::{
-        ClosePrinter, EndDocPrinter, EndPagePrinter, EnumPrintersW, OpenPrinterW, StartDocPrinterW,
-        StartPagePrinter, WritePrinter, DOC_INFO_1W, PRINTER_ENUM_CONNECTIONS, PRINTER_ENUM_LOCAL,
-        PRINTER_HANDLE, PRINTER_INFO_2W,
+        AbortPrinter, ClosePrinter, EndDocPrinter, EndPagePrinter, EnumPrintersW, OpenPrinterW,
+        StartDocPrinterW, StartPagePrinter, WritePrinter, DOC_INFO_1W, PRINTER_ENUM_CONNECTIONS,
+        PRINTER_ENUM_LOCAL, PRINTER_HANDLE, PRINTER_INFO_2W,
     };
 
     use super::{print_raw_via, Spooler, SpoolerError};
@@ -149,7 +150,7 @@ mod native {
     }
 
     /// The real calls.
-    struct WindowsSpooler;
+    pub struct WindowsSpooler;
 
     impl Spooler for WindowsSpooler {
         type Queue = PRINTER_HANDLE;
@@ -165,8 +166,8 @@ mod native {
             }
         }
 
-        fn start_document(&self, queue: &PRINTER_HANDLE) -> Result<(), String> {
-            let doc_name = wide("Markiro label");
+        fn start_document(&self, queue: &PRINTER_HANDLE, name: &str) -> Result<u32, String> {
+            let doc_name = wide(name);
             let datatype = wide("RAW");
             let doc = DOC_INFO_1W {
                 pDocName: doc_name.as_ptr() as *mut u16,
@@ -174,11 +175,17 @@ mod native {
                 pDatatype: datatype.as_ptr() as *mut u16,
             };
             // SAFETY: `queue` is the open queue; `doc` points at live strings.
-            if unsafe { StartDocPrinterW(*queue, 1, &doc) } == 0 {
+            let id = unsafe { StartDocPrinterW(*queue, 1, &doc) };
+            if id == 0 {
                 Err(last_error("StartDocPrinterW"))
             } else {
-                Ok(())
+                Ok(id)
             }
+        }
+
+        fn abort_document(&self, queue: &PRINTER_HANDLE) {
+            // SAFETY: this queue has a started job. Aborting cannot prove that nothing printed.
+            unsafe { AbortPrinter(*queue) };
         }
 
         fn start_page(&self, queue: &PRINTER_HANDLE) -> Result<(), String> {
@@ -294,7 +301,7 @@ mod native {
 }
 
 #[cfg(windows)]
-pub use native::{installed_printers, print_raw};
+pub use native::{installed_printers, print_raw, WindowsSpooler};
 
 #[cfg(test)]
 mod tests {
@@ -339,8 +346,12 @@ mod tests {
         fn open(&self, _printer: &str) -> Result<(), String> {
             self.step("open")
         }
-        fn start_document(&self, _queue: &()) -> Result<(), String> {
-            self.step("start_document")
+        fn start_document(&self, _queue: &(), name: &str) -> Result<u32, String> {
+            assert_eq!(name, "Markiro label");
+            self.step("start_document").map(|_| 42)
+        }
+        fn abort_document(&self, _queue: &()) {
+            self.calls.borrow_mut().push("abort");
         }
         fn start_page(&self, _queue: &()) -> Result<(), String> {
             self.step("start_page")

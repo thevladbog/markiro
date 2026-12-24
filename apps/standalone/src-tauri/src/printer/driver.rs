@@ -4,9 +4,9 @@
 //! resolution; this module checks the page (`super::raster::decode`), sets
 //! the driver's paper to the page's size and resolution at 1:1 scale,
 //! refuses a driver whose resolution, paper or printable area does not hold
-//! the page (`geometry_mismatch`) and draws it with GDI. A printer language
-//! never goes through here: RAW ZPL/TSPL stays in `printer.rs` and
-//! `printer/spooler.rs`.
+//! the page (`geometry_mismatch`) and normally draws it with GDI. For an
+//! explicit office output mode the same checked label is sent as ZPL/TSPL
+//! through the RAW spooler with the same job identity and submission guard.
 //!
 //! A refusal has a code and a phase. `before_start` — nothing reached the
 //! spooler, so printing again cannot double a label. `delivery_unknown` —
@@ -35,6 +35,9 @@ use super::sheet::{
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
+
+mod raw;
+pub use raw::RawLabel;
 
 /// The spooler job a driver print started: its queue, its job id and the
 /// document name the webview chose (`Markiro:<uuid>`).
@@ -489,13 +492,15 @@ fn print_page(
 }
 
 /// Sends a set of label pages as one spooler job. All pages are checked
-/// against the device before StartDocW.
+/// against the device before starting the GDI or RAW document. The caller
+/// supplies its own refusal code if the active dataset is being replaced.
 pub fn print_label_batch<Guard>(
     queue: &str,
     name: &str,
     bytes: &[Vec<u8>],
+    raw: Option<RawLabel>,
     start_before: std::time::Instant,
-    guard: impl FnOnce() -> Option<Guard>,
+    guard: impl FnOnce() -> Result<Guard, &'static str>,
 ) -> Outcome {
     let result = (|| {
         if !valid_name(queue) || !markiro_document(name) {
@@ -523,17 +528,30 @@ pub fn print_label_batch<Guard>(
             if pages.iter().any(|page| !device.label_fits(page)) {
                 return Err(Failure::before("geometry_mismatch"));
             }
-            submit_pages(&mut device, pages.iter(), queue, name, log, || {
-                let guard = guard().ok_or_else(|| Failure::before("chz_print_pending"))?;
+            let before_start = || {
+                let guard = guard().map_err(Failure::before)?;
                 if std::time::Instant::now() >= start_before {
                     return Err(Failure::before("driver_failure"));
                 }
                 Ok(guard)
-            })
+            };
+            if let Some(output) = raw {
+                drop(device);
+                output.submit(
+                    &super::spooler::WindowsSpooler,
+                    &pages,
+                    queue,
+                    name,
+                    log,
+                    before_start,
+                )
+            } else {
+                submit_pages(&mut device, pages.iter(), queue, name, log, before_start)
+            }
         }
         #[cfg(not(windows))]
         {
-            let _ = (start_before, guard);
+            let _ = (raw, start_before, guard);
             Err(Failure::before("unsupported_platform"))
         }
     })();
@@ -598,7 +616,7 @@ pub fn observe(receipt: Receipt) -> Observation {
     }
 }
 
-/// The GDI calls of one page, in the order [`submit`] makes them.
+/// The driver or RAW spooler calls of a print job in [`submit_pages`] order.
 #[cfg_attr(not(windows), allow(dead_code))]
 trait WindowsPrintApi {
     fn begin(&mut self, name: &str) -> Result<u32, Step>;

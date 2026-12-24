@@ -16,9 +16,11 @@ import type { PoolDetail, PoolShiftLabel } from "../../host/pools.js";
 import { paintMonoRaster } from "../../labels/sheet-render.js";
 import { useTemplates, useTemplateLayout } from "../catalog-queries.js";
 import { FormDialog } from "../FormDialog.js";
+import { useLabelOutput } from "../LabelOutput.js";
 import { useOfficeSession } from "../office-session.js";
 import { fieldNumber, poolError, poolName, printable } from "./pool-model.js";
 import {
+  isSimpleSscc,
   poolTemplate,
   prepareLayout,
   type Kind,
@@ -63,8 +65,8 @@ function usePoolTemplate(
   const layout = useTemplateLayout(chosen ?? { id: "", rev: 0 }, !!chosen);
   const spec = useFrozen
     ? poolTemplate(frozen.spec, kind, shift)
-    : template === "compact" || template === "wide"
-      ? simpleSscc(template === "wide")
+    : isSimpleSscc(template)
+      ? simpleSscc(template, dpi)
       : layout.data?.enabled && layout.data.purpose === kind && layout.data.rev === chosen?.rev
         ? poolTemplate(layout.data.spec, kind, shift)
         : null;
@@ -86,7 +88,7 @@ function usePoolTemplate(
     gcTime: 0,
     queryFn: async () => {
       if (!sample || !spec || !dpi) throw new Error("invalid preview");
-      const prepared = await prepareLayout(spec, shift, sample);
+      const prepared = await prepareLayout(spec, shift, sample, template === "landscape75");
       const image = await renderPoolLabel(prepared, dpi, sample.sscc);
       await chzOrderPrint.checkLabel(queue, bytesToBase64(encodeMonoRaster(image)));
       return { image, prepared };
@@ -96,6 +98,8 @@ function usePoolTemplate(
   const options = [
     { value: "compact", label: "SSCC · 58 × 40 " + t("office.pools.mm") },
     { value: "wide", label: "SSCC · 100 × 60 " + t("office.pools.mm") },
+    { value: "portrait75", label: t("office.pools.portrait75") },
+    { value: "landscape75", label: t("office.pools.landscape75") },
     ...(frozen ? [{ value: frozen.id, label: frozen.name }] : []),
     ...saved.filter((s) => s.id !== frozen?.id).map((s) => ({ value: s.id, label: s.name })),
   ];
@@ -182,6 +186,7 @@ export function PoolPrint({ pool, positions, from, repeat, onClose, onDelivered 
     retry: false,
   });
   const dpi = resolution.data;
+  const output = useLabelOutput(queue, busy, dpi);
   const templates = useTemplates();
   const shift = pool.shiftId ? (pool.shiftLabel ?? null) : null;
   const box = usePoolTemplate("box", labels, pool, shift, templates.data, queue, dpi);
@@ -189,6 +194,7 @@ export function PoolPrint({ pool, positions, from, repeat, onClose, onDelivered 
   const slots = [box, pallet].filter((slot) => slot.sample);
   const ready = !!(
     slots.length &&
+    output.ready &&
     slots.every((slot) => slot.ready) &&
     !templates.isFetching &&
     support.data &&
@@ -228,10 +234,12 @@ export function PoolPrint({ pool, positions, from, repeat, onClose, onDelivered 
         queue,
         { box: box.preview?.prepared, pallet: pallet.preview?.prepared },
         dpi,
-        windows.printWindowsRaster,
+        (printer, page, name) =>
+          windows.printWindowsRaster(printer, page, name, undefined, output.raw),
         setSent,
         () => cancel.current,
       );
+      if (result.sent > 0) output.remember();
       onDelivered(result);
     } catch (error) {
       setFailure(poolError(error));
@@ -276,6 +284,7 @@ export function PoolPrint({ pool, positions, from, repeat, onClose, onDelivered 
           </>
         )}
       </div>
+      {output.fields}
       {support.isError ||
       support.data === false ||
       queues.isError ||
@@ -317,9 +326,7 @@ export function PoolPrint({ pool, positions, from, repeat, onClose, onDelivered 
         <div className="pool-line pool-line--split">
           {" "}
           <strong>{t("office.pools.toPrint", { count: labels.length })}</strong>{" "}
-          {dpi && (
-            <span className="office-note">{t("office.chzDocuments.print.driver", { dpi })}</span>
-          )}
+          {output.description && <span className="office-note">{output.description}</span>}
         </div>
       )}
       {valid && labels.length < end - start + 1 && (
@@ -366,6 +373,9 @@ export function PoolPrint({ pool, positions, from, repeat, onClose, onDelivered 
       </div>
       {slots.some((slot) => slot.template === "compact") && (
         <p className="office-note">{t("office.pools.trial")}</p>
+      )}
+      {slots.some((slot) => slot.template === "portrait75") && (
+        <p className="office-note">{t("office.pools.portraitTrial")}</p>
       )}
       {(repeat || pool.printed >= start || pool.used > 0) && (
         <Alert tone="warn">{t("office.pools.repeatHint")}</Alert>

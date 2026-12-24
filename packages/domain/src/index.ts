@@ -120,6 +120,8 @@ export {
 } from "./labels/code128.js";
 export {
   DEFAULT_BOX_LABEL_TEMPLATE_NAME,
+  SSCC_BARCODE_MODULES,
+  ssccModuleWidthMm,
   buildDateFreeBoxLabelTemplates,
   buildDatedBoxLabelTemplates,
   buildDefaultLabelTemplates,
@@ -466,6 +468,7 @@ export type { LabelRenderPlan, LabelRenderElement } from "./labels/render-plan.j
 export {
   encodeMonoRaster,
   decodeMonoRaster,
+  rotateMonoRasterClockwise,
   MONO_RASTER_MAX_BYTES,
   MONO_RASTER_HEADER_BYTES,
 } from "./labels/mono-raster.js";

@@ -6,6 +6,9 @@ import {
   encodeMonoRaster,
   labelTemplateSpecStrictSchema,
   renderMonoLabel,
+  rotateMonoRasterClockwise,
+  SSCC_BARCODE_MODULES,
+  ssccModuleWidthMm,
   withPrinterDpi,
   type LabelTemplateSpec,
   type RollPosition,
@@ -66,14 +69,54 @@ export function poolTemplate(
     : null;
 }
 
-export function simpleSscc(wide: boolean): LabelTemplateSpec {
-  const widthMm = wide ? 100 : 58;
-  const heightMm = wide ? 60 : 40;
-  const moduleWidthMm = wide ? 0.5 : 0.25;
+// Landscape is drawn across the length of the roll and turned as a whole after rendering.
+const simpleSizes = {
+  compact: {
+    widthMm: 58,
+    heightMm: 40,
+    moduleWidthMm: 0.25,
+    top: 5,
+    bars: 22,
+    digits: 29,
+    font: 10,
+  },
+  wide: { widthMm: 100, heightMm: 60, moduleWidthMm: 0.5, top: 8, bars: 34, digits: 45, font: 15 },
+  portrait75: {
+    widthMm: 75,
+    heightMm: 120,
+    moduleWidthMm: null,
+    top: 35,
+    bars: 39,
+    digits: 79,
+    font: 14,
+  },
+  landscape75: {
+    widthMm: 120,
+    heightMm: 75,
+    moduleWidthMm: null,
+    top: 10,
+    bars: 43,
+    digits: 57,
+    font: 18,
+  },
+};
+
+export function isSimpleSscc(value: string): value is keyof typeof simpleSizes {
+  return Object.hasOwn(simpleSizes, value);
+}
+
+export function simpleSscc(
+  size: keyof typeof simpleSizes,
+  dpi: 203 | 300 = 203,
+): LabelTemplateSpec {
+  const { widthMm, heightMm, moduleWidthMm: fixed, top, bars, digits, font } = simpleSizes[size];
+  // Keep the original presets unchanged. On the 75 mm roll reserve 4 mm per edge
+  // outside the quiet zones and fit the widest whole-dot modules at the actual dpi.
+  const moduleWidthMm = fixed ?? ssccModuleWidthMm(widthMm - 8, dpi);
   return {
     widthMm,
     heightMm,
-    dpi: 203,
+    dpi,
     language: "zpl",
     elements: [
       {
@@ -81,9 +124,9 @@ export function simpleSscc(wide: boolean): LabelTemplateSpec {
         id: "bars",
         format: "code128",
         data: "sscc",
-        xMm: (widthMm - 156 * moduleWidthMm) / 2,
-        yMm: wide ? 8 : 5,
-        sizeMm: wide ? 34 : 22,
+        xMm: (widthMm - SSCC_BARCODE_MODULES * moduleWidthMm) / 2,
+        yMm: top,
+        sizeMm: bars,
         moduleWidthMm,
       },
       {
@@ -91,8 +134,8 @@ export function simpleSscc(wide: boolean): LabelTemplateSpec {
         id: "digits",
         field: "sscc",
         xMm: 2,
-        yMm: wide ? 45 : 29,
-        fontSizePt: wide ? 15 : 10,
+        yMm: digits,
+        fontSizePt: font,
         align: "center",
         fontFamily: "monospace",
         maxWidthMm: widthMm - 4,
@@ -104,6 +147,7 @@ export function simpleSscc(wide: boolean): LabelTemplateSpec {
 export type Kind = RollPosition["kind"];
 export interface PoolLayout {
   spec: LabelTemplateSpec;
+  rotate: boolean;
   fields: LabelFieldData;
   logo: MonoBitmap | null;
 }
@@ -151,20 +195,22 @@ export async function prepareLayout(
   spec: LabelTemplateSpec,
   shift: PoolShiftLabel | null,
   sample: RollPosition,
+  rotate = false,
 ): Promise<PoolLayout> {
   const logo = spec.elements.some((e) => e.kind === "organization_logo")
     ? await labelLogo(shift?.logo ? logoFromWire(shift.logo) : null)
     : null;
-  return { spec, fields: poolFields(shift, sample.kind, sample.sscc), logo };
+  return { spec, fields: poolFields(shift, sample.kind, sample.sscc), logo, rotate };
 }
 
-export function renderPoolLabel(layout: PoolLayout, dpi: 203 | 300, sscc: string) {
-  return renderMonoLabel(
+export async function renderPoolLabel(layout: PoolLayout, dpi: 203 | 300, sscc: string) {
+  const page = await renderMonoLabel(
     withPrinterDpi(layout.spec, dpi),
     { ...layout.fields, sscc },
     rasterizeDriverText,
     { logo: layout.logo },
   );
+  return layout.rotate ? rotateMonoRasterClockwise(page) : page;
 }
 
 export type RollDelivery = { sent: number; stoppedAt?: number; uncertain?: boolean };

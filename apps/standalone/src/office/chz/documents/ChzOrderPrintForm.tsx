@@ -21,6 +21,7 @@ import {
 } from "../../../host/chz-order-print.js";
 import { HostError } from "../../../host/client.js";
 import { paintMonoRaster } from "../../../labels/sheet-render.js";
+import { useLabelOutput } from "../../LabelOutput.js";
 import { useOfficeQuery } from "../../office-query.js";
 import { useOfficeSession } from "../../office-session.js";
 import { documentNumber } from "./model.js";
@@ -163,6 +164,7 @@ export function ChzOrderPrintForm({
     retry: false,
   });
   const dpi = pdf ? 300 : resolution.data;
+  const output = useLabelOutput(queue, busy, dpi);
   const range = printRange(first, quantity, order.receivedCount);
   const preview = useLabelPreview(order, range?.first, template, dpi ?? 300);
   const proof = useQuery({
@@ -180,7 +182,8 @@ export function ChzOrderPrintForm({
     { enabled: !pdf && range !== null },
   );
   const prior = duplicate.data?.rangeConfirmedCount ?? 0;
-  const canOutput = pdf || (proof.isSuccess && duplicate.isSuccess && !duplicate.isFetching);
+  const canOutput =
+    pdf || (output.ready && proof.isSuccess && duplicate.isSuccess && !duplicate.isFetching);
   const maximum = Math.min(order.receivedCount, MAX_PRINT_CODES);
   const templateOptions = keys.map((value) => ({
     value,
@@ -212,11 +215,13 @@ export function ChzOrderPrintForm({
           epoch: order.epoch,
           first: range.first,
           queue: pdf ? null : queue,
+          ...(!pdf && output.raw ? { raw: output.raw } : {}),
           expectedConfirmedCount: pdf ? null : prior,
           template,
           pages,
         }),
       );
+      if (!pdf && result.state === "queued") output.remember();
       if (
         result.state === "failed" &&
         result.error !== null &&
@@ -347,7 +352,8 @@ export function ChzOrderPrintForm({
                     {t("office.chzDocuments.print.queueUnavailable", { queue: chosenQueue })}
                   </Alert>
                 )}
-                {dpi !== undefined && <p>{t("office.chzDocuments.print.driver", { dpi })}</p>}
+                {output.fields}
+                {output.description && <p>{output.description}</p>}
                 {proof.isError && (
                   <Alert tone="error">
                     {t(`office.chzDocuments.print.errors.${printErrorCode(proof.error)}`, {
