@@ -397,6 +397,9 @@ export function FloorStatusBar({
   // host holds the facts or the station still owes its blocks, the words
   // above say why nothing goes, and a wait of weeks would only alarm.
   const stuckIsRestore = factsFailure === "held" || (restore !== null && restore.due);
+  const disputedLabels =
+    restore?.refusedBlocks.filter((block) => block.labelSuffix !== undefined) ?? [];
+  const refusedRanges = (restore?.refused ?? 0) - disputedLabels.length;
 
   const refreshing = failing || serialsRunningOut;
   useEffect(() => {
@@ -703,9 +706,17 @@ export function FloorStatusBar({
             {t("floor.status.restoreDue")}
           </Alert>
         )}
-        {restore !== null && restore.refused > 0 && (
+        {refusedRanges > 0 && (
           <Alert tone="error" role="presentation">
-            {t("floor.status.restoreRefused", { n: restore.refused })}
+            {t("floor.status.restoreRefused", { n: refusedRanges })}
+          </Alert>
+        )}
+        {disputedLabels.length > 0 && (
+          <Alert tone="error" role="presentation">
+            {t("floor.status.disputedLabels", {
+              n: disputedLabels.length,
+              suffix: disputedLabels[0]?.labelSuffix,
+            })}
           </Alert>
         )}
         {!refusalHeld && factsFailure === "local" && (

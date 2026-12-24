@@ -5,6 +5,7 @@ import i18n from "i18next";
 import { describe, expect, it, vi } from "vitest";
 
 import type { HostApi } from "../src/host/api.js";
+import { officeUpdateStatusSchema } from "../src/host/distribution.js";
 import type { OfficeLicense } from "../src/host/protocol.js";
 import { decryptBlob, findBlob } from "../../../tools/standalone-support/decrypt.mjs";
 import { HostError } from "../src/host/client.js";
@@ -29,6 +30,7 @@ import { PROGRAM_ROWS } from "../src/office/info/ProgramSection.js";
 import { collectSupportBlocks, SUPPORT_CONTRIBUTORS } from "../src/office/info/support-blocks.js";
 import type { SupportKeyset } from "../src/office/info/support-keys.js";
 import { updateDistributionContributor } from "../src/office/info/update-support.js";
+import { queueSupportContributor } from "../src/office/info/support-queues.js";
 import {
   createUsageContributor,
   licenseLoadOf,
@@ -106,7 +108,7 @@ describe("Сведения для поддержки", () => {
       "Система: Windows 11, x64, WebView2 130.0.2849.80",
       "Хост отвечает: да",
       "Связь с хостом: на связи",
-      "Хост: https://127.0.0.1:45710 (id 3f1c2d4e)",
+      "Хост: id 3f1c2d4e",
       "Последняя копия (UTC): 2026-10-13T08:00:00.000Z",
       "",
     ]);
@@ -131,6 +133,7 @@ describe("Сведения для поддержки", () => {
         webview: `${SECRETS.deviceKey} ${SECRETS.fingerprint}`,
         os: String.raw`C:\Users\ivanov\AppData\Local\Markiro`,
         hostAddress: "https://admin:hunter2@10.0.0.5:45710/v1/hello?token=abc#frag",
+        includeNetwork: true,
       },
       i18n.t,
     );
@@ -197,6 +200,45 @@ describe("Блоки сведений для поддержки (точка ра
     read: () => Promise.reject(new Error("no host in this test")),
   };
 
+  it("only discloses the host address and device names on request, never the line or URL secrets", async () => {
+    const status = officeUpdateStatusSchema.parse(
+      JSON.parse(
+        readFileSync(new URL("../proto/fixtures/office-update-status.json", testModuleUrl), "utf8"),
+      ),
+    );
+    const api = fakeHostApi({
+      getUpdateStatus: vi.fn(async () => ({
+        ...status,
+        devices: status.devices.map((device) => ({
+          ...device,
+          name: "Цех север 42",
+          lineName: "Секретная линия",
+        })),
+      })),
+    });
+    const report = async (includeNetwork?: boolean) => {
+      const facts = {
+        ...FACTS,
+        hostAddress: "https://user:pass@floor.internal:45710/path?private=yes",
+        ...(includeNetwork === undefined ? {} : { includeNetwork }),
+      };
+      const block = await updateDistributionContributor({
+        ...context,
+        facts,
+        read: (operation) => operation(api, "session"),
+      });
+      return buildSupportReport(facts, i18n.t, block ? [block] : []);
+    };
+    const hidden = await report();
+    expect(hidden).toEqual(await report(false));
+    expect(hidden).not.toMatch(/floor\.internal|Цех север|Секретная линия/);
+    expect(hidden).toContain("Устройство 1 (станция): 0.3.0 · протокол 4 · совместима");
+    const detailed = await report(true);
+    expect(detailed).toContain("https://floor.internal:45710");
+    expect(detailed).toContain("Цех север 42 (станция)");
+    expect(detailed).not.toMatch(/Секретная линия|user:pass|private=yes|\/path/);
+  });
+
   it("appends the blocks after the base text, cleaned like every value", () => {
     const text = buildSupportReport(FACTS, i18n.t, [
       {
@@ -237,10 +279,11 @@ describe("Блоки сведений для поддержки (точка ра
     expect(blocks.map((block) => block.title)).toEqual(["Первый", "Пятый"]);
   });
 
-  it("has the usage statistics and the update distribution after the license's contributor, and no extra program rows", () => {
-    expect(SUPPORT_CONTRIBUTORS).toHaveLength(3);
+  it("includes usage, update distribution and local queues after the license, and no extra program rows", () => {
+    expect(SUPPORT_CONTRIBUTORS).toHaveLength(4);
     expect(SUPPORT_CONTRIBUTORS[0]).toBe(licenseSupportBlock);
     expect(SUPPORT_CONTRIBUTORS[2]).toBe(updateDistributionContributor);
+    expect(SUPPORT_CONTRIBUTORS[3]).toBe(queueSupportContributor);
     expect(PROGRAM_ROWS).toEqual([]);
   });
 });

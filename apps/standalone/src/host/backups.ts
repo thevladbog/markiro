@@ -113,6 +113,15 @@ export const knownBlockSchema = z
     extension: z.number().int().min(0).max(9),
     fromSerial: z.number().int().nonnegative(),
     toSerial: z.number().int().nonnegative(),
+    // Evidence only. A single-label grant must never become an ordinary range.
+    pool: z
+      .object({
+        sscc: z.string().regex(/^[0-9]{18}$/u),
+        kind: z.enum(["box", "pallet"]),
+        shiftId: z.uuid().nullable(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 

@@ -733,20 +733,24 @@ pub async fn update_shift(
     {
         super::pools::ensure_editable(&mut tx, &id).await?;
     }
-    let fixed_changed = pool_changed
-        || mode != current.mode
-        || line_id != current.line_id
-        || production_date != current.production_date
-        || planned_date != current.planned_date
+    let label_changed = production_date != current.production_date
         || box_template_id != current.box_template_id
         || box_capacity != current.box_capacity
-        || counterparty_id != current.counterparty_id
-        || pallets_enabled != current.pallets_enabled
         || pallet_box_capacity != current.pallet_box_capacity
         || pallet_template_id != current.pallet_template_id
-        || pallet_sheet_template_id != current.pallet_sheet_template_id
-        || validation_print != current_print
         || lot_number != current.lot_number;
+    if current.status == ShiftStatus::Planned && label_changed {
+        super::pools::ensure_label_editable(&mut tx, &id).await?;
+    }
+    let fixed_changed = pool_changed
+        || label_changed
+        || mode != current.mode
+        || line_id != current.line_id
+        || planned_date != current.planned_date
+        || counterparty_id != current.counterparty_id
+        || pallets_enabled != current.pallets_enabled
+        || pallet_sheet_template_id != current.pallet_sheet_template_id
+        || validation_print != current_print;
     match current.status {
         ShiftStatus::Planned => {
             // Pallets turned on in a plan ask the license (plan ЛЦ-2 Д8); a

@@ -50,11 +50,20 @@ function usePoolTemplate(
     ? fittingTemplates(templates, kind, shift.product.chzProductGroupCode)
     : (templates ?? []).filter((s) => s.enabled && s.purpose === kind);
   const preferred = kind === "box" ? shift?.boxTemplateId : shift?.palletTemplateId;
-  const template = selected ?? saved.find((s) => s.id === preferred)?.id ?? "compact";
-  const chosen = sample ? saved.find((s) => s.id === template) : undefined;
+  const frozen = kind === "box" ? shift?.boxTemplate : shift?.palletTemplate;
+  // A deleted/changed catalog entry must not replace the layout issued with this roll.
+  // A dedicated roll without evidence needs an explicit SSCC-only choice.
+  const template =
+    selected ??
+    frozen?.id ??
+    saved.find((s) => s.id === preferred)?.id ??
+    (pool.shiftId ? "" : "compact");
+  const useFrozen = frozen && template === frozen.id;
+  const chosen = sample && !useFrozen ? saved.find((s) => s.id === template) : undefined;
   const layout = useTemplateLayout(chosen ?? { id: "", rev: 0 }, !!chosen);
-  const spec =
-    template === "compact" || template === "wide"
+  const spec = useFrozen
+    ? poolTemplate(frozen.spec, kind, shift)
+    : template === "compact" || template === "wide"
       ? simpleSscc(template === "wide")
       : layout.data?.enabled && layout.data.purpose === kind && layout.data.rev === chosen?.rev
         ? poolTemplate(layout.data.spec, kind, shift)
@@ -87,7 +96,8 @@ function usePoolTemplate(
   const options = [
     { value: "compact", label: "SSCC · 58 × 40 " + t("office.pools.mm") },
     { value: "wide", label: "SSCC · 100 × 60 " + t("office.pools.mm") },
-    ...saved.map((s) => ({ value: s.id, label: s.name })),
+    ...(frozen ? [{ value: frozen.id, label: frozen.name }] : []),
+    ...saved.filter((s) => s.id !== frozen?.id).map((s) => ({ value: s.id, label: s.name })),
   ];
   return {
     kind,
@@ -97,7 +107,7 @@ function usePoolTemplate(
     select,
     chosen,
     sample,
-    incompatible: !spec && !layout.isFetching,
+    incompatible: !!template && !spec && !layout.isFetching,
     failed: proof.isError,
     ready: !!spec && proof.isSuccess && !proof.isFetching,
     preview: spec ? proof.data : undefined,
@@ -338,6 +348,7 @@ export function PoolPrint({ pool, positions, from, repeat, onClose, onDelivered 
           <div key={slot.kind} className="pool-template">
             <Select
               label={slot.title}
+              placeholder={t("office.shifts.fields.templatePlaceholder")}
               value={slot.template}
               disabled={busy}
               onValueChange={slot.select}

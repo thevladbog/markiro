@@ -329,6 +329,7 @@ async fn every_host_table_has_an_explicit_replacement_ownership_decision() {
         "shift_number_counters",
         "site",
         "sscc_counters",
+        "sscc_pool_number_floors",
         "sqlite_sequence",
         "user_avatars",
     ];

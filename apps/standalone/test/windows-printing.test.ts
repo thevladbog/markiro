@@ -134,49 +134,52 @@ describe("windowsPrintResult", () => {
 });
 
 describe("createTauriWindowsPrinting", () => {
-  it("asks the shell's driver commands by name with the page as base64", async () => {
+  it("asks the shell's driver commands by name with a binary page and UTF-8 metadata", async () => {
+    const queue = "Цех № 1 • 乙";
+    const receipt = { ...RECEIPT, queue };
     const call = vi.fn(async (command: string) =>
-      command === "print_windows_raster" ? { ok: true, receipt: RECEIPT } : true,
+      command === "print_windows_raster_binary" ? { ok: true, receipt } : true,
     );
+    const page = new Uint8Array([0x33, 0, 0xff, 0x80, 0x11]).subarray(1, 4);
     const windows = createTauriWindowsPrinting(call);
     await expect(windows.supportsWindowsPrinting()).resolves.toBe(true);
-    await expect(
-      windows.printWindowsRaster(QUEUE, new Uint8Array([65]), DOCUMENT),
-    ).resolves.toEqual({ sent: true, receipt: RECEIPT });
-    expect(call).toHaveBeenCalledWith("supports_windows_printing", {});
-    expect(call).toHaveBeenCalledWith("print_windows_raster", {
-      queue: QUEUE,
-      payloadBase64: "QQ==",
-      documentName: DOCUMENT,
+    await expect(windows.printWindowsRaster(queue, page, DOCUMENT)).resolves.toEqual({
+      sent: true,
+      receipt,
     });
+    expect(call).toHaveBeenCalledWith("supports_windows_printing", {});
+    expect(call).toHaveBeenCalledWith(
+      "print_windows_raster_binary",
+      new Uint8Array([0, 255, 128]),
+      {
+        headers: {
+          "x-markiro-print": Buffer.from(
+            JSON.stringify({ queue, documentName: DOCUMENT }),
+          ).toString("base64"),
+        },
+      },
+    );
   });
 
   it("asks the driver for an A4 page only when told", async () => {
-    const call = vi.fn(async (_command: string, _args?: Record<string, unknown>) => ({
+    const call = vi.fn(async () => ({
       ok: true,
       receipt: RECEIPT,
     }));
     const windows = createTauriWindowsPrinting(call);
-    await windows.printWindowsRaster(QUEUE, new Uint8Array([65]), DOCUMENT, "a4");
-    expect(call).toHaveBeenLastCalledWith("print_windows_raster", {
-      queue: QUEUE,
-      payloadBase64: "QQ==",
-      documentName: DOCUMENT,
-      paper: "a4",
-    });
-    await windows.printWindowsRaster(QUEUE, new Uint8Array([65]), DOCUMENT);
-    // No `paper` key at all, not a `paper: undefined` one: the label path is as it was.
-    const labelArgs = call.mock.lastCall?.[1];
-    expect(Object.keys(labelArgs ?? {}).sort()).toEqual(["documentName", "payloadBase64", "queue"]);
-    await windows.printWindowsRaster(QUEUE, new Uint8Array([65]), DOCUMENT, undefined);
-    expect(Object.keys(call.mock.lastCall?.[1] ?? {})).not.toContain("paper");
+    const page = new Uint8Array([65]);
+    for (const paper of ["a4", undefined] as const) {
+      await windows.printWindowsRaster(QUEUE, page, DOCUMENT, paper);
+      const metadata = JSON.stringify({ queue: QUEUE, documentName: DOCUMENT, paper });
+      expect(call).toHaveBeenLastCalledWith("print_windows_raster_binary", page, {
+        headers: { "x-markiro-print": Buffer.from(metadata).toString("base64") },
+      });
+    }
   });
 
   it("answers an A4 print like any other: the receipt of the job, or its refusal", async () => {
     const refused = { ok: false, error: { code: "geometry_mismatch", phase: "before_start" } };
-    const call = vi.fn<(command: string, args?: Record<string, unknown>) => Promise<unknown>>(
-      async () => refused,
-    );
+    const call = vi.fn<() => Promise<unknown>>(async () => refused);
     const windows = createTauriWindowsPrinting(call);
     await expect(
       windows.printWindowsRaster(QUEUE, new Uint8Array([65]), DOCUMENT, "a4"),
@@ -281,6 +284,7 @@ describe("an answer of no known shape is never a send that left nothing", () => 
   };
   const badReceipts = [
     { ...RECEIPT, jobId: 0 },
+    { ...RECEIPT, jobId: 2 ** 32 },
     { ...RECEIPT, jobId: -3 },
     { ...RECEIPT, jobId: 1.5 },
     { ...RECEIPT, queue: "" },
@@ -314,7 +318,7 @@ describe("an answer of no known shape is never a send that left nothing", () => 
     });
   });
 
-  it("drops a receipt that does not name this queue, or this document, from a doubt as from a success", () => {
+  it("treats a receipt for another queue or document as unknown on every response path", () => {
     for (const receipt of [
       { ...RECEIPT, queue: "Other" },
       { ...RECEIPT, documentName: "Markiro:00000000-0000-4000-8000-000000000000" },
@@ -323,13 +327,15 @@ describe("an answer of no known shape is never a send that left nothing", () => 
         sent: false,
         code: "driver_unknown",
       });
-      expect(
-        windowsPrintResult(
-          { ok: false, error: { code: "driver_failure", phase: "delivery_unknown", receipt } },
-          QUEUE,
-          DOCUMENT,
-        ),
-      ).toEqual({ sent: false, code: "driver_unknown" });
+      for (const phase of ["before_start", "delivery_unknown"]) {
+        expect(
+          windowsPrintResult(
+            { ok: false, error: { code: "driver_failure", phase, receipt } },
+            QUEUE,
+            DOCUMENT,
+          ),
+        ).toEqual({ sent: false, code: "driver_unknown" });
+      }
     }
   });
 
@@ -447,19 +453,28 @@ describe("createTauriWindowsPrinting, the edges", () => {
     }
   });
 
-  it("never asks the shell for bytes it could not encode, and reads that as nothing sent", async () => {
+  it("never asks the shell for an empty or oversized raster, or unbounded metadata", async () => {
     const call = vi.fn(async () => ({ ok: true, receipt: RECEIPT }));
-    const broken = new Uint8Array([1]);
-    Object.defineProperty(broken, Symbol.iterator, {
-      value: () => {
-        throw new Error("cannot iterate");
-      },
-    });
     const windows = createTauriWindowsPrinting(call);
-    await expect(windows.printWindowsRaster(QUEUE, broken, DOCUMENT)).resolves.toEqual({
+    for (const size of [0, 2 * 1024 * 1024 + 1]) {
+      await expect(
+        windows.printWindowsRaster(QUEUE, new Uint8Array(size), DOCUMENT),
+      ).resolves.toEqual({
+        sent: false,
+        code: "invalid_payload",
+      });
+    }
+    await expect(
+      windows.printWindowsRaster("Ж".repeat(513), new Uint8Array([1]), DOCUMENT),
+    ).resolves.toEqual({
       sent: false,
-      code: "invalid_payload",
+      code: "queue_unavailable",
     });
+    for (const documentName of ["x".repeat(8192), DOCUMENT.replace("Markiro", "Invoice")]) {
+      await expect(
+        windows.printWindowsRaster(QUEUE, new Uint8Array([1]), documentName),
+      ).resolves.toEqual({ sent: false, code: "invalid_payload" });
+    }
     expect(call).not.toHaveBeenCalled();
   });
 

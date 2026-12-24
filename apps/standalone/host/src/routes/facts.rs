@@ -41,7 +41,12 @@ pub async fn receive_facts(
             format!("1-{MAX_RECORDS} records"),
         ));
     }
+    let start = state
+        .fact_observer
+        .as_ref()
+        .map(|_| std::time::Instant::now());
     let mut tx = begin_write(&state.pool).await.map_err(ApiError::internal)?;
+    let acquired = start.map(|_| std::time::Instant::now());
     // A device revoked while the batch waited for the lock sends nothing.
     device.require_live_in(&mut tx).await?;
     // What the batch writes is stamped with the moment it holds the lock,
@@ -69,5 +74,12 @@ pub async fn receive_facts(
         None => tx.commit().await,
     }
     .map_err(ApiError::internal)?;
+    if let (Some(observe), Some(start), Some(acquired)) = (&state.fact_observer, start, acquired) {
+        observe(crate::server::FactTiming {
+            records: batch.records.len(),
+            begin_write: acquired.duration_since(start),
+            transaction: acquired.elapsed(),
+        });
+    }
     Ok(Json(FactReceipts { receipts }))
 }

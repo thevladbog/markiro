@@ -85,6 +85,8 @@
 //! which a shift number counter is made (from the copy's manifest or, without
 //! one, from the copy's newest audit row).
 
+mod pools;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write as _;
@@ -628,6 +630,8 @@ struct Floors {
     pallet_digits: BTreeSet<(String, i64)>,
     incomplete_prefixes: BTreeSet<String>,
     shift_numbers: BTreeMap<String, i64>,
+    pool_numbers: BTreeMap<String, i64>,
+    uncertain_roll_years: BTreeSet<String>,
     /// The last disaggregation document number issued (plan ДЗГ): the
     /// counter's, or the highest number a document holds.
     disaggregation_seq: Option<i64>,
@@ -639,8 +643,12 @@ impl Floors {
     fn merge(&mut self, other: Floors) {
         self.pallet_digits.extend(other.pallet_digits);
         self.incomplete_prefixes.extend(other.incomplete_prefixes);
+        self.uncertain_roll_years.extend(other.uncertain_roll_years);
         for (key, value) in other.counters {
             raise_to(&mut self.counters, key, value);
+        }
+        for (key, value) in other.pool_numbers {
+            raise_to(&mut self.pool_numbers, key, value);
         }
         for (key, value) in other.shift_numbers {
             raise_to(&mut self.shift_numbers, key, value);
@@ -852,6 +860,16 @@ async fn read_floors(conn: &mut SqliteConnection) -> Result<Floors, sqlx::Error>
         for (month, last) in rows {
             raise_to(&mut floors.shift_numbers, month, last);
         }
+    }
+    floors.pool_numbers = pools::numbers(conn, &tables).await?;
+    if tables.contains("sscc_pool_number_floors") {
+        floors.uncertain_roll_years = sqlx::query_scalar(
+            "SELECT issue_year FROM sscc_pool_number_floors WHERE history_incomplete=1",
+        )
+        .fetch_all(&mut *conn)
+        .await?
+        .into_iter()
+        .collect();
     }
     // A copy from before migration `0024` has neither table.
     if tables.contains("disaggregation_doc_counters") {
@@ -2087,6 +2105,7 @@ async fn restore_until(
             current,
             history_known,
             known: &known,
+            trusted_history: history_known.then_some(db.as_path()),
             revoked: revoked.as_ref(),
             identity: plan.audit_word(),
         },
@@ -2255,6 +2274,7 @@ struct Before<'a> {
     /// See [`RestoreReport::history_known`].
     history_known: bool,
     known: &'a Floors,
+    trusted_history: Option<&'a Path>,
     revoked: Option<&'a Revoked>,
     /// The audit word of what becomes of the host identity (plan I1).
     identity: &'static str,
@@ -2528,6 +2548,7 @@ async fn raise_in(
         current,
         history_known,
         known,
+        trusted_history,
         revoked,
         identity,
     } = before;
@@ -2657,6 +2678,14 @@ async fn raise_in(
     let last = copy_made.max(now);
     let last = last.checked_add(time::Duration::days(1)).unwrap_or(last);
     months.extend(months_between(first.date(), last.date()));
+    pools::reserve_numbers(
+        tx,
+        &copy_floors,
+        known,
+        first.year()..=last.year(),
+        history_known,
+    )
+    .await?;
     let mut shift_numbers = Vec::new();
     for month_key in months {
         let from = copy_shift_numbers.get(&month_key).copied();
@@ -2715,6 +2744,9 @@ async fn raise_in(
         .bind(&at)
         .execute(&mut *tx)
         .await?;
+    if let Some(path) = trusted_history {
+        pools::restore_bindings(tx, path).await?;
+    }
     // A copy may predate a device's claim or an offline allocation. A
     // previously free label is not safe to issue again on that evidence.
     sqlx::query(

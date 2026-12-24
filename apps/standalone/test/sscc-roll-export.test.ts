@@ -58,6 +58,12 @@ describe("SSCC labels from the final aggregation", () => {
     expect(new TextDecoder().decode(files.save.mock.calls[1]?.[1][0]?.bytes)).toContain(
       "2;P26001;",
     );
+    const uncertain = poolDetailSchema.parse({ ...pool, number: "P26001", useIdForExport: true });
+    await saveRoll(files, uncertain, "csv");
+    expect(files.save.mock.calls[2]?.[0]).toEqual(["Выгрузки", "SSCC", pool.id]);
+    expect(new TextDecoder().decode(files.save.mock.calls[2]?.[1][0]?.bytes)).toContain(
+      "2;P26001;",
+    );
     const text = new TextDecoder().decode(files.save.mock.calls[0]?.[1][0]?.bytes);
     expect(text).toContain("2;" + pool.id + ";" + String(rows.boxes[1]?.sscc));
     expect(text).not.toContain(String(rows.boxes[0]?.sscc));

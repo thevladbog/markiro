@@ -36,9 +36,22 @@ pub struct Endpoint {
     pub details: Arc<dyn Fn() -> Vec<markiro_proto::HostAddress> + Send + Sync>,
 }
 
+/// In-process diagnostics only. A committed batch contributes counts and
+/// durations, never any fact data, identifiers or credentials.
+#[derive(Clone, Copy)]
+pub struct FactTiming {
+    pub records: usize,
+    /// Pool acquisition plus BEGIN IMMEDIATE, including any lock wait.
+    pub begin_write: Duration,
+    /// Work under the write lock through commit and revision notification.
+    pub transaction: Duration,
+}
+pub type FactObserver = Arc<dyn Fn(FactTiming) + Send + Sync>;
+
 #[derive(Clone)]
 pub struct AppState {
     pub pool: SqlitePool,
+    pub(crate) fact_observer: Option<FactObserver>,
     pub host_id: String,
     pub clock: Arc<dyn Clock>,
     pub login_limiter: Arc<crate::rate_limit::RateLimiter>,
@@ -91,6 +104,7 @@ impl AppState {
     pub fn new(pool: SqlitePool, host_id: String, clock: Arc<dyn Clock>) -> Self {
         Self {
             pool,
+            fact_observer: None,
             host_id,
             login_limiter: Arc::new(crate::rate_limit::RateLimiter::new(
                 10,

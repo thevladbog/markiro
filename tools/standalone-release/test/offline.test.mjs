@@ -91,6 +91,15 @@ test("no updater and no HTTP plugin in the shell, the host or the webview", asyn
   }
 });
 
+test("a per-machine installation can supply WebView2 without network access", async () => {
+  const base = JSON.parse(await text("apps/standalone/src-tauri/tauri.conf.json"));
+  const installer = JSON.parse(await text("apps/standalone/src-tauri/tauri.installer.conf.json"));
+  const windows = { ...base.bundle.windows, ...installer.bundle.windows };
+  assert.equal(windows.nsis.installMode, "perMachine");
+  assert.equal(windows.webviewInstallMode?.type ?? "downloadBootstrapper", "offlineInstaller");
+  assert.equal(windows.webviewInstallMode?.silent ?? true, true);
+});
+
 test("the guide for IT documents the opt-in outbound paths", async () => {
   const guide = await text("docs/runbooks/standalone-install.md");
   assert.match(

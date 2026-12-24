@@ -63,7 +63,7 @@ pub struct Failure {
 }
 
 impl Failure {
-    fn before(code: &'static str) -> Self {
+    pub(super) fn before(code: &'static str) -> Self {
         Self {
             code,
             phase: "before_start",
@@ -369,7 +369,7 @@ fn refusal_line(error: &Failure) -> String {
 }
 
 fn valid_name(s: &str) -> bool {
-    !s.trim().is_empty() && s.len() <= 1024 && !s.contains('\0')
+    !s.trim().is_empty() && s.len() <= 1024 && !s.chars().any(char::is_control)
 }
 
 /// `Markiro:` and a UUID in its 36-character hyphenated form: the webview's
@@ -420,6 +420,29 @@ fn print_logged(
     paper: Option<String>,
     log: &mut dyn FnMut(String),
 ) -> Outcome {
+    print_page(queue, artifact(&payload_base64), document_name, paper, log)
+}
+
+/// A binary page from the webview uses the same validation, geometry and
+/// spooler submission as the legacy base64 command.
+pub(super) fn print_binary(
+    queue: String,
+    bytes: Vec<u8>,
+    document_name: String,
+    paper: Option<String>,
+) -> Outcome {
+    print_page(queue, Ok(bytes), document_name, paper, &mut |line| {
+        eprintln!("{line}")
+    })
+}
+
+fn print_page(
+    queue: String,
+    bytes: Result<Vec<u8>, Failure>,
+    document_name: String,
+    paper: Option<String>,
+    log: &mut dyn FnMut(String),
+) -> Outcome {
     let result = (|| {
         // A paper or a sheet that is no A4 page is an unusable artifact; the
         // line says why, with numbers only.
@@ -428,7 +451,7 @@ fn print_logged(
             Failure::before("invalid_artifact")
         };
         let paper = paper_of(paper.as_deref()).map_err(|step| refuse_paper(step, &mut *log))?;
-        let bytes = artifact(&payload_base64)?;
+        let bytes = bytes?;
         let page = decode(&bytes).map_err(|_| Failure::before("invalid_artifact"))?;
         let request = request_of(paper, &page).map_err(|step| refuse_paper(step, &mut *log))?;
         if !valid_name(&queue) {
@@ -439,6 +462,8 @@ fn print_logged(
         }
         #[cfg(windows)]
         {
+            let _lease = super::QueueLease::acquire(&queue)
+                .ok_or_else(|| Failure::before("queue_unavailable"))?;
             let mut device = native::Device::open(&queue, &page, request, &mut *log)?;
             let adjusted = device.adjusted();
             submit(&mut device, &page, &queue, &document_name, &mut *log)
@@ -491,6 +516,8 @@ pub fn print_label_batch<Guard>(
         }
         #[cfg(windows)]
         {
+            let _lease = super::QueueLease::acquire(queue)
+                .ok_or_else(|| Failure::before("queue_unavailable"))?;
             let log = &mut |line| eprintln!("{line}");
             let mut device = native::Device::open(queue, first, Request::Label, log)?;
             if pages.iter().any(|page| !device.label_fits(page)) {

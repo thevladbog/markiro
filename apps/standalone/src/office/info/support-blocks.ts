@@ -4,6 +4,7 @@ import type { HostApi } from "../../host/api.js";
 import type { AboutData } from "./about-data.js";
 import { licenseSupportBlock } from "./license/license-support.js";
 import { BUILT_IN_SUPPORT_KEYS } from "./support-keys.js";
+import { queueSupportContributor, type SupportQueue } from "./support-queues.js";
 import type { SupportBlock, SupportFacts } from "./support-report.js";
 import { createUsageContributor, type LicenseLoad, type UsageLoad } from "./support-usage.js";
 import { updateDistributionContributor } from "./update-support.js";
@@ -23,6 +24,8 @@ export interface SupportContext {
   usage?: UsageLoad;
   /** What the page learned of the host's license (for the encrypted summary); absent where it was not asked. */
   license?: LicenseLoad;
+  /** Local delivery counts only. Unavailable does not mean an empty queue. */
+  queues?: readonly SupportQueue[] | null;
 }
 
 /**
@@ -43,6 +46,7 @@ export const SUPPORT_CONTRIBUTORS: readonly SupportContributor[] = [
   licenseSupportBlock,
   createUsageContributor(BUILT_IN_SUPPORT_KEYS),
   updateDistributionContributor,
+  queueSupportContributor,
 ];
 
 /** The blocks of `contributors`, each isolated from the others' failures. */

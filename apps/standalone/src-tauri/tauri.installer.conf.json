@@ -3,6 +3,10 @@
     "externalBin": ["binaries/markiro-host"],
     "windows": {
       "allowDowngrades": false,
+      "webviewInstallMode": {
+        "type": "offlineInstaller",
+        "silent": true
+      },
       "nsis": {
         "installMode": "perMachine",
         "languages": ["Russian"],

@@ -293,9 +293,15 @@ pub async fn execute_raw(options: RunOptions) -> Res<(Report, Redactions)> {
     let data_dir = work_dir.join("data");
     let (mut host, kind, attach, scenario_host) = match choice {
         HostChoice::InProcess => (
-            Host::in_process(&data_dir)
-                .await
-                .map_err(|e| e.to_string())?,
+            Host::observed(
+                &data_dir,
+                Some(Arc::new({
+                    let metrics = Arc::clone(&metrics);
+                    move |batch| metrics.committed(batch)
+                })),
+            )
+            .await
+            .map_err(|e| e.to_string())?,
             "in-process",
             None,
             HostKind::InProcess,
@@ -572,11 +578,12 @@ pub async fn execute_raw(options: RunOptions) -> Res<(Report, Redactions)> {
     // nothing of theirs reaches the main run's metrics, series or log.
     let (scenario_results, scenario_redactions) =
         scenarios::run_all(&scenario_host, &work_dir, &profile).await;
-    let latency = metrics
+    let mut latency = metrics
         .latency()
         .into_iter()
         .map(|(route, histogram)| (route.to_owned(), histogram.summary()))
-        .collect();
+        .collect::<std::collections::BTreeMap<_, _>>();
+    latency.extend(metrics.write_summaries());
     let (expected, records_acked) = {
         let ledger = shared.ledger.lock().expect("ledger");
         (ledger.expected(), ledger.records.values().sum::<u64>())

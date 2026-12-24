@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import type { KnownBlocksRequest, KnownBlocksResponse } from "../host/backups.js";
 import { HostError } from "../host/client.js";
+import { poolGrantSchema } from "../host/pools.js";
 import type { LocalExecutor, LocalStatement } from "./executor.js";
 import { FROM_ZERO_SQL, type Pairing } from "./reference-sync.js";
 
@@ -93,9 +94,20 @@ export const STATUS_SQL =
 export interface RefusedBlock {
   id: string;
   code: string | null;
+  /** A disputed used roll label. Avoid copying its whole code to the status bar. */
+  labelSuffix?: string | undefined;
 }
 
-const refusedBlocksSchema = z.array(z.object({ id: z.string(), code: z.string().nullable() }));
+const refusedBlocksSchema = z.array(
+  z.object({
+    id: z.string(),
+    code: z.string().nullable(),
+    labelSuffix: z
+      .string()
+      .regex(/^[0-9]{6}$/u)
+      .optional(),
+  }),
+);
 
 const statusRow = z.object({
   due: z.number().int(),
@@ -105,8 +117,8 @@ const statusRow = z.object({
 
 /**
  * What a restore left on the station: whether blocks are owed, how many the
- * host refused (the floor's status bar says it) and which, with its code (for
- * support; nothing shows them yet).
+ * host refused (the floor's status bar distinguishes unused
+ * ranges from disputed labels) and which, with the reason for support.
  */
 export interface RestoreStatus {
   due: boolean;
@@ -126,6 +138,43 @@ export async function readRestoreStatus(
         refused: row.refused,
         refusedBlocks: refusedBlocksSchema.parse(JSON.parse(row.refused_blocks)),
       };
+}
+
+const usedGrantRow = z.object({
+  cursor: z.number().int(),
+  block_id: z.uuid(),
+  shift_id: z.string(),
+  sscc: z.string(),
+  kind: z.enum(["box", "pallet"]),
+  payload: z.string(),
+});
+function poolPage(local: LocalExecutor, pairing: Pairing, after: number) {
+  return local.query(
+    "SELECT rowid AS cursor, block_id, shift_id, sscc, kind, payload FROM floor_pool_labels " +
+      "WHERE host_id=? AND device_id=? AND state='used' AND rowid>? ORDER BY rowid LIMIT ?",
+    [pairing.hostId, pairing.deviceId, after, MAX_KNOWN_BLOCKS + 1],
+    usedGrantRow,
+  );
+}
+
+function poolEvidence(row: z.infer<typeof usedGrantRow>): KnownBlocksRequest["blocks"][number] {
+  const grant = poolGrantSchema.parse(JSON.parse(row.payload));
+  if (
+    grant.block.id !== row.block_id ||
+    grant.sscc !== row.sscc ||
+    grant.kind !== row.kind ||
+    grant.block.fromSerial !== grant.block.toSerial
+  ) {
+    throw new KnownBlocksMismatchError("inconsistent stored pool grant");
+  }
+  return {
+    ...grant.block,
+    pool: {
+      sscc: row.sscc,
+      kind: row.kind,
+      shiftId: row.shift_id === "warehouse" ? null : row.shift_id,
+    },
+  };
 }
 
 const blockRow = z.object({
@@ -219,7 +268,7 @@ const PALLET_ASSEMBLY_REOPEN_REJECTED_SQL =
 /**
  * Settles the epoch the run read, once: only while it is still that epoch
  * and still owed. Parameters: the instant, the refused count, the refused
- * blocks (a JSON list of `{id, code}`), host id, device id, the epoch.
+ * blocks (id, code and optional label suffix), host id, device id, the epoch.
  */
 export const SETTLE_SQL =
   "UPDATE floor_restore_epochs SET reconciled_at = ?, refused = ?, refused_blocks = ? " +
@@ -258,7 +307,10 @@ export type ReconcileResult =
  *    `prefix_unknown`, `range_invalid`) is never used again — its cursor goes
  *    past its end in the transaction after that answer — so no box closes
  *    with a serial that may be another device's or that the host will refuse;
- * 2. then, in ONE transaction: the next sync starts from zero
+ * 2. Used roll labels follow in separate pages. They are evidence only,
+ *    never reissued as ranges. If any is disputed the host's office still
+ *    sees a missing confirmation. Unrelated records can replay after resume.
+ * 3. then, in ONE transaction: the next sync starts from zero
  *    (`FROM_ZERO_SQL`), the records acknowledged in the last 30 days wait to
  *    go again (the host answers a record it has with the receipt it keeps,
  *    and takes one it lost) — the warehouse reprint's records the host
@@ -283,53 +335,81 @@ export async function reconcileRestore(context: ReconcileContext): Promise<Recon
   let registered = 0;
   let known = 0;
   const refusedBlocks: RefusedBlock[] = [];
-  // Parts of 64 in the order the blocks arrived; a pairing without blocks
-  // sends one empty part. Every part but the last says `more`, so the host
-  // marks the station only once all of them are in (plan ОЧ).
-  const chunks: (typeof blocks)[] = [];
-  for (let start = 0; start < blocks.length; start += MAX_KNOWN_BLOCKS) {
-    chunks.push(blocks.slice(start, start + MAX_KNOWN_BLOCKS));
-  }
-  if (chunks.length === 0) chunks.push([]);
-  for (const [index, chunk] of chunks.entries()) {
-    const more = index < chunks.length - 1;
-    let answer: KnownBlocksResponse;
-    try {
-      answer = await register({
-        blocks: chunk.map((block) => ({
+  // Read one extra row to decide whether another 64-record page follows.
+  // Never send a pool grant without its binding, even to a legacy host.
+  let page = await poolPage(local, pairing, 0);
+  let offset = 0;
+  let poolConflict = false;
+  let more: boolean;
+  do {
+    const isPool = offset >= blocks.length && page.length > 0;
+    const batch: KnownBlocksRequest["blocks"] = isPool
+      ? page.slice(0, MAX_KNOWN_BLOCKS).map(poolEvidence)
+      : blocks.slice(offset, offset + MAX_KNOWN_BLOCKS).map((block) => ({
           id: block.block_id,
           issuerPrefix: block.issuer_prefix,
           extension: block.extension,
           fromSerial: block.from_serial,
           toSerial: block.to_serial,
-        })),
-        ...(more ? { more: true } : {}),
-      });
+        }));
+    more = isPool
+      ? page.length > MAX_KNOWN_BLOCKS
+      : offset + batch.length < blocks.length || page.length > 0;
+    let answer: KnownBlocksResponse;
+    try {
+      answer = await register({ blocks: batch, ...(more || poolConflict ? { more: true } : {}) });
     } catch (error) {
       if (neverRestored(error)) break;
-      throw error;
+      // Earlier protocol-10 hosts reject the additional field. Keep the
+      // grants visible for review and allow unrelated events to replay.
+      if (
+        !isPool ||
+        !(error instanceof HostError) ||
+        error.kind !== "api" ||
+        error.code !== "validation_failed"
+      )
+        throw error;
+      answer = {
+        results: batch.map(({ id }) => ({ id, outcome: "refused", code: "block_mismatch" })),
+      };
     }
-    if (answer.results.length !== chunk.length) {
+    if (answer.results.length !== batch.length) {
       throw new KnownBlocksMismatchError(
-        `${answer.results.length} results for ${chunk.length} blocks`,
+        `${answer.results.length} results for ${batch.length} blocks`,
       );
     }
     const refusedHere: RefusedBlock[] = [];
-    chunk.forEach((block, index) => {
+    batch.forEach((block, index) => {
       const result = answer.results[index];
-      if (result === undefined || result.id !== block.block_id) {
+      if (result === undefined || result.id !== block.id) {
         throw new KnownBlocksMismatchError(`result ${index} names another block`);
       }
-      if (result.outcome === "registered") registered += 1;
-      else if (result.outcome === "known") known += 1;
-      else refusedHere.push({ id: block.block_id, code: result.code });
+      if (result.outcome === "registered") {
+        if (isPool)
+          throw new KnownBlocksMismatchError("a pool grant cannot be registered as a range");
+        registered += 1;
+      } else if (result.outcome === "known") known += 1;
+      else
+        refusedHere.push({
+          id: block.id,
+          code: result.code,
+          ...(block.pool ? { labelSuffix: block.pool.sscc.slice(-6) } : {}),
+        });
     });
     if (refusedHere.length > 0) {
-      const ids = JSON.stringify(refusedHere.map((block) => block.id));
-      await local.transaction([retireStatement(pairing, ids)]);
+      if (isPool) poolConflict = true;
+      else
+        await local.transaction([
+          retireStatement(pairing, JSON.stringify(refusedHere.map((b) => b.id))),
+        ]);
       refusedBlocks.push(...refusedHere);
     }
-  }
+    if (more && isPool) {
+      const last = page[MAX_KNOWN_BLOCKS - 1];
+      if (!last) throw new KnownBlocksMismatchError("missing grant cursor");
+      page = await poolPage(local, pairing, last.cursor);
+    } else if (!isPool) offset += batch.length;
+  } while (more);
   const refused = refusedBlocks.length;
   const at = now();
   const since = new Date(at.getTime() - RESEND_WINDOW_MS).toISOString();

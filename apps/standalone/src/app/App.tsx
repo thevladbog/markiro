@@ -63,7 +63,7 @@ import { useUpdateShell } from "../office/info/update-context.js";
 import { restoreDue } from "../local/restore-reconcile.js";
 import { purgeWarehouseSessions } from "../floor/warehouse/warehouse-store.js";
 import { purgeAcknowledged, purgeRemovedDemo, scheduleRetention } from "../local/retention.js";
-import { Office } from "../office/Office.js";
+import { OfficeEntry } from "./OfficeEntry.js";
 import { OfficeLogin } from "../office/OfficeLogin.js";
 import { watchOfficeSession } from "../office/office-session-expiry.js";
 import type { OfficeSessionValue } from "../office/office-session.js";
@@ -965,7 +965,7 @@ function AppScreens({
 
   if (session && officeSession) {
     return (
-      <Office
+      <OfficeEntry
         key={session.token}
         session={officeSession}
         scanner={{ source: scanner, local: localDb, hardware: hardwareApi, printing }}

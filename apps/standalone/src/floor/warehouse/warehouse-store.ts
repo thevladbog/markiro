@@ -158,20 +158,21 @@ export const FINISH_SESSION_SQL =
   "AND j.device_id = wh_sessions.device_id AND j.session_id = wh_sessions.id " +
   "AND j.state IN ('prepared', 'sending', 'failed', 'unknown'))";
 
-/** How long a finished session whose records the host all accepted is kept (decision Р18). */
+/** Keep the session through the restore window after its finish and its last receipt. */
 export const WAREHOUSE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
+// WAREHOUSE_REOPEN_SQL includes receipts exactly at the cutoff. Recheck both
+// clocks on the writer in case the session or a receipt changed since selection.
+const SESSION_EXPIRED_SQL =
+  "AND finished_at IS NOT NULL AND finished_at < ? AND NOT EXISTS (SELECT 1 FROM wh_outbox o " +
+  "WHERE o.host_id = wh_sessions.host_id AND o.device_id = wh_sessions.device_id " +
+  "AND o.session_id = wh_sessions.id AND (o.outcome IS NOT 'accepted' OR o.acked_at >= ?))";
+
 export const DUE_SESSIONS_SQL =
-  "SELECT s.id FROM wh_sessions s WHERE s.host_id = ? AND s.device_id = ? " +
-  "AND s.finished_at IS NOT NULL AND s.finished_at <= ? AND NOT EXISTS (SELECT 1 " +
-  "FROM wh_outbox o WHERE o.host_id = s.host_id AND o.device_id = s.device_id " +
-  "AND o.session_id = s.id AND o.outcome IS NOT 'accepted')";
+  "SELECT id FROM wh_sessions WHERE host_id = ? AND device_id = ? " + SESSION_EXPIRED_SQL;
 
 export const PURGE_SESSION_SQL =
-  "DELETE FROM wh_sessions WHERE host_id = ? AND device_id = ? AND id = ? " +
-  "AND finished_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM wh_outbox o " +
-  "WHERE o.host_id = wh_sessions.host_id AND o.device_id = wh_sessions.device_id " +
-  "AND o.session_id = wh_sessions.id AND o.outcome IS NOT 'accepted')";
+  "DELETE FROM wh_sessions WHERE host_id = ? AND device_id = ? AND id = ? " + SESSION_EXPIRED_SQL;
 
 export const PURGE_JOBS_SQL =
   "DELETE FROM wh_jobs WHERE host_id = ? AND device_id = ? AND session_id = ?";
@@ -586,10 +587,9 @@ export function recordStatement(
 }
 
 /**
- * Deletes the pairing's sessions finished 30 days before `now` whose records the
- * host all accepted, with their jobs and records, one session per transaction; a
- * session that took a record meanwhile stays (its delete changes nothing and the
- * batch fails whole). Answers how many went.
+ * Deletes sessions only once the finish and every acceptance are older than
+ * the restore window. Each transaction also deletes the session's jobs and
+ * records, or rolls back if the session no longer qualifies.
  */
 export async function purgeWarehouseSessions(
   local: LocalExecutor,
@@ -598,12 +598,16 @@ export async function purgeWarehouseSessions(
 ): Promise<number> {
   const cutoff = new Date(now.getTime() - WAREHOUSE_RETENTION_MS).toISOString();
   const { hostId, deviceId } = pairing;
-  const due = await local.query(DUE_SESSIONS_SQL, [hostId, deviceId, cutoff], idRow);
+  const due = await local.query(DUE_SESSIONS_SQL, [hostId, deviceId, cutoff, cutoff], idRow);
   let purged = 0;
   for (const { id } of due) {
     try {
       await local.transaction([
-        { sql: PURGE_SESSION_SQL, values: [hostId, deviceId, id], expectedChanges: 1 },
+        {
+          sql: PURGE_SESSION_SQL,
+          values: [hostId, deviceId, id, cutoff, cutoff],
+          expectedChanges: 1,
+        },
         { sql: PURGE_JOBS_SQL, values: [hostId, deviceId, id] },
         { sql: PURGE_RECORDS_SQL, values: [hostId, deviceId, id] },
       ]);

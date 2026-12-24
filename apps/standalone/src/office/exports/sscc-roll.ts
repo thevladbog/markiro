@@ -15,9 +15,10 @@ async function save(
   id: string,
   positions: RollPosition[],
   format: "csv" | "pdf" | "xlsx",
+  directory = id,
 ): Promise<SavedFolder> {
   if (!positions.length) throw new Error("empty_roll");
-  const segments = ["Выгрузки", "SSCC", id];
+  const segments = ["Выгрузки", "SSCC", directory];
   if (format === "pdf")
     return savedFolderSchema.parse(
       await invoke("save_sscc_pdf", { segments, pages: rollPages(positions) }),
@@ -43,7 +44,8 @@ export async function saveRoll(
         ? p.position >= (options.from ?? 1)
         : p.sscc === options.sscc && p.copy === 1),
   );
-  return save(files, pool.number ?? pool.id, positions, format);
+  const number = pool.number ?? pool.id;
+  return save(files, number, positions, format, pool.useIdForExport ? pool.id : number);
 }
 
 /** Rebuild from closed packages only. Never infer membership from roll neighbours. */

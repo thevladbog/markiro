@@ -8,7 +8,12 @@
 //! this command really answers.
 
 use super::driver::{self, Failure, Observation, Outcome, Receipt};
+use crate::local_db::DatasetState;
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde::Deserialize;
+use std::sync::Arc;
 use std::time::Duration;
+use tauri::ipc::{InvokeBody, Request};
 
 const DRIVER_WAIT: Duration = Duration::from_secs(30);
 
@@ -75,25 +80,84 @@ pub async fn print_windows_raster(
     document_name: String,
     paper: Option<String>,
 ) -> Result<Outcome, String> {
+    let dataset = active_dataset(&state)?;
+    Ok(print_on_dataset(dataset, move || {
+        driver::print(queue, payload_base64, document_name, paper)
+    })
+    .await)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PrintMetadata {
+    queue: String,
+    document_name: String,
+    paper: Option<String>,
+}
+
+fn metadata(request: &Request<'_>) -> Option<PrintMetadata> {
+    // The header is standard base64 of UTF-8 JSON, including non-ASCII
+    // queue names. Limit it before decoding and reject ambiguous headers.
+    let mut values = request.headers().get_all("x-markiro-print").iter();
+    let header = values.next()?.as_bytes();
+    if header.len() > 4096 || values.next().is_some() {
+        return None;
+    }
+    serde_json::from_slice(&STANDARD.decode(header).ok()?).ok()
+}
+
+/// One binary mono-raster-v1 page. Tauri can replay a failed protocol
+/// request via postMessage as a JSON array, even after losing a successful
+/// answer. Never submit that array or claim it is safe to print again.
+#[tauri::command]
+pub async fn print_windows_raster_binary(
+    state: tauri::State<'_, crate::device::DeviceState>,
+    request: Request<'_>,
+) -> Result<Outcome, String> {
+    let dataset = active_dataset(&state)?;
+    let InvokeBody::Raw(bytes) = request.body() else {
+        return Ok(unknown_print());
+    };
+    let Some(meta) =
+        metadata(&request).filter(|_| !bytes.is_empty() && bytes.len() <= super::raster::MAX_BYTES)
+    else {
+        return Ok(refused("invalid_artifact"));
+    };
+    // Request borrows the IPC buffer. Copy only a bounded view for the
+    // blocking worker, which can outlive the command's own timeout.
+    let bytes = bytes.clone();
+    Ok(print_on_dataset(dataset, move || {
+        driver::print_binary(meta.queue, bytes, meta.document_name, meta.paper)
+    })
+    .await)
+}
+
+fn refused(code: &'static str) -> Outcome {
+    Outcome::Failed {
+        ok: false,
+        error: Failure::before(code),
+    }
+}
+
+fn active_dataset(state: &crate::device::DeviceState) -> Result<Arc<DatasetState>, String> {
     let dataset = state.dataset();
     if dataset.is_frozen() {
         return Err("not_sent".to_owned());
     }
-    Ok(print_within(DRIVER_WAIT, move || {
+    Ok(dataset)
+}
+
+async fn print_on_dataset(
+    dataset: Arc<DatasetState>,
+    print: impl FnOnce() -> Outcome + Send + 'static,
+) -> Outcome {
+    print_within(DRIVER_WAIT, move || {
         if dataset.is_frozen() {
-            return Outcome::Failed {
-                ok: false,
-                error: driver::Failure {
-                    code: "not_sent",
-                    phase: "before_start",
-                    receipt: None,
-                    diagnostic: None,
-                },
-            };
+            return refused("not_sent");
         }
-        driver::print(queue, payload_base64, document_name, paper)
+        print()
     })
-    .await)
+    .await
 }
 
 /// The spooler's word on a receipt's job.
@@ -113,16 +177,21 @@ mod tests {
             let (done, finished) = std::sync::mpsc::channel::<()>();
             let (entered, started) = tokio::sync::oneshot::channel::<()>();
             let task = tauri::async_runtime::spawn_blocking(move || {
+                let lease = crate::printer::QueueLease::acquire("Цех № 7").unwrap();
                 entered.send(()).unwrap();
                 blocked.recv().unwrap();
+                drop(lease);
                 done.send(()).unwrap();
             });
             started.await.unwrap();
             assert!(super::await_driver(task, Duration::from_millis(5))
                 .await
                 .is_err());
+            assert!(crate::printer::QueueLease::acquire(" цЕх № 7 ").is_none());
+            assert!(crate::printer::QueueLease::acquire("Цех № 8").is_some());
             release.send(()).unwrap();
             finished.recv_timeout(Duration::from_secs(1)).unwrap();
+            assert!(crate::printer::QueueLease::acquire("Цех № 7").is_some());
         });
     }
 

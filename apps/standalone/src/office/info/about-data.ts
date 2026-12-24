@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { LOCAL_HOST_ADDRESS, type Hello } from "../../host/protocol.js";
 import type { InstallRole } from "../../host/device.js";
+import type { Pairing } from "../../local/reference-sync.js";
 import type { AboutApi, SystemInfo } from "./about-api.js";
 import { useAbout } from "./about-context.js";
 
@@ -13,6 +14,8 @@ export interface AboutData {
   /** The host the office talks to: the pairing's, else the one on this computer. */
   hostAddress: string;
   hostId: string | null;
+  /** The station whose local queues belong to this PC. An office-only pairing has none. */
+  station: Pairing | null;
   /** The host's `hello`, or `null` when it did not answer. */
   hello: Hello | null;
 }
@@ -36,6 +39,8 @@ export async function loadAboutData(api: AboutApi): Promise<AboutData> {
     system,
     hostAddress,
     hostId: pairing?.hostId ?? hello?.hostId ?? null,
+    station:
+      pairing?.kind === "station" ? { hostId: pairing.hostId, deviceId: pairing.deviceId } : null,
     hello,
   };
 }

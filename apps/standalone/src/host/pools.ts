@@ -5,6 +5,7 @@ import {
   officeShiftSchema,
   shiftSnapshotProductSchema,
   shiftSnapshotOrganizationSchema,
+  shiftSnapshotTemplateSchema,
 } from "./protocol.js";
 
 const kind = z.enum(["box", "pallet"]);
@@ -21,6 +22,10 @@ export const poolStockSchema = z.object({
   boxes: count,
   pallets: count,
   assigned: z.array(poolGrantSchema),
+  version: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/u)
+    .optional(),
 });
 export type PoolStock = z.infer<typeof poolStockSchema>;
 export type PoolClaim = {
@@ -32,6 +37,8 @@ export type PoolClaim = {
 };
 const summary = z.object({
   id: z.uuid(),
+  // Paper numbers may overlap with lost history for this year.
+  useIdForExport: z.boolean().optional(),
   number: z
     .string()
     .regex(/^P[0-9]{5,}$/u)
@@ -60,7 +67,9 @@ export const poolShiftLabelSchema = z.object({
   palletBoxCapacity: officeShiftSchema.shape.palletBoxCapacity,
   boxTemplateId: officeShiftSchema.shape.boxTemplateId,
   palletTemplateId: officeShiftSchema.shape.palletTemplateId,
-  // A planned shift still reads the editable catalog, where the group can be cleared.
+  // Older hosts sent template ids only and read planned products from the catalog.
+  boxTemplate: shiftSnapshotTemplateSchema.optional(),
+  palletTemplate: shiftSnapshotTemplateSchema.nullish(),
   product: shiftSnapshotProductSchema.extend({
     chzProductGroupCode: shiftSnapshotProductSchema.shape.chzProductGroupCode.nullable(),
   }),
@@ -125,5 +134,21 @@ export function poolApi(client: HostClient) {
       client.request("POST", "/v1/device/sscc/claim", { body, schema: poolGrantSchema }),
     labelStock: (id: string) =>
       client.request("GET", "/v1/device/sscc/stock/" + id, { schema: poolStockSchema }),
+    // An empty validator requests a full versioned snapshot. Older hosts
+    // ignore the query and always return the complete unversioned stock.
+    pollLabelStock: (id: string, version?: string) =>
+      client.request(
+        "GET",
+        "/v1/device/sscc/stock/" + id + "?ifVersion=" + encodeURIComponent(version ?? ""),
+        {
+          schema:
+            version === undefined
+              ? poolStockSchema
+              : z.union([
+                  poolStockSchema,
+                  z.strictObject({ unchanged: z.literal(version) }).transform(() => null),
+                ]),
+        },
+      ),
   };
 }

@@ -1,7 +1,9 @@
 import {
   type PoolClient,
+  type PoolStockTotals,
   activeGrant,
   cacheStock,
+  stockEpoch,
   claimPoolLabel,
   earlyLevels,
   finishEarly,
@@ -10,7 +12,6 @@ import {
   PoolError,
   unresolvedLabel,
 } from "./pool.js";
-import type { PoolStock } from "../../host/pools.js";
 import { PoolScanPrompt } from "./PoolScanPrompt.js";
 import { poolOrderText } from "../../lib/pool-policy.js";
 import {
@@ -79,7 +80,6 @@ import {
   closePalletIfFull,
   openPalletGuard,
   PALLET_EXTENSION,
-  palletStep,
   readOpenPallet,
   shiftPallets,
   type OpenPallet,
@@ -90,7 +90,6 @@ import {
 import { isDemoShiftNumber, nextDemoCode } from "../demo/demo-codes.js";
 import { LabelPanel, type LabelNote } from "../print/LabelPanel.js";
 import {
-  boxLabelStep,
   isOpenJob,
   readOpenJob,
   readPrintJob,
@@ -139,13 +138,11 @@ import { createBlockSupply, type BlockContext, type SupplyResult } from "./block
 import {
   BOX_EXTENSION,
   boxIsFull,
-  closeOpenBox,
-  readClosedBox,
   type BoxContext,
-  type CloseResult,
   type CloseStep,
   type ClosingBox,
 } from "./box-close.js";
+import { attemptBoxClose, closeLosingBadSerials, type BoxCloseStop } from "./box-close-attempt.js";
 import { processScan, type ScanContext, type ScanOutcome } from "./scan-pipeline.js";
 import { playSignalTone } from "./signal-sound.js";
 import { createWorkQueue } from "./work-queue.js";
@@ -318,7 +315,7 @@ type Stop =
   | { kind: "confirm_close" }
   /** The full scan history (beta 3.2), over the instruments. */
   | { kind: "scan_history" }
-  | { kind: "no_serials"; reason: "offline" | "exhausted" | "failed"; full: boolean }
+  | BoxCloseStop
   /**
    * Plan ПЛ-Ц: the shift works with pallets, but this station's copy has no
    * boxes per pallet or no pallet layout. The work never goes on with boxes
@@ -342,12 +339,6 @@ type Stop =
    * `fromClose`: as above, the shift stays open.
    */
   | { kind: "pallet_failed"; fromClose: boolean }
-  /**
-   * `serial`: the block's serial does not fit (past the prefix's range, or an
-   * SSCC a box already holds) and is spent; `write`: the close did not reach
-   * the database (a failed write, or three tries that found the box changed).
-   */
-  | { kind: "close_failed"; full: boolean; cause: "serial" | "write" }
   /** The label of a closed box waits: its check, or its recovery (plan 2a7, spec §5.7.5). */
   | { kind: "label"; job: PrintJob }
   /**
@@ -422,15 +413,6 @@ export const SIGNAL_MS = 700;
 
 /** How long the last-scan line is lit after an accepted scan. */
 export const CUE_MS = 350;
-
-/** How many times a close that found the box or the block changed is tried in all. */
-const CLOSE_TRIES = 3;
-
-/**
- * How many pallet serials a pallet's close may lose in a row, one per try: the full pallet's
- * close then waits for the next close, the early close stops with «Повторить» (plan ХП).
- */
-const PALLET_SERIAL_TRIES = 3;
 
 /** The stop of a shift that works with pallets and has none to work with. */
 const PALLETS_MISSING: Stop = { kind: "pallets_missing" };
@@ -709,155 +691,6 @@ function blockContextOf(live: LiveRef, kind: "box" | "pallet"): BlockContext {
   };
 }
 
-/** A close again on `stale` (nothing was written: the box, the pallet or the block changed meanwhile). */
-async function closeSettled<Result extends { kind: string } | null>(
-  close: () => Promise<Result>,
-): Promise<Result> {
-  let result = await close();
-  for (let attempt = 1; attempt < CLOSE_TRIES && result?.kind === "stale"; attempt += 1) {
-    result = await close();
-  }
-  return result;
-}
-
-/**
- * A pallet's close again while it lost a serial that cannot label a pallet (`invalid_serial`:
- * past the prefix's range, or its SSCC held by another pallet): each such answer spent that
- * serial alone, so the next call takes the next one, `PALLET_SERIAL_TRIES` calls in all — the
- * full pallet's close and the early close alike (plan ХП).
- */
-async function closeLosingBadSerials<Result extends { kind: string } | null>(
-  close: () => Promise<Result>,
-): Promise<Result> {
-  let result = await close();
-  for (
-    let tries = 1;
-    tries < PALLET_SERIAL_TRIES && result?.kind === "invalid_serial";
-    tries += 1
-  ) {
-    result = await close();
-  }
-  return result;
-}
-
-/** How an attempt to close the box ended, for the screen to act on. */
-type CloseOutcome =
-  | { kind: "nothing" }
-  | { kind: "closed"; box: ClosingBox }
-  /** A label that waits keeps the next box open: it is settled instead. */
-  | { kind: "label_waits" }
-  | { kind: "stop"; stop: Stop };
-
-interface CloseEnv {
-  live: LiveRef;
-  /** Told while a close waits for the host's serials (true) and when it no longer does. */
-  waiting: (waiting: boolean) => void;
-  supply: { topUp: () => Promise<SupplyResult> };
-  /**
-   * The box whose close ended without an answer (the write threw): it may have
-   * been committed all the same. Read back on the next close.
-   */
-  unsure: MutableRefObject<string | null>;
-}
-
-/**
- * The box a lost answer left in doubt, read back from the database; `null`
- * when there is none, or the write did not happen after all (the box is open
- * and the normal close deals with it). Kept until the read succeeds.
- */
-async function settleUnsure(env: CloseEnv): Promise<ClosingBox | null> {
-  const id = env.unsure.current;
-  if (id === null) return null;
-  const now = env.live.current;
-  const box = await readClosedBox(now.local, pairingOf(now), id, now.operatorId);
-  env.unsure.current = null;
-  return box;
-}
-
-/**
- * One attempt to close the shift's open box — the full one (`full`: only once
- * it holds the shift's box capacity) or the one the operator confirmed. The
- * serials running out are asked of the host once and the close tried again; a
- * close that found the box changed is tried up to three times. Whatever is
- * left stops the line (`stop`): a full box that is not closed must never be
- * left to take another code.
- */
-async function attemptClose(env: CloseEnv, full: boolean): Promise<CloseOutcome> {
-  const now = env.live.current;
-  const open = await readOpenBox(now.local, pairingOf(now), now.shift.copy.id);
-  if (open === null || open.itemCount === 0) return { kind: "nothing" };
-  if (full && !boxIsFull(open.itemCount, now.shift.copy.boxCapacity)) return { kind: "nothing" };
-  // A label that waits keeps the next box open (stage 2a spec §5.7.5).
-  const waiting = await readOpenJob(now.local, pairingOf(now), now.shift.copy.id);
-  if (waiting !== null) return { kind: "label_waits" };
-  const close = async (): Promise<CloseResult> => {
-    // The box's label job joins the close's own transaction, before the steps of later plans.
-    const label = boxLabelStep({
-      local: now.local,
-      pairing: pairingOf(now),
-      shift: now.shift,
-      operatorName: now.operatorName,
-      newId: () => crypto.randomUUID(),
-      ...(now.render === undefined ? {} : { render: now.render }),
-    });
-    try {
-      // A box of a shift with pallets joins the open pallet in its own close (plan ПЛ-Ц).
-      const pallets = env.live.current.pallets;
-      const steps = [
-        ...(now.shift.snapshot.ssccPool ? [] : [label]),
-        ...env.live.current.closeSteps,
-        ...(pallets === null ? [] : [palletStep(palletContextOf(env.live), pallets)]),
-      ];
-      return await closeOpenBox(boxContextOf(env.live), steps);
-    } catch (error) {
-      // The write may have been committed, and only its answer lost.
-      env.unsure.current = open.id;
-      throw error;
-    }
-  };
-  let result = await closeSettled(close);
-  let supplied: SupplyResult | null = null;
-  if (!now.shift.snapshot.ssccPool && result.kind === "no_serials") {
-    // Said while the host is asked: a close waits here for up to two calls.
-    env.waiting(now.online);
-    try {
-      supplied = await env.supply.topUp();
-    } finally {
-      env.waiting(false);
-    }
-    if (supplied.kind === "stored") {
-      env.live.current.onRecorded();
-      result = await closeSettled(close);
-    }
-  }
-  switch (result.kind) {
-    case "closed":
-      return { kind: "closed", box: result.box };
-    case "empty": {
-      // The box was read a moment ago in this same turn of the queue, where
-      // nothing else writes a box. It is gone only if an earlier try of this
-      // close was written and its answer lost (reported as `stale`): the box
-      // is closed, with its job, and goes on as after a close — its label must
-      // not be skipped. Otherwise a full box that is neither closed nor held
-      // by a stop would take another code: stop.
-      const closed = await readClosedBox(now.local, pairingOf(now), open.id, now.operatorId);
-      if (closed !== null) return { kind: "closed", box: closed };
-      return { kind: "stop", stop: { kind: "close_failed", full, cause: "write" } };
-    }
-    case "no_serials": {
-      const reason =
-        supplied === null || supplied.kind === "stored" || supplied.kind === "enough"
-          ? "failed"
-          : supplied.kind;
-      return { kind: "stop", stop: { kind: "no_serials", reason, full } };
-    }
-    case "invalid_serial":
-      return { kind: "stop", stop: { kind: "close_failed", full, cause: "serial" } };
-    case "stale":
-      return { kind: "stop", stop: { kind: "close_failed", full, cause: "write" } };
-  }
-}
-
 /**
  * The work screen of a shift (stage 2a spec §5.7.3–5.7.4): scans of the floor's
  * scanner go through the pipeline one at a time (`createWorkQueue`), each
@@ -886,7 +719,7 @@ export function WorkScreen(props: WorkScreenProps) {
   const [hiddenPrompt, setHiddenPrompt] = useState<"P" | "B" | null>(null);
   const [progress, setProgress] = useState<Progress>(null);
   const stockSequence = useRef(0);
-  const [stock, setStock] = useState<PoolStock | null>(null);
+  const [stock, setStock] = useState<PoolStockTotals | null>(null);
   const [totals, setTotals] = useState<WorkTotals | null>(null);
   const [previousBoxClosed, setPreviousBoxClosed] = useState(false);
   const [last, setLast] = useState<Last | null>(null);
@@ -1062,7 +895,7 @@ export function WorkScreen(props: WorkScreenProps) {
   // The computer stays awake while the screen is open (decision 34).
   const { awake } = props;
   useEffect(() => awake.hold(), [awake]);
-  const unsure = useRef<string | null>(null);
+  const closeRecovery = useRef<{ boxId: string | null }>({ boxId: null });
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cueTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
@@ -1312,9 +1145,7 @@ export function WorkScreen(props: WorkScreenProps) {
   const closeFullPallet = useCallback(async (): Promise<PalletCloseResult | null> => {
     const pallets = live.current.pallets;
     if (pallets === null) return null;
-    return closeLosingBadSerials(() =>
-      closeSettled(() => closePalletIfFull(palletContextOf(live), pallets)),
-    );
+    return closeLosingBadSerials(() => closePalletIfFull(palletContextOf(live), pallets));
   }, []);
 
   /**
@@ -1390,22 +1221,23 @@ export function WorkScreen(props: WorkScreenProps) {
         }
         full = false;
       }
-      const env: CloseEnv = {
-        live,
-        supply,
-        unsure,
-        waiting: (waiting) => {
-          if (alive.current) setWaitingSerials(waiting);
+      const { recovered, outcome } = await attemptBoxClose(
+        {
+          current: () => ({
+            ...palletContextOf(live),
+            pallets: live.current.pallets,
+            closeSteps: live.current.closeSteps,
+            online: live.current.online,
+            onRecorded: live.current.onRecorded,
+          }),
+          topUp: supply.topUp,
+          recovery: closeRecovery.current,
+          waiting: (waiting) => {
+            if (alive.current) setWaitingSerials(waiting);
+          },
         },
-      };
-      let recovered: ClosingBox | null = null;
-      let outcome: CloseOutcome;
-      try {
-        recovered = await settleUnsure(env);
-        outcome = await attemptClose(env, full);
-      } catch {
-        outcome = { kind: "stop", stop: { kind: "close_failed", full, cause: "write" } };
-      }
+        full,
+      );
       if (recovered !== null) afterClosed(recovered);
       if (outcome.kind === "closed") afterClosed(outcome.box);
       if (outcome.kind === "stop") setStop(outcome.stop);
@@ -1799,14 +1631,16 @@ export function WorkScreen(props: WorkScreenProps) {
               if (now.online && now.poolApi) {
                 const scope = poolScope(now);
                 const sequence = stockSequence.current;
+                const api = now.poolApi;
                 void now.track(
-                  now.poolApi
-                    .labelStock(scope.shiftId)
-                    .then(async (current) => {
-                      if (sequence === stockSequence.current && alive.current) {
-                        const actual = await cacheStock(scope, current);
-                        if (sequence === stockSequence.current && alive.current) setStock(actual);
-                      }
+                  stockEpoch(scope)
+                    .then(async (epoch) => {
+                      if (sequence !== stockSequence.current || !alive.current) return;
+                      const current = await api.labelStock(scope.shiftId);
+                      if (sequence !== stockSequence.current || !alive.current) return;
+                      const { boxes, pallets } = await cacheStock(scope, current, epoch);
+                      if (sequence === stockSequence.current && alive.current)
+                        setStock({ boxes, pallets });
                     })
                     .catch(now.onHostError),
                 );
@@ -2159,9 +1993,7 @@ export function WorkScreen(props: WorkScreenProps) {
       // A serial that cannot label a pallet is lost and the next taken, up to three in a row,
       // as for a full pallet (plan ХП); a stale write is tried again inside each try.
       const close = () =>
-        closeLosingBadSerials(() =>
-          closeSettled(() => closeOpenPallet(palletContextOf(live), pallets)),
-        );
+        closeLosingBadSerials(() => closeOpenPallet(palletContextOf(live), pallets));
       let result = await close();
       let supplied: SupplyResult | null = null;
       if (result.kind === "no_serials") {
@@ -2498,15 +2330,35 @@ export function WorkScreen(props: WorkScreenProps) {
     if (!online || !now.shift.snapshot.ssccPool || !api) return;
     const scope = poolScope(now);
     let stopped = false;
+    let updating = false;
+    // Never carry a validator across a disconnect, pairing or shift change.
+    // A scan advances stockSequence even if the host still counts this grant.
+    let applied: { sequence: number; epoch: string | null; version: string } | undefined;
     const update = async () => {
+      if (stopped || updating) return;
+      updating = true;
       try {
+        const previous = applied?.sequence === stockSequence.current ? applied : undefined;
         const sequence = ++stockSequence.current;
-        const result = await api.labelStock(scope.shiftId);
+        const epoch = await stockEpoch(scope);
         if (stopped || sequence !== stockSequence.current) return;
-        const available = await cacheStock(scope, result);
-        if (!stopped && sequence === stockSequence.current) setStock(available);
+        const version = previous?.epoch === epoch ? previous.version : undefined;
+        const result = api.pollLabelStock
+          ? await api.pollLabelStock(scope.shiftId, version)
+          : await api.labelStock(scope.shiftId);
+        if (stopped || sequence !== stockSequence.current) return;
+        if (result === null) {
+          if (version) applied = { epoch, version, sequence };
+          return;
+        }
+        const { boxes, pallets } = await cacheStock(scope, result, epoch);
+        if (stopped || sequence !== stockSequence.current) return;
+        if (result.version) applied = { sequence, epoch, version: result.version };
+        setStock({ boxes, pallets });
       } catch (error) {
         if (!stopped) now.onHostError(error);
+      } finally {
+        updating = false;
       }
     };
     void now.track(update());
@@ -2515,7 +2367,7 @@ export function WorkScreen(props: WorkScreenProps) {
       stopped = true;
       clearInterval(timer);
     };
-  }, [online, shift.copy.id]);
+  }, [online, shift.copy.id, partHost, partDevice, props.local, props.poolApi]);
   useEffect(() => {
     // A validation shift numbers no box: it never asks for serials (plan РЕЖ).
     if (!online || validation || live.current.shift.snapshot.ssccPool) return;

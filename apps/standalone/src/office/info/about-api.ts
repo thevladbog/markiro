@@ -4,6 +4,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { createTauriDeviceApi, type InstallRole } from "../../host/device.js";
 import { createTauriHostProbe, type HelloObservation } from "../../host/probe.js";
 import type { DeviceStatus } from "../../host/protocol.js";
+import { createTauriLocalExecutor } from "../../local/executor.js";
+import type { Pairing } from "../../local/reference-sync.js";
+import { readSupportQueues, type SupportQueue } from "./support-queues.js";
 
 /** The computer the app runs on, as the webview can tell without a command of the shell. */
 export interface SystemInfo {
@@ -41,6 +44,8 @@ export interface AboutApi {
   installRole: () => Promise<InstallRole>;
   /** This PC's pairing (`device.json`): the host's address and id; `null` while unpaired. */
   pairing: () => Promise<DeviceStatus | null>;
+  /** The current station's three local outboxes. Browser previews may have no database. */
+  readQueues?: (pairing: Pairing) => Promise<readonly SupportQueue[]>;
   /** Asks the host at `address` for `hello` (`host_hello`); rejects when it does not answer. */
   hello: (address: string) => Promise<HelloObservation>;
   /** The operating system and the webview, from the webview itself. */
@@ -107,10 +112,12 @@ type Invoke = (command: string, args: Record<string, unknown>) => Promise<unknow
 export function createTauriAboutApi(call: Invoke = invoke): AboutApi {
   const device = createTauriDeviceApi(call);
   const probe = createTauriHostProbe(call);
+  const local = createTauriLocalExecutor(call);
   return {
     appVersion: () => getVersion(),
     installRole: () => device.installRole(),
     pairing: () => device.status(),
+    readQueues: (pairing) => readSupportQueues(local, pairing),
     hello: (address) => probe.hello(address),
     system: () => readSystem(),
     openLink: async (link) => {

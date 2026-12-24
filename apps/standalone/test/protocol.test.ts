@@ -14,6 +14,7 @@ import {
 } from "@markiro/domain";
 
 import {
+  MIN_PROTOCOL_VERSION,
   PROTOCOL_VERSION,
   badgeCreateSchema,
   badgeSaltSchema,
@@ -161,6 +162,7 @@ import {
   updateStarted,
 } from "../src/host/requests.js";
 import { USAGE_MONTHS, usageStatsSchema } from "../src/host/usage-stats.js";
+import { protocolConstants } from "./protocol-constants.js";
 
 // Vite statically rewrites the literal pattern `new URL(..., import.meta.url)`
 // for browser asset bundling (see `vite:asset-import-meta-url`); under the
@@ -174,6 +176,59 @@ function fixture(name: string): unknown {
 }
 
 describe("protocol schemas parse the shared Rust fixtures", () => {
+  it("uses the current Rust protocol constants in the webview", () => {
+    const checkedIn = readFileSync(
+      new URL("../src/host/protocol-constants.generated.ts", testModuleUrl),
+      "utf8",
+    );
+    expect(checkedIn.replaceAll("\r\n", "\n")).toBe(protocolConstants());
+  });
+
+  it("accepts the handheld and PC versions in the host's advertised range", () => {
+    const kotlin = readFileSync(
+      new URL(
+        "../../handheld/app/src/main/kotlin/app/markiro/handheld/core/network/host/HostCompat.kt",
+        testModuleUrl,
+      ),
+      "utf8",
+    );
+    const handheld = Number(/\bconst val PROTOCOL = (\d+)/u.exec(kotlin)?.[1]);
+    const handheldMinimum = Number(/\bconst val MIN_PROTOCOL = (\d+)/u.exec(kotlin)?.[1]);
+    const host = { protocol: PROTOCOL_VERSION, minProtocol: MIN_PROTOCOL_VERSION };
+    expect([handheld, PROTOCOL_VERSION, MIN_PROTOCOL_VERSION]).toEqual([9, 10, 1]);
+    expect(handheldMinimum).toBe(MIN_PROTOCOL_VERSION);
+    expect(helloSchema.parse(fixture("hello.json"))).toMatchObject(host);
+    expect(fixture("compatibility.json")).toEqual({
+      cases: expect.arrayContaining([
+        { client: handheld, host, expected: "compatible" },
+        { client: PROTOCOL_VERSION, host, expected: "compatible" },
+        {
+          client: PROTOCOL_VERSION,
+          host: { protocol: handheld, minProtocol: handheldMinimum },
+          expected: "host_too_old",
+        },
+      ]),
+    });
+    expect(shiftEnterSchema.parse(fixture("shift-enter-handheld-multi.json")).supports).toEqual([
+      SHIFT_SUPPORTS.handheldHost,
+      SHIFT_SUPPORTS.multiStation,
+    ]);
+  });
+
+  it("preserves an old batch and matches the repeated shift close by record id", () => {
+    const raw = fixture("facts-request.json");
+    const batch = factBatchSchema.parse(raw);
+    expect(batch).toStrictEqual(raw);
+    const close = batch.records.find((row) => row.kind === "shift_closed");
+    expect(close).toBeDefined();
+    const { receipts } = factReceiptsSchema.parse(fixture("facts-response.json"));
+    expect(receipts.find((receipt) => receipt.id === close?.id)).toStrictEqual({
+      id: close?.id,
+      outcome: "accepted",
+      details: { alreadyClosed: true },
+    });
+  });
+
   it("accepts an additive dataset epoch while keeping legacy hello valid", () => {
     const legacy = fixture("hello.json") as Record<string, unknown>;
     const epoch = "8b134f46-5501-4ba2-931e-fde1e7251951";

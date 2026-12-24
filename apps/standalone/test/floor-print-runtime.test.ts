@@ -5,11 +5,17 @@ import {
   PRINT_SEND_LIMIT_MS,
   type StartTimer,
 } from "../src/floor/print/print-runtime.js";
-import type { HardwareApi, PrintResult, PrintTarget } from "../src/hardware/hardware.js";
+import type {
+  HardwareApi,
+  PrintResult,
+  PrintTarget,
+  WindowsPrinting,
+} from "../src/hardware/hardware.js";
 
 const ZEBRA: PrintTarget = { kind: "tcp", host: "192.168.1.50", port: 9100 };
 const ZEBRA_AGAIN: PrintTarget = { kind: "tcp", host: "192.168.1.50.", port: 9100 };
 const TSC: PrintTarget = { kind: "serial", port: "COM4", baud: 9600 };
+const USB = { kind: "usb", printer: "Цех" } satisfies PrintTarget;
 const BYTES = new Uint8Array([0x5e, 0x58, 0x41]);
 
 /** Timers the test fires by hand: nothing here waits for real time. */
@@ -274,7 +280,8 @@ describe("the printers' runtime, a stuck call and the clock", () => {
       await vi.advanceTimersByTimeAsync(1_000);
       await expect(third).resolves.toEqual({ kind: "busy" });
       expect(shell.calls).toHaveLength(1);
-      expect(runtime.inFlight()).toEqual(["job-1", "job-2", "job-2b"]);
+      // Only the call holding the printer could still produce a label.
+      expect(runtime.inFlight()).toEqual(["job-1"]);
       // Another printer is not held by it.
       const other = runtime.send("job-3", TSC, BYTES);
       await vi.advanceTimersByTimeAsync(0);
@@ -294,6 +301,131 @@ describe("the printers' runtime, a stuck call and the clock", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("retention on a long-running station", () => {
+  it("drops 64 expired pages immediately, leaving the held call and the next live send in order", async () => {
+    const timers = manualTimers();
+    const shell = heldPrinter();
+    const runtime = createPrintRuntime(shell.printBytes, { startTimer: timers.startTimer });
+    const first = runtime.send("held", ZEBRA, BYTES);
+    const waiting = Array.from({ length: 64 }, (_, i) =>
+      runtime.send(`expired-${i}`, ZEBRA_AGAIN, new Uint8Array(1024)),
+    );
+    await flush();
+    expect(runtime.inFlight()).toHaveLength(65);
+    timers.expire();
+    await expect(first).resolves.toEqual({ kind: "timeout" });
+    expect(await Promise.all(waiting)).toEqual(waiting.map(() => ({ kind: "busy" })));
+    expect(runtime.inFlight()).toEqual(["held"]);
+    const next = runtime.send("next", ZEBRA, BYTES);
+    await flush();
+    expect(shell.calls).toHaveLength(1);
+    shell.calls[0]?.answer({ sent: true });
+    await flush();
+    expect(shell.calls).toHaveLength(2);
+    expect(runtime.inFlight()).toEqual(["next"]);
+    shell.calls[1]?.answer({ sent: true });
+    await expect(next).resolves.toEqual({ kind: "answered", result: { sent: true } });
+    expect(runtime.inFlight()).toEqual([]);
+  });
+
+  it("bounds both receipt histories without letting ordinary traffic evict uncertain jobs", async () => {
+    let serial = 0;
+    let uncertain = true;
+    const windows: WindowsPrinting = {
+      supportsWindowsPrinting: async () => true,
+      getWindowsPrintJob: async ({ jobId }) => ({ state: "present", statusFlags: jobId }),
+      printWindowsRaster: async (queue, _bytes, documentName) => {
+        const receipt = { queue, jobId: ++serial, documentName };
+        return uncertain
+          ? { sent: false, code: "driver_unknown", receipt }
+          : { sent: true, receipt };
+      },
+    };
+    const runtime = createPrintRuntime(async () => ({ sent: true }), { windows });
+    for (let i = 1; i <= 2_000; i++) {
+      uncertain = i <= 1_000;
+      await runtime.send(`driver-${i}`, USB, BYTES, "windows_driver");
+      await runtime.send(`raw-${i}`, ZEBRA, BYTES);
+    }
+    expect(runtime.inFlight()).toEqual([]);
+    for (const i of [1, 1_001]) {
+      await expect(runtime.checkWindowsJob(`driver-${i}`)).resolves.toEqual({
+        state: "no_receipt",
+      });
+    }
+    for (const i of [1_000, 2_000]) {
+      await expect(runtime.checkWindowsJob(`driver-${i}`)).resolves.toEqual({
+        state: "present",
+        statusFlags: i,
+      });
+    }
+    await runtime.send("driver-1000", USB, BYTES);
+    await expect(runtime.checkWindowsJob("driver-1000")).resolves.toEqual({ state: "no_receipt" });
+  });
+
+  it("ignores an older send on a different printer even when the new call finished first", async () => {
+    const timers = manualTimers();
+    let finishOld: (result: PrintResult) => void = () => {
+      throw new Error("old send not started");
+    };
+    const windows: WindowsPrinting = {
+      supportsWindowsPrinting: async () => true,
+      getWindowsPrintJob: async ({ jobId }) => ({ state: "present", statusFlags: jobId }),
+      printWindowsRaster: async (queue, _bytes, documentName) => {
+        if (queue === USB.printer)
+          return new Promise<PrintResult>((resolve) => {
+            finishOld = resolve;
+          });
+        return { sent: true, receipt: { queue, jobId: 2, documentName } };
+      },
+    };
+    const runtime = createPrintRuntime(async () => ({ sent: true }), {
+      windows,
+      startTimer: timers.startTimer,
+    });
+    const first = runtime.send("same", USB, BYTES, "windows_driver");
+    await flush();
+    timers.expire();
+    await expect(first).resolves.toEqual({ kind: "timeout" });
+    await runtime.send("same", { kind: "usb", printer: "Другой" }, BYTES, "windows_driver");
+    expect(runtime.inFlight()).toEqual(["same"]);
+    finishOld({
+      sent: false,
+      code: "driver_unknown",
+      receipt: { queue: USB.printer, documentName: "old", jobId: 1 },
+    });
+    await flush();
+    expect(runtime.inFlight()).toEqual([]);
+    await expect(runtime.checkWindowsJob("same")).resolves.toEqual({
+      state: "present",
+      statusFlags: 2,
+    });
+  });
+
+  it("does not report a late spooler observation for a job that has since been sent again", async () => {
+    let respond: () => void = () => {
+      throw new Error("no query pending");
+    };
+    const windows: WindowsPrinting = {
+      supportsWindowsPrinting: async () => true,
+      printWindowsRaster: async (queue, _bytes, documentName) => ({
+        sent: true,
+        receipt: { queue, jobId: 1, documentName },
+      }),
+      getWindowsPrintJob: () =>
+        new Promise((resolve) => {
+          respond = () => resolve({ state: "present", statusFlags: 0 });
+        }),
+    };
+    const runtime = createPrintRuntime(async () => ({ sent: true }), { windows });
+    await runtime.send("same", USB, BYTES, "windows_driver");
+    const observation = runtime.checkWindowsJob("same");
+    await runtime.send("same", USB, BYTES);
+    respond();
+    await expect(observation).resolves.toEqual({ state: "no_receipt" });
   });
 });
 

@@ -726,16 +726,27 @@ describe("the retention of finished warehouse sessions", () => {
         "(SELECT count(*) FROM wh_outbox) AS records",
     );
 
-  it("waits a full 30 days after the finish, to the millisecond", async () => {
-    const { db, executor } = openLocalDb();
-    expect(WAREHOUSE_RETENTION_MS).toBe(30 * 24 * 3600 * 1000);
-    finished(db, "s1");
-    const due = Date.parse(AT) + WAREHOUSE_RETENTION_MS;
-    expect(await purgeWarehouseSessions(executor, PAIRING, new Date(due - 1))).toBe(0);
-    expect(counts(db)).toEqual([{ sessions: 1, jobs: 1, records: 1 }]);
-    expect(await purgeWarehouseSessions(executor, PAIRING, new Date(due))).toBe(1);
-    expect(counts(db)).toEqual([{ sessions: 0, jobs: 0, records: 0 }]);
-  });
+  it.each(["finished_at", "acked_at"])(
+    "keeps the inclusive 30-day window after %s",
+    async (field) => {
+      const { db, executor } = openLocalDb();
+      expect(WAREHOUSE_RETENTION_MS).toBe(30 * 24 * 3600 * 1000);
+      finished(db, "s1", {
+        finishedAt: field === "finished_at" ? LATER : AT,
+        outcomes: ["accepted", "accepted"],
+      });
+      db.prepare("UPDATE wh_outbox SET acked_at = ? WHERE seq <= ?").run(
+        AT,
+        field === "finished_at" ? 2 : 1,
+      );
+      const due = Date.parse(LATER) + WAREHOUSE_RETENTION_MS;
+      expect(await purgeWarehouseSessions(executor, PAIRING, new Date(due - 1))).toBe(0);
+      expect(await purgeWarehouseSessions(executor, PAIRING, new Date(due))).toBe(0);
+      expect(counts(db)).toEqual([{ sessions: 1, jobs: 1, records: 2 }]);
+      expect(await purgeWarehouseSessions(executor, PAIRING, new Date(due + 1))).toBe(1);
+      expect(counts(db)).toEqual([{ sessions: 0, jobs: 0, records: 0 }]);
+    },
+  );
 
   it("keeps an open session, however old and however accepted", async () => {
     const { db, executor } = openLocalDb();
@@ -815,12 +826,13 @@ describe("the retention of finished warehouse sessions", () => {
   it("deletes a session by its own pairing's key only", async () => {
     const { db, executor } = openLocalDb();
     finished(db, "mine");
+    const cutoff = "2026-10-10T00:00:00.000Z";
     for (const other of [OTHER, FOREIGN]) {
       await expect(
         executor.transaction([
           {
             sql: PURGE_SESSION_SQL,
-            values: [other.hostId, other.deviceId, "mine"],
+            values: [other.hostId, other.deviceId, "mine", cutoff, cutoff],
             expectedChanges: 1,
           },
         ]),
@@ -828,7 +840,11 @@ describe("the retention of finished warehouse sessions", () => {
     }
     expect(counts(db)).toEqual([{ sessions: 1, jobs: 1, records: 1 }]);
     await executor.transaction([
-      { sql: PURGE_SESSION_SQL, values: [HOST_ID, DEVICE_ID, "mine"], expectedChanges: 1 },
+      {
+        sql: PURGE_SESSION_SQL,
+        values: [HOST_ID, DEVICE_ID, "mine", cutoff, cutoff],
+        expectedChanges: 1,
+      },
     ]);
     expect(counts(db)).toEqual([{ sessions: 0, jobs: 1, records: 1 }]);
   });
@@ -869,6 +885,33 @@ describe("the retention of finished warehouse sessions", () => {
     // Next pass: the new record still waits, so the session still stays.
     expect(await purgeWarehouseSessions(executor, PAIRING, now)).toBe(0);
   });
+
+  it.each(["finished_at", "acked_at"])(
+    "rechecks %s inside the purge transaction",
+    async (field) => {
+      const { db, executor } = openLocalDb();
+      finished(db, "racy");
+      const now = new Date(Date.parse(AT) + 31 * 24 * 3600 * 1000);
+      let attempts = 0;
+      const racing: LocalExecutor = {
+        ...executor,
+        transaction(statements) {
+          attempts += 1;
+          const sql =
+            field === "finished_at"
+              ? "UPDATE wh_sessions SET finished_at = ?"
+              : "UPDATE wh_outbox SET acked_at = ?";
+          db.prepare(sql).run(now.toISOString());
+          return executor.transaction(statements);
+        },
+      };
+      expect(await purgeWarehouseSessions(racing, PAIRING, now)).toBe(0);
+      expect(counts(db)).toEqual([{ sessions: 1, jobs: 1, records: 1 }]);
+      // The following pass must exclude the session before even attempting a delete.
+      expect(await purgeWarehouseSessions(racing, PAIRING, now)).toBe(0);
+      expect(attempts).toBe(1);
+    },
+  );
 
   it("passes on a failure that is not a lost race, and goes on to the next session after a lost one", async () => {
     const { db, executor } = openLocalDb();

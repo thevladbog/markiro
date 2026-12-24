@@ -438,6 +438,7 @@ pub fn invoke_handler<R: tauri::Runtime>(
         printer::list_usb_printers,
         printer::driver_commands::supports_windows_printing,
         printer::driver_commands::print_windows_raster,
+        printer::driver_commands::print_windows_raster_binary,
         printer::driver_commands::get_windows_print_job,
         scanner::list_serial_ports,
         scanner::configure_scanners,

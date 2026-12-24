@@ -5,18 +5,21 @@ import { z } from "zod";
 import { isBadgePhc, isPinPhc } from "../lib/credentials.js";
 import { isLotNumber, optionalLotNumber } from "../lib/lot-number.js";
 import { PAIRING_CODE_ALPHABET, PAIRING_CODE_LENGTH } from "./pairing-code.js";
+import {
+  DEFAULT_HOST_PORT,
+  HOST_PRODUCT,
+  MAX_FACT_BATCH,
+  MAX_STATIONS,
+} from "./protocol-constants.generated.js";
 
-/**
- * Mirrors `markiro_proto::PROTOCOL_VERSION` (apps/standalone/proto): 4 since
- * plan РЕЖ part A (the shift modes), 5 since its part B (the duplicate print),
- * 6 since plan ТСД (the handheld on the host: pallet events, the box registry,
- * `handheld-host-v1`), 7 since plan 2b (several devices in one shift), 8
- * since handheld warehouse-pallet disassembly, 9 since marked set assembly,
- * 10 for CHZ production dates and product document fields.
- */
-export const PROTOCOL_VERSION = 10;
-/** Mirrors `markiro_proto::DEFAULT_PORT`. */
-export const DEFAULT_HOST_PORT = 45710;
+export {
+  DEFAULT_HOST_PORT,
+  MAX_FACT_BATCH,
+  MAX_STATIONS,
+  MIN_PROTOCOL_VERSION,
+  PROTOCOL_VERSION,
+} from "./protocol-constants.generated.js";
+
 /** The host on this computer, when the app runs next to the service. */
 export const LOCAL_HOST_ADDRESS = `https://127.0.0.1:${DEFAULT_HOST_PORT}`;
 
@@ -47,7 +50,7 @@ const lotNumberInputSchema = z
 /** Mirrors `markiro_proto::Hello`; rebuilt by the shell, so strict. */
 export const helloSchema = z
   .object({
-    product: z.literal("markiro-host"),
+    product: z.literal(HOST_PRODUCT),
     protocol: z.number().int().positive(),
     minProtocol: z.number().int().positive(),
     hostId: z.uuid(),
@@ -751,8 +754,6 @@ export const employeeRecordSchema = z.object({
 });
 export type EmployeeRecord = z.infer<typeof employeeRecordSchema>;
 
-/** The most devices one shift of a line takes at a time (plan 2b): the host's `0052` CHECK. */
-export const MAX_STATIONS = 16;
 /** A line's limit of devices in one shift, 1–`MAX_STATIONS`. */
 export const maxStationsSchema = z.number().int().min(1).max(MAX_STATIONS);
 
@@ -2752,7 +2753,6 @@ export const FACT_KINDS: readonly FactKind[] = factRecordSchema.options.map(
 );
 
 /** `POST /v1/device/facts` (`markiro_proto::FactBatch`): 1-100 records, in the outbox's order. */
-export const MAX_FACT_BATCH = 100;
 export const factBatchSchema = z
   .object({ records: z.array(factRecordSchema).min(1).max(MAX_FACT_BATCH) })
   .strict();

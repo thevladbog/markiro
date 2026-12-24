@@ -131,6 +131,15 @@ fn invoke(
     command: &str,
     args: Value,
 ) -> Result<Value, Value> {
+    invoke_body(webview, command, args.into(), Default::default())
+}
+
+fn invoke_body(
+    webview: &WebviewWindow<MockRuntime>,
+    command: &str,
+    body: tauri::ipc::InvokeBody,
+    headers: tauri::http::HeaderMap,
+) -> Result<Value, Value> {
     let url = if cfg!(windows) {
         "http://tauri.localhost"
     } else {
@@ -143,8 +152,8 @@ fn invoke(
             callback: tauri::ipc::CallbackFn(0),
             error: tauri::ipc::CallbackFn(1),
             url: url.parse().unwrap(),
-            body: args.into(),
-            headers: Default::default(),
+            body,
+            headers,
             invoke_key: INVOKE_KEY.to_string(),
         },
     )
@@ -2281,6 +2290,89 @@ fn driver_printing_answers_through_the_ipc_shapes() {
     );
 }
 
+#[test]
+fn driver_printing_takes_one_binary_page_and_never_replays_a_json_fallback() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use tauri::http::HeaderMap;
+    use tauri::ipc::InvokeBody;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (_app, webview) = mock_app(DeviceState::load(dir.path().to_path_buf()));
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../packages/domain/test/fixtures/mono-raster-v1.json"
+    ))
+    .unwrap();
+    let bytes = STANDARD
+        .decode(fixture["base64"].as_str().unwrap())
+        .unwrap();
+    let command = "print_windows_raster_binary";
+    let metadata = json!({
+        "queue": "Маркиро: несуществующая очередь",
+        "documentName": "Markiro:7d1c2a8e-3b4f-4c5d-9e6f-0a1b2c3d4e5f"
+    });
+    let headers = |metadata: &Value| {
+        let mut headers = HeaderMap::new();
+        let encoded = STANDARD.encode(serde_json::to_vec(metadata).unwrap());
+        headers.insert("x-markiro-print", encoded.parse().unwrap());
+        headers
+    };
+    let print = |body: Vec<u8>, headers: HeaderMap| {
+        invoke_body(&webview, command, InvokeBody::Raw(body), headers)
+    };
+    let refused =
+        |code: &str| Ok(json!({ "ok": false, "error": { "code": code, "phase": "before_start" } }));
+    let reaches_driver = if cfg!(windows) {
+        "queue_unavailable"
+    } else {
+        "unsupported_platform"
+    };
+    assert_eq!(
+        print(bytes.clone(), headers(&metadata)),
+        refused(reaches_driver)
+    );
+    for (field, value, code) in [
+        ("queue", json!("  "), "queue_unavailable"),
+        ("queue", json!("А\nБ"), "queue_unavailable"),
+        ("queue", json!("Ж".repeat(513)), "queue_unavailable"),
+        ("documentName", json!("other"), "invalid_artifact"),
+        ("paper", json!("a5"), "invalid_artifact"),
+        ("paper", json!("a4"), "invalid_artifact"),
+        ("paper", json!(1), "invalid_artifact"),
+        ("unexpected", json!(true), "invalid_artifact"),
+    ] {
+        let mut bad = metadata.clone();
+        bad[field] = value;
+        assert_eq!(
+            print(bytes.clone(), headers(&bad)),
+            refused(code),
+            "{field}"
+        );
+    }
+    for body in [vec![], vec![0; 64], vec![0; 2 * 1024 * 1024 + 1]] {
+        assert_eq!(print(body, headers(&metadata)), refused("invalid_artifact"));
+    }
+    assert_eq!(
+        print(bytes.clone(), HeaderMap::new()),
+        refused("invalid_artifact")
+    );
+    for bad in ["***".to_owned(), STANDARD.encode([0xff]), "A".repeat(4097)] {
+        let mut malformed = HeaderMap::new();
+        malformed.insert("x-markiro-print", bad.parse().unwrap());
+        assert_eq!(print(bytes.clone(), malformed), refused("invalid_artifact"));
+    }
+    let mut repeated = headers(&metadata);
+    repeated.append("x-markiro-print", "QQ==".parse().unwrap());
+    assert_eq!(print(bytes.clone(), repeated), refused("invalid_artifact"));
+    // Tauri retries a failed custom-protocol response through postMessage
+    // as a JSON array, even if the first request reached the spooler.
+    assert_eq!(
+        invoke_body(&webview, command, json!(bytes).into(), headers(&metadata)),
+        Ok(
+            json!({ "ok": false, "error": { "code": "driver_failure", "phase": "delivery_unknown" } })
+        )
+    );
+}
+
 /// The paper of plan А4 on the same command: absent or `null` is the label's
 /// path; `"a4"` asks for a sheet and a page that is no 300 dpi A4 page is
 /// `invalid_artifact` before any queue opens; any other word is too, and a
@@ -2342,6 +2434,23 @@ fn driver_printing_takes_the_paper_of_a_sheet() {
     } else {
         "unsupported_platform"
     };
+    let mut headers = tauri::http::HeaderMap::new();
+    let metadata =
+        json!({"queue":"Маркиро: несуществующая очередь", "documentName":document, "paper":"a4"});
+    let encoded = base64::engine::general_purpose::STANDARD.encode(metadata.to_string());
+    headers.insert("x-markiro-print", encoded.parse().unwrap());
+    let sheet = base64::engine::general_purpose::STANDARD
+        .decode(a4(true))
+        .unwrap();
+    assert_eq!(
+        invoke_body(
+            &webview,
+            "print_windows_raster_binary",
+            sheet.into(),
+            headers
+        ),
+        refused(reaches_the_queue)
+    );
     // No paper and `null` are the label path.
     assert_eq!(print(&label, None), refused(reaches_the_queue));
     assert_eq!(print(&label, Some(json!(null))), refused(reaches_the_queue));
@@ -2772,6 +2881,15 @@ fn a_frozen_dataset_refuses_new_print_starts_before_payload_or_transport() {
             &webview,
             "print_windows_raster",
             json!({ "queue": "", "payloadBase64": "invalid", "documentName": "", "paper": null })
+        ),
+        Err(json!("not_sent"))
+    );
+    assert_eq!(
+        invoke_body(
+            &webview,
+            "print_windows_raster_binary",
+            vec![0; 64].into(),
+            Default::default()
         ),
         Err(json!("not_sent"))
     );

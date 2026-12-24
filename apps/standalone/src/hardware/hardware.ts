@@ -1,4 +1,5 @@
-import { invoke } from "@tauri-apps/api/core";
+import { MONO_RASTER_MAX_BYTES } from "@markiro/domain";
+import { invoke, type InvokeOptions } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { z } from "zod";
 
@@ -133,7 +134,7 @@ export interface HardwareApi {
   setSystemAwake: (awake: boolean) => Promise<void>;
 }
 
-/** Tauri's IPC is JSON, so a label's bytes cross it base64-encoded. */
+/** The RAW command and the saved jobs use standard base64. */
 export function bytesToBase64(bytes: Uint8Array): string {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
@@ -241,7 +242,7 @@ export function createTauriHardware(
 export const windowsPrintReceiptSchema = z
   .object({
     queue: z.string().min(1),
-    jobId: z.number().int().positive(),
+    jobId: z.number().int().positive().max(0xffffffff),
     documentName: z.string().min(1),
   })
   .strict();
@@ -356,8 +357,11 @@ export function windowsPrintResult(raw: unknown, queue: string, documentName: st
       : { sent: false, code: "driver_unknown" };
   }
   const { error } = outcome;
+  if (error.receipt !== undefined && !sameJob(error.receipt, queue, documentName)) {
+    return { sent: false, code: "driver_unknown" };
+  }
   if (error.phase === "delivery_unknown") {
-    return sameJob(error.receipt, queue, documentName)
+    return error.receipt !== undefined
       ? { sent: false, code: "driver_unknown", receipt: error.receipt }
       : { sent: false, code: "driver_unknown" };
   }
@@ -388,8 +392,17 @@ export function windowsPrintResult(raw: unknown, queue: string, documentName: st
   }
 }
 
+type DriverInvoke = (
+  command: string,
+  args: Record<string, unknown> | Uint8Array,
+  options?: InvokeOptions,
+) => Promise<unknown>;
+
+// Match the shell's markiro_document check, including the canonical hyphens.
+const driverDocument = z.templateLiteral(["Markiro:", z.guid()]);
+
 /** The driver commands of `src-tauri/src/printer/driver_commands.rs`. */
-export function createTauriWindowsPrinting(call: Invoke = invoke): WindowsPrinting {
+export function createTauriWindowsPrinting(call: DriverInvoke = invoke): WindowsPrinting {
   return {
     supportsWindowsPrinting: async () => {
       try {
@@ -399,19 +412,37 @@ export function createTauriWindowsPrinting(call: Invoke = invoke): WindowsPrinti
       }
     },
     printWindowsRaster: async (queue, bytes, documentName, paper) => {
-      let payloadBase64: string;
+      let metadata: string;
       try {
-        payloadBase64 = bytesToBase64(bytes);
+        if (bytes.byteLength === 0 || bytes.byteLength > MONO_RASTER_MAX_BYTES) {
+          return { sent: false, code: "invalid_payload" };
+        }
+        const encoder = new TextEncoder();
+        if (
+          queue.length > 1024 ||
+          !queue.trim() ||
+          /\p{Cc}/u.test(queue) ||
+          encoder.encode(queue).length > 1024
+        ) {
+          return { sent: false, code: "queue_unavailable" };
+        }
+        if (
+          !driverDocument.safeParse(documentName).success ||
+          (paper !== undefined && paper !== "a4")
+        ) {
+          return { sent: false, code: "invalid_payload" };
+        }
+        // HTTP headers must be ASCII. Encode only the small UTF-8 envelope,
+        // never the raster or bytes outside this Uint8Array view.
+        metadata = bytesToBase64(encoder.encode(JSON.stringify({ queue, documentName, paper })));
+        if (metadata.length > 4096) return { sent: false, code: "invalid_payload" };
       } catch {
         // Nothing was asked of the shell, so nothing was sent.
         return { sent: false, code: "invalid_payload" };
       }
       try {
-        const raw = await call("print_windows_raster", {
-          queue,
-          payloadBase64,
-          documentName,
-          ...(paper === undefined ? {} : { paper }),
+        const raw = await call("print_windows_raster_binary", bytes, {
+          headers: { "x-markiro-print": metadata },
         });
         return windowsPrintResult(raw, queue, documentName);
       } catch {

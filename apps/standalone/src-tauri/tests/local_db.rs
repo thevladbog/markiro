@@ -2858,6 +2858,8 @@ const BOX_ONTO_PALLET: &str =
 const SSCC_HELD: &str = "SELECT 1 AS n FROM floor_boxes WHERE sscc = ? UNION ALL \
     SELECT 1 AS n FROM floor_pallets WHERE sscc = ? UNION ALL \
     SELECT 1 AS n FROM pallet_assembly_pallets WHERE sscc = ? LIMIT 1";
+const POOL_SSCC_HELD: &str =
+    "SELECT 1 AS n FROM floor_pool_labels WHERE sscc=? AND state IN ('active','used') LIMIT 1";
 /// The exceptions of a pallet (plan ПЛ-Ц, `src/floor/exceptions/pallet-exceptions.ts` and
 /// `src/floor/pallets/pallets.ts`; `test/floor-schema.test.ts` checks the texts agree): the
 /// closed pallets of a shift with their boxes, a pallet by its key with its boxes, its
@@ -3120,7 +3122,7 @@ async fn the_floors_repeating_reads_search_an_index() {
         .await
         .unwrap();
     // (the read, the index its plan must name)
-    let reads: [(&str, &str); 112] = [
+    let reads: [(&str, &str); 113] = [
         (
             "SELECT id, kind, payload FROM outbox WHERE host_id = ? AND device_id = ? \
              AND acked_at IS NULL ORDER BY seq LIMIT ?",
@@ -3294,6 +3296,7 @@ async fn the_floors_repeating_reads_search_an_index() {
             SSCC_HELD,
             "floor_boxes_sscc (sscc=?)",
         ),
+        (POOL_SSCC_HELD, "floor_pool_held_sscc (sscc=?)"),
         (
             "UPDATE floor_sscc_blocks SET next_serial = next_serial + 1 \
              WHERE block_id = ? AND next_serial = ?",
@@ -4647,7 +4650,7 @@ async fn a_database_that_already_has_0012_takes_a_lower_migration_late() {
 /// The warehouse reprint's reads and writes (plan СКЛ, `src/floor/warehouse/warehouse-store.ts`
 /// and `src/local/warehouse-sender.ts`; `test/floor-schema.test.ts` checks the texts agree)
 /// search an index, never a whole table: jobs and records grow with every label printed again
-/// and stay 30 days after their session finished.
+/// and stay through the restore window after both session finish and acceptance.
 #[tokio::test]
 async fn the_warehouse_reads_search_an_index() {
     let (dir, db) = open().await;
@@ -4721,18 +4724,18 @@ async fn the_warehouse_reads_search_an_index() {
             "SEARCH wh_sessions USING",
         ),
         (
-            "SELECT s.id FROM wh_sessions s WHERE s.host_id = ? AND s.device_id = ? \
-             AND s.finished_at IS NOT NULL AND s.finished_at <= ? AND NOT EXISTS (SELECT 1 \
-             FROM wh_outbox o WHERE o.host_id = s.host_id AND o.device_id = s.device_id \
-             AND o.session_id = s.id AND o.outcome IS NOT 'accepted')"
+            "SELECT id FROM wh_sessions WHERE host_id = ? AND device_id = ? \
+             AND finished_at IS NOT NULL AND finished_at < ? AND NOT EXISTS (SELECT 1 FROM wh_outbox o \
+             WHERE o.host_id = wh_sessions.host_id AND o.device_id = wh_sessions.device_id \
+             AND o.session_id = wh_sessions.id AND (o.outcome IS NOT 'accepted' OR o.acked_at >= ?))"
                 .to_owned(),
             "wh_sessions_finished (host_id=? AND device_id=? AND finished_at",
         ),
         (
             "DELETE FROM wh_sessions WHERE host_id = ? AND device_id = ? AND id = ? \
-             AND finished_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM wh_outbox o \
+             AND finished_at IS NOT NULL AND finished_at < ? AND NOT EXISTS (SELECT 1 FROM wh_outbox o \
              WHERE o.host_id = wh_sessions.host_id AND o.device_id = wh_sessions.device_id \
-             AND o.session_id = wh_sessions.id AND o.outcome IS NOT 'accepted')"
+             AND o.session_id = wh_sessions.id AND (o.outcome IS NOT 'accepted' OR o.acked_at >= ?))"
                 .to_owned(),
             "SEARCH wh_sessions USING",
         ),
@@ -6446,4 +6449,59 @@ async fn migration_0027_keeps_offline_serials_requests_and_closed_pallets() {
             .await
             .is_err()
     );
+}
+
+#[tokio::test]
+async fn migration_0032_indexes_only_held_labels_and_keeps_all_claim_states() {
+    let mut raw = SqliteConnectOptions::new()
+        .in_memory(true)
+        .connect()
+        .await
+        .unwrap();
+    let before = MIGRATOR
+        .iter()
+        .filter(|m| m.version < 32)
+        .cloned()
+        .collect();
+    sqlx::migrate::Migrator {
+        migrations: std::borrow::Cow::Owned(before),
+        ..sqlx::migrate::Migrator::DEFAULT
+    }
+    .run(&mut raw)
+    .await
+    .unwrap();
+    let states = ["assigned", "pending", "active", "used"];
+    for state in states {
+        sqlx::query(
+            "INSERT INTO floor_pool_labels (host_id,device_id,shift_id,kind,sscc,state) \
+             VALUES ('host','device','shift','box',?,?)",
+        )
+        .bind(state)
+        .bind(state)
+        .execute(&mut raw)
+        .await
+        .unwrap();
+    }
+    MIGRATOR.run(&mut raw).await.unwrap();
+    let partial: i64 = sqlx::query_scalar(
+        "SELECT partial FROM pragma_index_list('floor_pool_labels') WHERE name='floor_pool_held_sscc'",
+    )
+    .fetch_one(&mut raw)
+    .await
+    .unwrap();
+    assert_eq!(partial, 1);
+    let rows: Vec<String> =
+        sqlx::query_scalar("SELECT state FROM floor_pool_labels ORDER BY rowid")
+            .fetch_all(&mut raw)
+            .await
+            .unwrap();
+    assert_eq!(rows, states);
+    for state in states {
+        let held: Option<i64> = sqlx::query_scalar(POOL_SSCC_HELD)
+            .bind(state)
+            .fetch_optional(&mut raw)
+            .await
+            .unwrap();
+        assert_eq!(held.is_some(), matches!(state, "active" | "used"));
+    }
 }

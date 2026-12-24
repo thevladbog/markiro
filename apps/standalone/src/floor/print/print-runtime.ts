@@ -23,6 +23,11 @@ import { printerTargetKey, type PrinterMode } from "../setup/workstation-setting
  */
 export const PRINT_SEND_LIMIT_MS = 20_000;
 
+// Diagnostics only, never the source of a job's outcome. Keep a separate
+// window for uncertain deliveries so ordinary traffic cannot displace them.
+const RECEIPTS_PER_OUTCOME = 128;
+type PendingSend = () => Promise<void>;
+
 /**
  * How one send went, as far as this computer knows: `answered` — the shell's
  * answer; `timeout` — the bytes went to the shell and no answer came within
@@ -43,8 +48,8 @@ const realTimer: StartTimer = (ms, fire) => {
 
 /**
  * What «Проверить очередь Windows» learns of a job (plan ДРВ): the spooler's
- * word on its newest driver send, or `no_receipt` — no driver send of this
- * app run named a spooler job for it. Never a printed label.
+ * word on its newest driver send, or `no_receipt` when the runtime has no
+ * recent receipt for it. Never a printed label.
  */
 export type WindowsQueueCheck = WindowsJobObservation | { state: "no_receipt" };
 
@@ -70,7 +75,8 @@ export interface PrintRuntime {
    * refused as `invalid_target`, nothing sent. Never rejects: a
    * failed IPC call is `outcome_unknown` (`printBytes`) or `driver_unknown`.
    * `jobId` (a print job's, `null` for a test label) is in flight from now
-   * until the shell's call really settles — past the limit too.
+   * until a queued send expires or the shell's call really settles — past
+   * the limit too.
    */
   send: (
     jobId: string | null,
@@ -85,8 +91,8 @@ export interface PrintRuntime {
   inFlight: () => string[];
   /**
    * The spooler's word on the job's newest driver send. The receipt is kept
-   * in memory only — one that came after the limit too — and a new send of
-   * the job forgets it; after a restart it is `no_receipt`. Never rejects.
+   * in memory only, among the most recent receipts of its outcome. A new
+   * send, eviction or a restart forgets it. Never rejects.
    */
   checkWindowsJob: (jobId: string) => Promise<WindowsQueueCheck>;
   /** The shell prints through Windows drivers (Windows only); `false` when it cannot say. */
@@ -112,26 +118,56 @@ export function createPrintRuntime(
     windows,
     newDocumentId = () => crypto.randomUUID(),
   } = options;
-  const tails = new Map<string, Promise<void>>();
-  const flying = new Map<string, number>();
-  // The spooler receipt of each job's newest driver send, and which send that is.
+  const queues = new Map<string, Set<PendingSend>>();
+  const flying = new Map<string, { count: number; newest: symbol }>();
   const receipts = new Map<string, WindowsPrintReceipt>();
-  const newest = new Map<string, number>();
-  let sequence = 0;
+  const uncertain = new Map<string, WindowsPrintReceipt>();
 
-  function hold(jobId: string | null): () => void {
+  function hold(jobId: string | null, send: symbol): () => void {
     if (jobId === null) return () => undefined;
-    flying.set(jobId, (flying.get(jobId) ?? 0) + 1);
+    receipts.delete(jobId);
+    uncertain.delete(jobId);
+    const job = flying.get(jobId) ?? { count: 0, newest: send };
+    job.count += 1;
+    job.newest = send;
+    flying.set(jobId, job);
     return () => {
-      const left = (flying.get(jobId) ?? 1) - 1;
-      if (left <= 0) flying.delete(jobId);
-      else flying.set(jobId, left);
+      job.count -= 1;
+      if (job.count === 0) flying.delete(jobId);
     };
   }
 
+  function remember(jobId: string, receipt: WindowsPrintReceipt, inDoubt: boolean): void {
+    const history = inDoubt ? uncertain : receipts;
+    history.set(jobId, receipt);
+    if (history.size > RECEIPTS_PER_OUTCOME) {
+      const oldest = history.keys().next();
+      if (!oldest.done) history.delete(oldest.value);
+    }
+  }
+
+  function latestReceipt(jobId: string): WindowsPrintReceipt | undefined {
+    return uncertain.get(jobId) ?? receipts.get(jobId);
+  }
+
+  // One consumer per address. The set preserves insertion order and lets a
+  // timer unlink a queued page even if the current call never comes back.
+  function queueFor(key: string): Set<PendingSend> {
+    const existing = queues.get(key);
+    if (existing !== undefined) return existing;
+    const queue = new Set<PendingSend>();
+    queues.set(key, queue);
+    void Promise.resolve().then(async () => {
+      for (let next = queue.values().next(); !next.done; next = queue.values().next()) {
+        queue.delete(next.value);
+        await next.value();
+      }
+      queues.delete(key);
+    });
+    return queue;
+  }
+
   async function deliver(
-    jobId: string | null,
-    send: number,
     target: PrintTarget,
     bytes: Uint8Array,
     mode: PrinterMode,
@@ -145,84 +181,68 @@ export function createPrintRuntime(
     if (windows === undefined) return { sent: false, code: "unsupported" };
     const documentName = `Markiro:${newDocumentId()}`;
     // The paper reaches the shell only when it is asked for: a label's call is as it was before plan А4.
-    const result =
-      paper === "a4"
-        ? await windows.printWindowsRaster(target.printer, bytes, documentName, "a4")
-        : await windows.printWindowsRaster(target.printer, bytes, documentName);
-    if (jobId !== null && result.receipt !== undefined && newest.get(jobId) === send) {
-      receipts.set(jobId, result.receipt);
-    }
-    return result;
+    return paper === "a4"
+      ? windows.printWindowsRaster(target.printer, bytes, documentName, "a4")
+      : windows.printWindowsRaster(target.printer, bytes, documentName);
   }
 
   return {
     send: (jobId, target, bytes, mode = "raw", paper) => {
-      const key = printerTargetKey(target);
-      const release = hold(jobId);
-      sequence += 1;
-      const send = sequence;
-      if (jobId !== null) {
-        newest.set(jobId, send);
-        receipts.delete(jobId);
-      }
-      let started = false;
-      let expired = false;
-      const previous = tails.get(key) ?? Promise.resolve();
-      // The call starts after every earlier send to this address has really
-      // settled, never merely timed out: two writes to one printer at once
-      // could interleave two labels.
-      const call = previous.then(async (): Promise<PrintResult | null> => {
-        if (expired) return null;
-        started = true;
-        return deliver(jobId, send, target, bytes, mode, paper);
-      });
-      const settled = call.then(
-        () => undefined,
-        () => undefined,
-      );
-      tails.set(key, settled);
-      void settled.then(() => {
-        release();
-        if (tails.get(key) === settled) tails.delete(key);
-      });
-      const answered = call.then(
-        (result): SendOutcome =>
-          result === null ? { kind: "busy" } : { kind: "answered", result },
-        (): SendOutcome => ({
-          kind: "answered",
-          result: {
-            sent: false,
-            code: mode === "windows_driver" ? "driver_unknown" : "outcome_unknown",
-          },
-        }),
-      );
+      const queue = queueFor(printerTargetKey(target));
+      const send = Symbol();
+      const release = hold(jobId, send);
       return new Promise<SendOutcome>((resolve) => {
-        let done = false;
+        let timedOut = false;
+        const start = async (): Promise<void> => {
+          let result: PrintResult;
+          try {
+            result = await deliver(target, bytes, mode, paper);
+          } catch {
+            result = {
+              sent: false,
+              code: mode === "windows_driver" ? "driver_unknown" : "outcome_unknown",
+            };
+          }
+          if (
+            jobId !== null &&
+            mode === "windows_driver" &&
+            result.receipt !== undefined &&
+            flying.get(jobId)?.newest === send
+          ) {
+            remember(jobId, result.receipt, timedOut || !result.sent);
+          }
+          release();
+          if (!timedOut) {
+            stop();
+            resolve({ kind: "answered", result });
+          }
+        };
+        queue.add(start);
         const stop = startTimer(limitMs, () => {
-          if (done) return;
-          done = true;
-          // Not yet given to the shell: it never will be.
-          if (!started) expired = true;
-          resolve(started ? { kind: "timeout" } : { kind: "busy" });
-        });
-        void answered.then((outcome) => {
-          if (done) return;
-          done = true;
-          stop();
-          resolve(outcome);
+          if (queue.delete(start)) {
+            release();
+            resolve({ kind: "busy" });
+          } else {
+            // The shell already holds the bytes. Keep the address occupied
+            // until the call settles, regardless of this caller's deadline.
+            timedOut = true;
+            resolve({ kind: "timeout" });
+          }
         });
       });
     },
     isInFlight: (jobId) => flying.has(jobId),
     inFlight: () => [...flying.keys()],
     checkWindowsJob: async (jobId) => {
-      const receipt = receipts.get(jobId);
+      const receipt = latestReceipt(jobId);
       if (receipt === undefined || windows === undefined) return { state: "no_receipt" };
+      let observation: WindowsJobObservation;
       try {
-        return await windows.getWindowsPrintJob(receipt);
+        observation = await windows.getWindowsPrintJob(receipt);
       } catch {
-        return { state: "unavailable" };
+        observation = { state: "unavailable" };
       }
+      return latestReceipt(jobId) === receipt ? observation : { state: "no_receipt" };
     },
     supportsWindowsDriver: async () => {
       if (windows === undefined) return false;

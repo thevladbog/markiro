@@ -438,7 +438,25 @@ async fn a_restore_puts_the_copy_back_and_lifts_every_counter_above_both_databas
 
 #[tokio::test]
 async fn the_commits_a_crashed_host_left_in_its_wal_count_too() {
-    let admin = admin().await;
+    // Migrations alone can cross SQLite's automatic checkpoint threshold.
+    // Pin the crash fixture to the case where even the schema is in the WAL.
+    let dir = tempfile::tempdir().unwrap();
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(4)
+        .connect_with(
+            markiro_host::db::options(&dir.path().join("host.db"))
+                .create_if_missing(true)
+                .pragma("wal_autocheckpoint", "0"),
+        )
+        .await
+        .unwrap();
+    markiro_host::db::MIGRATOR.run(&pool).await.unwrap();
+    let admin = support::app::admin_of(TestApp::with_database(
+        dir,
+        pool,
+        &uuid::Uuid::new_v4().to_string(),
+    ))
+    .await;
     let (copy_path, _) = copy(&admin.app).await;
     ask_block(&admin, "3c2b1a09-8f7e-4d6c-9b5a-4f3e2d1c0b9a").await;
     // The files as a host that lost its power leaves them: the block is in
