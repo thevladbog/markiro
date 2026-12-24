@@ -369,6 +369,12 @@ async fn a_box_closed_after_the_copy_replays_once_and_the_roll_number_only_incre
             .await
             .unwrap();
     assert_eq!(closed, vec![(box_id(1), id.to_owned())]);
+    let endpoint = format!("/v1/office/sscc/pools/{}", r["id"].as_str().unwrap());
+    let (status, restored) = a.call("GET", &endpoint, None).await;
+    assert!(status.is_success());
+    assert_eq!(restored["items"][0]["sscc"], grant["sscc"]);
+    assert_eq!(restored["items"][0]["status"], "used");
+    assert_eq!(restored["used"], 1);
     let next = issue(&a, None).await;
     assert_ne!(second["number"], next["number"]);
     assert_ne!(second["items"][0]["sscc"], next["items"][0]["sscc"]);

@@ -62,6 +62,18 @@ describe("backup shapes (proto/fixtures)", () => {
   it("read the known blocks a station sends and the host's answer", () => {
     const request = knownBlocksRequestSchema.parse(fixture("known-blocks-request.json"));
     expect(request.blocks[0]?.toSerial).toBe(5499);
+    expect(request.blocks[0]?.pool).toBeUndefined();
+    const bound = fixture("known-blocks-request-pool.json");
+    const parsed = knownBlocksRequestSchema.parse(bound);
+    expect(parsed).toStrictEqual(bound);
+    expect(parsed.blocks.map((block) => block.pool)).toEqual([
+      {
+        kind: "box",
+        sscc: "046006820000015000",
+        shiftId: "6e55c3b0-a47e-48f1-a976-3afa2e4fee77",
+      },
+      { kind: "pallet", sscc: "146006820000000409", shiftId: null },
+    ]);
     const withNext = fixture("known-blocks-request.json") as { blocks: Record<string, unknown>[] };
     withNext.blocks[0] = { ...withNext.blocks[0], nextSerial: 3600 };
     expect(knownBlocksRequestSchema.safeParse(withNext).success).toBe(false);
