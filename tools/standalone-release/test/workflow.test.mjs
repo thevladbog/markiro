@@ -25,7 +25,9 @@ test("the Windows job builds, smoke-tests and keeps the installer, in that order
     "pnpm turbo build --filter '@markiro/standalone...'",
     "cargo build --release --locked --manifest-path apps/standalone/Cargo.toml -p markiro-host",
     "apps/standalone/src-tauri/binaries/markiro-host-x86_64-pc-windows-msvc.exe",
-    "tauri build --config src-tauri/tauri.installer.conf.json --bundles nsis",
+    "tauri build --config src-tauri/tauri.installer.conf.json --config src-tauri/tauri.offline.conf.json --bundles nsis",
+    "Move-Item -LiteralPath",
+    "tauri bundle --config src-tauri/tauri.installer.conf.json --bundles nsis",
     "./tools/standalone-release/smoke.ps1 -BundleDir apps/standalone/target/release/bundle/nsis",
     "node tools/standalone-release/prepare.mjs",
     "actions/upload-artifact@",
@@ -164,6 +166,29 @@ test("the installer is kept for thirty days, as prepare.mjs wrote it and nothing
   assert.doesNotMatch(prepare.run, /ProgramData|Markiro\\Host/u);
 });
 
+test("only the first installation uses the separate offline bundle", () => {
+  const bundle = stepRunning("tauri bundle --config");
+  assert.doesNotMatch(bundle.run, /offline/u);
+  const pack = stepRunning("Move-Item -LiteralPath");
+  assert.match(pack.run, /standalone-offline/u);
+  assert.match(pack.run, /Get-FileHash .* -Algorithm SHA256/u);
+  assert.match(pack.run, /SHA256SUMS/u);
+  assert.match(
+    stepRunning("smoke.ps1").run,
+    /-OfflineDir "\$env:RUNNER_TEMP\/standalone-offline"/u,
+  );
+  const offline = job.steps.find(
+    (step) => step.with?.name === "standalone-offline-${{ github.sha }}",
+  );
+  assert.match(offline.uses, /^actions\/upload-artifact@/u);
+  assert.equal(offline.with.path, "${{ runner.temp }}/standalone-offline");
+  assert.equal(offline.with["if-no-files-found"], "error");
+  assert.match(
+    smoke,
+    /\$installer = \$offline\[0\]\.FullName[\s\S]+\/ROLE=host[\s\S]+\$installer = \$found\[0\]\.FullName[\s\S]+\/P', '\/UPDATE/u,
+  );
+});
+
 test("the release evidence names the pull request's head, given through env and never inline", () => {
   // On `pull_request` GITHUB_SHA is the synthetic merge commit, which is on
   // no branch; the head is the commit that was reviewed.
@@ -270,7 +295,10 @@ test("smoke.ps1 is balanced and written defensively", () => {
   assert.deepEqual(stack, []);
   assert.match(smoke, /^\$ErrorActionPreference = 'Stop'$/mu);
   assert.match(smoke, /^Set-StrictMode -Version Latest$/mu);
-  assert.match(smoke, /^param\(\[Parameter\(Mandatory\)\]\[string\]\$BundleDir\)$/mu);
+  assert.match(
+    smoke,
+    /^param\(\[Parameter\(Mandatory\)\]\[string\]\$BundleDir, \[string\]\$OfflineDir\)$/mu,
+  );
   // No string is ever evaluated as code, and nothing is downloaded or run
   // from outside the bundle the job built.
   assert.doesNotMatch(

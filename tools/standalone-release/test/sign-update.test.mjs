@@ -527,6 +527,9 @@ test("importing the module runs nothing, and CI never signs", async () => {
 test("the manifest's own check refuses each field that is not the spec's", () => {
   const good = buildManifest(DRAFT, OPTIONS);
   assert.deepEqual(checkManifest(good), good);
+  const limit = structuredClone(good);
+  limit.installer.sizeBytes = 256 * 1024 * 1024;
+  assert.deepEqual(checkManifest(limit), limit);
   for (const [what, change] of Object.entries({
     "v 2": (m) => (m.v = 2),
     "another product": (m) => (m.product = "station"),
@@ -538,6 +541,7 @@ test("the manifest's own check refuses each field that is not the spec's", () =>
     "another installer name": (m) => (m.installer.name = "setup.exe"),
     "an upper-case hash": (m) => (m.installer.sha256 = "C".repeat(64)),
     "an empty installer": (m) => (m.installer.sizeBytes = 0),
+    "past the host limit": (m) => (m.installer.sizeBytes = 256 * 1024 * 1024 + 1),
     "a fractional size": (m) => (m.installer.sizeBytes = 1.5),
     "a protocol as text": (m) => (m.protocol = "4"),
     "a protocol past u32": (m) => {

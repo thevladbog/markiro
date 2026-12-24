@@ -18,7 +18,7 @@
   as well, because the runner's Windows is English, and the failure policy is
   also read from the service's registry values.
 #>
-param([Parameter(Mandatory)][string]$BundleDir)
+param([Parameter(Mandatory)][string]$BundleDir, [string]$OfflineDir)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
@@ -27,6 +27,12 @@ Set-StrictMode -Version Latest
 $found = @(Get-ChildItem -Path $BundleDir -Filter '*-setup.exe')
 if ($found.Count -ne 1) { throw "expected one installer in $BundleDir, found $($found.Count)" }
 $installer = $found[0].FullName
+if ($OfflineDir) {
+  $offline = @(Get-ChildItem -LiteralPath $OfflineDir -Filter '*-offline-setup.exe')
+  if ($offline.Count -ne 1) { throw 'Expected one offline installer' }
+  if ($offline[0].Length -le $found[0].Length) { throw 'Expected a separate, larger WebView2 bundle' }
+  $installer = $offline[0].FullName
+}
 $installDir = Join-Path $env:ProgramFiles 'Markiro Standalone'
 $markiroDir = Join-Path $env:ProgramData 'Markiro'
 $dataDir = Join-Path $markiroDir 'Host'
@@ -170,6 +176,8 @@ Stop-Process -Id $before -Force
 WaitFor { (ServiceState) -eq $Running -and (Service).ProcessId -ne $before } 45 'the service runs again in a new process'
 WaitFor { HostAnswers } 60 'the host answers again'
 
+# Reinstall and update using only the file destined for the update catalog.
+$installer = $found[0].FullName
 Step 'a reinstall keeps the role and the host'
 $hostJson = Get-Content -Raw (Join-Path $dataDir 'host.json')
 $fingerprint = & $hostExe print-fingerprint --data-dir $dataDir | Select-Object -First 1

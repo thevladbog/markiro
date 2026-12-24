@@ -199,7 +199,13 @@ test("downloads the exact immutable CI archive and rejects extra paths and archi
     ],
     [
       `actions/runs/${proof.runId}/artifacts?per_page=100`,
-      { total_count: 1, artifacts: [proof.artifact] },
+      {
+        total_count: 2,
+        artifacts: [
+          { ...proof.artifact, id: 999, name: `standalone-offline-${sourceSha}` },
+          proof.artifact,
+        ],
+      },
     ],
     [`actions/artifacts/${proof.artifactId}`, proof.artifact],
   ]);

@@ -13,7 +13,7 @@
 //     --source-repository <owner/repo> --source-sha <40 hex> --authenticode <status>
 
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -34,6 +34,8 @@ export const CHECKSUM_FILE = "SHA256SUMS";
 export const NOTES_DRAFT_FILE = "notes.draft.txt";
 /** The product an update manifest names (`markiro_proto::update::PRODUCT`). */
 export const UPDATE_PRODUCT = "markiro-standalone";
+/** Already installed hosts and stations enforce this limit on updates. */
+export const MAX_INSTALLER_BYTES = 256 * 1024 * 1024;
 /** The installer's roles (`src-tauri/windows/installer-hooks.nsh`). */
 export const ROLES = Object.freeze(["host", "station", "office"]);
 /** `Get-AuthenticodeSignature`'s status for a signed and for an unsigned file. */
@@ -119,6 +121,16 @@ function sha256(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
+async function readUpdateInstaller(path) {
+  const { size } = await stat(path);
+  if (size === 0 || size > MAX_INSTALLER_BYTES) {
+    throw new Error(`update installer size must be 1–${MAX_INSTALLER_BYTES} bytes, got ${size}`);
+  }
+  const bytes = await readFile(path);
+  if (bytes.length !== size) throw new Error("update installer size changed while reading");
+  return bytes;
+}
+
 function validateSource(repository, sha) {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository ?? "")) {
     throw new Error("source repository is invalid");
@@ -158,11 +170,14 @@ export async function prepareStandaloneRelease({
   if (installers.length !== 1) {
     throw new Error(`expected exactly one NSIS installer in ${bundleDir}`);
   }
+  if (installers[0].endsWith("-offline-setup.exe")) {
+    throw new Error("the offline installer is only for first installs");
+  }
   await mkdir(outputDir, { recursive: true });
   if ((await readdir(outputDir)).length !== 0) {
     throw new Error(`prepared release directory is not empty: ${outputDir}`);
   }
-  const bytes = await readFile(join(bundleDir, installers[0]));
+  const bytes = await readUpdateInstaller(join(bundleDir, installers[0]));
   await writeFile(join(outputDir, name), bytes);
   const hash = sha256(bytes);
   const evidence = {
@@ -210,7 +225,10 @@ export async function verifyPreparedStandaloneRelease({ directory, version }) {
   }
   const bytes = Object.fromEntries(
     await Promise.all(
-      entries.map(async (entry) => [entry, await readFile(join(directory, entry))]),
+      entries.map(async (entry) => {
+        const path = join(directory, entry);
+        return [entry, entry === name ? await readUpdateInstaller(path) : await readFile(path)];
+      }),
     ),
   );
   const evidence = JSON.parse(bytes[EVIDENCE_FILE].toString("utf8"));

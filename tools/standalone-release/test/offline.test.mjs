@@ -94,10 +94,14 @@ test("no updater and no HTTP plugin in the shell, the host or the webview", asyn
 test("a per-machine installation can supply WebView2 without network access", async () => {
   const base = JSON.parse(await text("apps/standalone/src-tauri/tauri.conf.json"));
   const installer = JSON.parse(await text("apps/standalone/src-tauri/tauri.installer.conf.json"));
+  const offline = JSON.parse(await text("apps/standalone/src-tauri/tauri.offline.conf.json"));
   const windows = { ...base.bundle.windows, ...installer.bundle.windows };
   assert.equal(windows.nsis.installMode, "perMachine");
-  assert.equal(windows.webviewInstallMode?.type ?? "downloadBootstrapper", "offlineInstaller");
-  assert.equal(windows.webviewInstallMode?.silent ?? true, true);
+  assert.equal(windows.webviewInstallMode?.type ?? "downloadBootstrapper", "downloadBootstrapper");
+  // Only runtime delivery may differ. Roles, downgrade policy and the host stay identical.
+  assert.deepEqual(offline, {
+    bundle: { windows: { webviewInstallMode: { type: "offlineInstaller", silent: true } } },
+  });
 });
 
 test("the guide for IT documents the opt-in outbound paths", async () => {
