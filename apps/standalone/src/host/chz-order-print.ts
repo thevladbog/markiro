@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import type { RawLabel } from "../hardware/hardware.js";
 import { savedFolderSchema } from "../office/exports/office-files.js";
 import { chzCommand } from "./chz-aggregation.js";
 
@@ -93,6 +94,7 @@ export const printEventSchema = z.discriminatedUnion("kind", [
 
 interface NativePrintRequest extends Omit<ConfirmPrint, "quantity"> {
   queue: string | null;
+  raw?: RawLabel;
   template: PrintTemplate;
   expectedConfirmedCount: number | null;
   pages: string[];

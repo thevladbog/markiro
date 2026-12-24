@@ -60,6 +60,41 @@ function validatePixels(page: MonoRaster): void {
     }
   }
 }
+/** Turn ink and quiet zones together, in printer dots, without resampling the barcode. */
+export function rotateMonoRasterClockwise(page: MonoRaster): MonoRaster {
+  validatePixels(page);
+  const { widthDots, heightDots, requiredBounds: b } = page;
+  const stride = Math.ceil(heightDots / 8);
+  const pixels = new Uint8Array(stride * widthDots);
+  for (let y = b.top; y < b.bottom; y++) {
+    const column = heightDots - 1 - y;
+    const mask = 0x80 >> (column % 8);
+    const offset = Math.floor(column / 8);
+    for (let x = b.left; x < b.right; x++) {
+      const source = page.pixels[y * page.stride + Math.floor(x / 8)] ?? 0;
+      if (source & (0x80 >> (x % 8))) {
+        const index = x * stride + offset;
+        pixels[index] = (pixels[index] ?? 0) | mask;
+      }
+    }
+  }
+  return {
+    ...page,
+    widthMm: page.heightMm,
+    heightMm: page.widthMm,
+    widthDots: heightDots,
+    heightDots: widthDots,
+    stride,
+    requiredBounds: {
+      left: heightDots - b.bottom,
+      top: b.left,
+      right: heightDots - b.top,
+      bottom: b.right,
+    },
+    pixels,
+  };
+}
+
 /** The entire header, including required quiet zones, is part of the saved digest. */
 export function encodeMonoRaster(page: MonoRaster): Uint8Array {
   validatePixels(page);

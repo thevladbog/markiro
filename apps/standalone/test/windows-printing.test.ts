@@ -134,6 +134,17 @@ describe("windowsPrintResult", () => {
 });
 
 describe("createTauriWindowsPrinting", () => {
+  it("never mixes direct label commands with an A4 sheet", async () => {
+    const call = vi.fn();
+    const windows = createTauriWindowsPrinting(call);
+    await expect(
+      windows.printWindowsRaster(QUEUE, new Uint8Array([65]), DOCUMENT, "a4", {
+        language: "zpl",
+        outputMode: "peel",
+      }),
+    ).resolves.toEqual({ sent: false, code: "invalid_payload" });
+    expect(call).not.toHaveBeenCalled();
+  });
   it("asks the shell's driver commands by name with a binary page and UTF-8 metadata", async () => {
     const queue = "Цех № 1 • 乙";
     const receipt = { ...RECEIPT, queue };

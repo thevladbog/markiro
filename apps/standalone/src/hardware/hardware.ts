@@ -1,4 +1,4 @@
-import { MONO_RASTER_MAX_BYTES } from "@markiro/domain";
+import { MONO_RASTER_MAX_BYTES, PRINTER_OUTPUT_MODES } from "@markiro/domain";
 import { invoke, type InvokeOptions } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { z } from "zod";
@@ -307,20 +307,27 @@ export type DriverFailedCode = (typeof DRIVER_FAILED_CODES)[number];
 /** Every code a send can end with: the RAW codes, the driver's, and its unknown outcome. */
 export type PrintResultCode = PrintFailureCode | DriverFailedCode | "driver_unknown";
 
-/** The shell's driver printing (plan ДРВ); kept apart from `HardwareApi`, whose fakes stay as they are. */
+/** The office may request direct label delivery, never supply arbitrary printer commands. */
+export const rawLabelSchema = z.strictObject({
+  language: z.enum(["zpl", "tspl"]),
+  outputMode: z.enum(PRINTER_OUTPUT_MODES),
+});
+export type RawLabel = z.infer<typeof rawLabelSchema>;
+
 export interface WindowsPrinting {
   /** `true` exactly on Windows; `false` when the shell cannot be asked. */
   supportsWindowsPrinting: () => Promise<boolean>;
   /**
    * One `mono-raster-v1` page to the queue, as the document `documentName`; never throws.
-   * `paper: "a4"` asks the driver for an A4 sheet (plan А4: the page must be a 300 dpi A4
-   * page); absent, the page is a label printed at its own size.
+   * "a4" asks the driver for a 300 dpi sheet. Labels use the driver unless a direct
+   * language and output mode were explicitly selected for this queue.
    */
   printWindowsRaster: (
     queue: string,
     bytes: Uint8Array,
     documentName: string,
     paper?: "a4",
+    raw?: RawLabel,
   ) => Promise<PrintResult>;
   /** The spooler's word on the job; never throws (`unavailable`). */
   getWindowsPrintJob: (receipt: WindowsPrintReceipt) => Promise<WindowsJobObservation>;
@@ -411,7 +418,7 @@ export function createTauriWindowsPrinting(call: DriverInvoke = invoke): Windows
         return false;
       }
     },
-    printWindowsRaster: async (queue, bytes, documentName, paper) => {
+    printWindowsRaster: async (queue, bytes, documentName, paper, raw) => {
       let metadata: string;
       try {
         if (bytes.byteLength === 0 || bytes.byteLength > MONO_RASTER_MAX_BYTES) {
@@ -428,23 +435,26 @@ export function createTauriWindowsPrinting(call: DriverInvoke = invoke): Windows
         }
         if (
           !driverDocument.safeParse(documentName).success ||
-          (paper !== undefined && paper !== "a4")
+          (paper !== undefined && paper !== "a4") ||
+          (raw !== undefined && (paper !== undefined || !rawLabelSchema.safeParse(raw).success))
         ) {
           return { sent: false, code: "invalid_payload" };
         }
         // HTTP headers must be ASCII. Encode only the small UTF-8 envelope,
         // never the raster or bytes outside this Uint8Array view.
-        metadata = bytesToBase64(encoder.encode(JSON.stringify({ queue, documentName, paper })));
+        metadata = bytesToBase64(
+          encoder.encode(JSON.stringify({ queue, documentName, paper, raw })),
+        );
         if (metadata.length > 4096) return { sent: false, code: "invalid_payload" };
       } catch {
         // Nothing was asked of the shell, so nothing was sent.
         return { sent: false, code: "invalid_payload" };
       }
       try {
-        const raw = await call("print_windows_raster_binary", bytes, {
+        const reply = await call("print_windows_raster_binary", bytes, {
           headers: { "x-markiro-print": metadata },
         });
-        return windowsPrintResult(raw, queue, documentName);
+        return windowsPrintResult(reply, queue, documentName);
       } catch {
         // The call may have reached the shell: a label may come out.
         return { sent: false, code: "driver_unknown" };

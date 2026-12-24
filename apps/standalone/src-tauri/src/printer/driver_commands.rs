@@ -93,6 +93,7 @@ struct PrintMetadata {
     queue: String,
     document_name: String,
     paper: Option<String>,
+    raw: Option<driver::RawLabel>,
 }
 
 fn metadata(request: &Request<'_>) -> Option<PrintMetadata> {
@@ -126,6 +127,23 @@ pub async fn print_windows_raster_binary(
     // Request borrows the IPC buffer. Copy only a bounded view for the
     // blocking worker, which can outlive the command's own timeout.
     let bytes = bytes.clone();
+    if let Some(output) = meta.raw {
+        if meta.paper.is_some() {
+            return Ok(refused("invalid_artifact"));
+        }
+        let start_before = std::time::Instant::now() + DRIVER_WAIT;
+        return Ok(print_within(DRIVER_WAIT, move || {
+            driver::print_label_batch(
+                &meta.queue,
+                &meta.document_name,
+                &[bytes],
+                Some(output),
+                start_before,
+                || dataset.print_start().ok_or("driver_failure"),
+            )
+        })
+        .await);
+    }
     Ok(print_on_dataset(dataset, move || {
         driver::print_binary(meta.queue, bytes, meta.document_name, meta.paper)
     })
@@ -169,6 +187,25 @@ pub async fn get_windows_print_job(receipt: Receipt) -> Observation {
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
+
+    #[test]
+    fn office_label_metadata_allows_only_a_language_and_output_mode() {
+        let parse = |raw| {
+            serde_json::from_value::<super::PrintMetadata>(serde_json::json!({
+                "queue":"Office", "documentName":"Markiro:7d1c2a8e-3b4f-4c5d-9e6f-0a1b2c3d4e5f",
+                "raw":raw
+            }))
+        };
+        assert!(parse(serde_json::json!({"language":"tspl","outputMode":"cutter"})).is_ok());
+        for raw in [
+            serde_json::json!({"language":"tspl"}),
+            serde_json::json!({"language":"epl","outputMode":"normal"}),
+            serde_json::json!({"language":"zpl","outputMode":"bad"}),
+            serde_json::json!({"language":"zpl","outputMode":"normal","commands":"^XZ"}),
+        ] {
+            assert!(parse(raw).is_err());
+        }
+    }
 
     #[test]
     fn a_stalled_driver_releases_the_caller_without_claiming_the_worker_stopped() {

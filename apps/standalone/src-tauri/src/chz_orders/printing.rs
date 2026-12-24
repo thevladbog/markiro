@@ -26,6 +26,7 @@ pub(crate) struct PrintRequest {
     first: u32,
     template: String,
     queue: Option<String>,
+    raw: Option<driver::RawLabel>,
     expected_confirmed_count: Option<u32>,
     pages: Vec<String>,
 }
@@ -146,6 +147,7 @@ pub(crate) async fn chz_order_print<R: tauri::Runtime>(
         _ => return Err("chz_print_artifact".into()),
     };
     if input.id.is_nil()
+        || (input.raw.is_some() && input.queue.is_none())
         || !(1..=LIMIT).contains(&quantity)
         || input.first == 0
         || input.pages.iter().map(String::len).sum::<usize>() > BASE64_LIMIT
@@ -206,8 +208,8 @@ pub(crate) async fn chz_order_print<R: tauri::Runtime>(
             let name = format!("Markiro:{}", input.id);
             let dataset = state.dataset();
             let mut printing = tauri::async_runtime::spawn_blocking(move || {
-                driver::print_label_batch(&queue, &name, &bytes, start_before, || {
-                    dataset.print_start()
+                driver::print_label_batch(&queue, &name, &bytes, input.raw, start_before, || {
+                    dataset.print_start().ok_or("chz_print_pending")
                 })
             });
             match tokio::time::timeout(std::time::Duration::from_secs(45), &mut printing).await {
@@ -376,6 +378,19 @@ fn to_pdf(bytes: &[Vec<u8>]) -> Result<Vec<u8>, ()> {
 mod tests {
     use super::*;
     use crate::printer::sheet::blank_page_bytes;
+
+    #[test]
+    fn office_label_options_apply_to_a_whole_job_without_replacing_the_rasters() {
+        let mut job = serde_json::json!({
+            "id": Uuid::new_v4(), "epoch": "-/-", "first": 1, "template": "square20_v1",
+            "queue": "Office queue", "pages": ["one","two"], "expectedConfirmedCount": 0,
+            "raw": { "language":"zpl","outputMode":"peel" }
+        });
+        let accepted = serde_json::from_value::<PrintRequest>(job.clone()).unwrap();
+        assert_eq!(accepted.pages, ["one", "two"]);
+        job["raw"]["outputMode"] = "other".into();
+        assert!(serde_json::from_value::<PrintRequest>(job).is_err());
+    }
 
     #[test]
     fn printer_request_records_how_many_reprints_the_operator_saw() {

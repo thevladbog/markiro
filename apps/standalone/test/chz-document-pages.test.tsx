@@ -17,6 +17,7 @@ import { createOfficeQueryClient, officeKeys } from "../src/office/office-query.
 import { OfficeSessionProvider } from "../src/office/office-session.js";
 import { fakeHostApi, fakeOfficeSession } from "./support/office.js";
 import { WITHOUT_CHZ } from "./support/license.js";
+import { chooseText } from "./support/select.js";
 
 const id = "77777777-7777-4777-8777-777777777777";
 const productId = "22222222-2222-4222-8222-222222222222";
@@ -875,14 +876,70 @@ it("requires verified print history and refreshes the warning if another office 
     expect(send).toHaveProperty("disabled", true);
     fireEvent.click(await screen.findByRole("button", { name: "Повторить" }));
     await waitFor(() => expect(send).toHaveProperty("disabled", false));
+    chooseText("Выдача этикетки", "С отрезчиком");
+    expect(send).toHaveProperty("disabled", true);
+    chooseText("Язык принтера", "TSPL");
+    expect(send).toHaveProperty("disabled", false);
     fireEvent.click(send);
     await screen.findByText(/Кодов с подтверждённой печатью в диапазоне: 1/u);
     expect(api.outputChzOrderPrint).toHaveBeenCalledExactlyOnceWith(
       expect.any(String),
       id,
-      expect.objectContaining({ expectedConfirmedCount: 0 }),
+      expect.objectContaining({
+        expectedConfirmedCount: 0,
+        raw: { language: "tspl", outputMode: "cutter" },
+      }),
     );
   } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps a queue's direct label preference out of PDF exports", async () => {
+  const key = "markiro.office.labelOutput.v1:Office queue";
+  localStorage.setItem(key, JSON.stringify({ language: "zpl", outputMode: "peel" }));
+  const invoke = vi.fn(async (command: string) => {
+    if (command === "supports_windows_printing") return true;
+    if (command === "list_usb_printers") return [{ name: "Office queue", port: "USB002" }];
+    if (command === "chz_order_printer_dpi") return 203;
+    return null;
+  });
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+  try {
+    const cis = "0104600682000013215ABC12";
+    const api = fakeHostApi({
+      getChzOrderPrintCodes: vi.fn(async () => [{ cis, raw: cis + "\u001d93VXQI" }]),
+      outputChzOrderPrint: vi.fn(async () => ({
+        state: "saved" as const,
+        savedFolder: null,
+        error: null,
+      })),
+    });
+    render(
+      <QueryClientProvider client={createOfficeQueryClient()}>
+        <OfficeSessionProvider value={fakeOfficeSession({ api })}>
+          <ChzOrderPrintForm
+            order={receivedOrder}
+            preset={{ first: 1, quantity: 1, template: "square20_v1", queue: "Office queue" }}
+            onClose={vi.fn()}
+            onResult={vi.fn()}
+          />
+        </OfficeSessionProvider>
+      </QueryClientProvider>,
+    );
+    expect((await screen.findByRole("combobox", { name: "Язык принтера" })).textContent).toContain(
+      "ZPL",
+    );
+    fireEvent.click(screen.getByRole("tab", { name: "В PDF" }));
+    expect(screen.queryByRole("combobox", { name: "Выдача этикетки" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Сохранить PDF" }));
+    await waitFor(() => expect(api.outputChzOrderPrint).toHaveBeenCalledOnce());
+    const input = vi.mocked(api.outputChzOrderPrint).mock.calls[0]?.[2];
+    expect(input).toMatchObject({ queue: null, expectedConfirmedCount: null });
+    expect(input).not.toHaveProperty("raw");
+    expect(localStorage.getItem(key)).toBeTruthy();
+  } finally {
+    localStorage.removeItem(key);
     vi.unstubAllGlobals();
   }
 });
