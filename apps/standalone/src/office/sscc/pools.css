@@ -70,7 +70,13 @@
   }
 }
 .pool-templates {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 248px), 1fr));
+  gap: var(--sp-4);
   align-items: start;
+}
+.pool-template {
+  /* Let long select values shrink inside their own preview column. */
+  grid-template-columns: minmax(0, 1fr);
 }
 .pool-template,
 .pool-preview-context {
@@ -80,8 +86,9 @@
 }
 .pool-print-preview {
   display: block;
-  max-width: min(100%, 290px);
-  max-height: 220px;
+  max-width: min(100%, 320px);
+  /* Leave room in the 90vh dialog for the controls, shift details and footer. */
+  max-height: clamp(200px, calc(90vh - 530px), 220px);
   margin: auto;
   outline: 1px solid var(--line-strong);
   border-radius: 3px;
@@ -105,6 +112,6 @@
   }
   /* Keep the human-readable SSCC above the footer below the two shift rows. */
   .pool-preview-context ~ .pool-templates .pool-print-preview {
-    max-height: clamp(144px, calc(90vh - 468px), 200px);
+    max-height: clamp(144px, calc(90vh - 484px), 200px);
   }
 }

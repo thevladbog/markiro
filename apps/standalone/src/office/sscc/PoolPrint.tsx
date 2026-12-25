@@ -255,7 +255,7 @@ export function PoolPrint({ pool, positions, from, repeat, onClose, onDelivered 
   return (
     <FormDialog
       title={t("office.pools.print") + " · " + poolName(pool)}
-      width={640}
+      width={pool.boxes > 0 && pool.pallets > 0 && !repeat ? 760 : 640}
       submitLabel={t("office.chzDocuments.print.send")}
       submitDisabled={!ready || busy}
       onClose={onClose}

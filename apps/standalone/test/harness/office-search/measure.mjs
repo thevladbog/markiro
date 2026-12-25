@@ -182,6 +182,58 @@ try {
     )
       problems.push({ width, ranges });
   }
+  // Open the pool card with both frozen templates and a simulated Windows printer.
+  await page.addInitScript(() => {
+    globalThis.__TAURI_INTERNALS__ = {
+      async invoke(command) {
+        if (command === "supports_windows_printing") return true;
+        if (command === "list_usb_printers") return [{ name: "Этикетки", port: "USB001" }];
+        if (command === "chz_order_printer_dpi") return 203;
+        if (command === "chz_order_check_print_label") return null;
+        throw new Error(command);
+      },
+    };
+  });
+  await page.goto(
+    `${process.argv[2]}/test/harness/office-review/index.html?path=/shifts/pools&scenario=pool-print`,
+  );
+  await page.getByRole("button", { name: "Открыть пул P26003" }).click();
+  await page.getByRole("button", { name: "Печать на принтере", exact: true }).click();
+  const print = page.getByRole("dialog", { name: /Печать на принтере/ });
+  await print.getByRole("img", { name: "Шаблон короба" }).waitFor();
+  await print.getByRole("img", { name: "Шаблон палеты" }).waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  for (const [width, height] of [
+    [1024, 720],
+    [1024, 801],
+    [1024, 860],
+    [688, 820],
+    [540, 760],
+  ]) {
+    await page.setViewportSize({ width, height });
+    const collisions = await print.evaluate((dialog) => {
+      const body = dialog.querySelector(".mk-modal__body");
+      const columns = [...dialog.querySelectorAll(".pool-template")];
+      const errors = [];
+      if (body.scrollWidth > body.clientWidth + 1) errors.push("horizontal scroll");
+      if (innerWidth >= 1024) {
+        const bottom = body.getBoundingClientRect().bottom;
+        if (columns.some((column) => column.getBoundingClientRect().bottom > bottom))
+          errors.push("preview behind footer");
+        for (const value of dialog.querySelectorAll(".pool-template .mk-select__value")) {
+          if (value.scrollWidth > value.clientWidth + 1) errors.push("clipped template name");
+        }
+      }
+      for (const selector of ['[role="combobox"]', "canvas"]) {
+        const [box, pallet] = columns.map((col) =>
+          col.querySelector(selector).getBoundingClientRect(),
+        );
+        if (box.right >= pallet.left && box.bottom >= pallet.top) errors.push(selector);
+      }
+      return errors;
+    });
+    if (collisions.length) problems.push({ width, height, collisions });
+  }
   console.log(JSON.stringify({ problems, observed }));
   process.exitCode = problems.length === 0 ? 0 : 1;
 } finally {

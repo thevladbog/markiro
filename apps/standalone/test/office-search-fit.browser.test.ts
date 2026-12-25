@@ -4,8 +4,8 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const playwright = process.env.PLAYWRIGHT_CORE;
-describe.skipIf(playwright === undefined)("Office search and pack geometry in Chromium", () => {
-  it("keeps pallet status compact and search readable at phone, tablet and office widths in both themes", async () => {
+describe.skipIf(playwright === undefined)("Office geometry in Chromium", () => {
+  it("keeps search, shift filters and SSCC template controls and previews within their columns", async () => {
     const { createServer } = await import("vite");
     const server = await createServer({
       root: process.cwd(),
