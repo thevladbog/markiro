@@ -40,6 +40,7 @@ async fn issue_is_retry_safe_and_boxes_only_leaves_pallet_counter_untouched() {
     let list = admin.call("GET", path, None).await.1;
     assert_eq!(list["pools"][0]["number"], second["number"]);
     assert_eq!(list["pools"][1]["number"], roll["number"]);
+    assert_eq!(list["pools"][1]["hasShiftLabel"], false);
 }
 
 #[tokio::test]
@@ -704,6 +705,14 @@ async fn upgrade_uses_only_a_snapshot_that_predates_the_legacy_roll() {
         StatusCode::OK
     );
     let url = |roll: &Value| format!("/v1/office/sscc/pools/{}", roll["id"].as_str().unwrap());
+    let (status, list) = a.call("GET", "/v1/office/sscc/pools", None).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    let pools = list["pools"].as_array().unwrap();
+    for (roll, saved) in [(&pending, false), (&before, false), (&after, true)] {
+        let row = pools.iter().find(|p| p["id"] == roll["id"]).unwrap();
+        assert_eq!(row["hasShiftLabel"], saved);
+        assert!(row.get("shiftLabel").is_none());
+    }
     for roll in [&pending, &before] {
         let (status, uncertain) = a.call("GET", &url(roll), None).await;
         assert_eq!(status, StatusCode::OK, "{uncertain}");
@@ -731,6 +740,7 @@ async fn dedicated_roll_copies_spoilage_and_exclusive_offline_stock() {
         .as_array()
         .unwrap_or_else(|| panic!("{issued}"));
     assert_eq!(items.len(), 114);
+    assert_eq!(issued["hasShiftLabel"], true);
     let label = &issued["shiftLabel"];
     assert_eq!(label["number"], shift["number"]);
     assert_eq!(label["productionDate"], "2026-10-08");

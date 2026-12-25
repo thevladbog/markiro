@@ -36,8 +36,15 @@ use crate::validate;
 /// numbers are read as JSON text and parsed here, never as SQLite values: an
 /// integer above `i64::MAX` comes back from `json_extract` as a REAL that
 /// sqlx cannot decode, and one stored layout would make the whole list fail.
+/// Report data dependencies for the pool picker without sending every layout.
+/// A scalar element may be arbitrary text, so only inspect objects as JSON.
 const SUMMARY: &str =
     "SELECT id, name, purpose, enabled, category_codes, stock, lot_number_source_id, rev, \
+     EXISTS (SELECT 1 FROM json_each(spec, '$.elements') e WHERE CASE WHEN e.type = 'object' THEN \
+         e.value ->> '$.kind' = 'organization_logo' OR \
+         (e.value ->> '$.kind' = 'field' AND e.value ->> '$.field' <> 'sscc') OR \
+         (e.value ->> '$.kind' = 'barcode' AND e.value ->> '$.data' <> 'sscc') OR \
+         e.value ->> '$.when.field' IS NOT NULL END) AS requires_shift_data, \
      CASE WHEN json_type(spec, '$.widthMm') IN ('integer', 'real') \
          THEN spec -> '$.widthMm' END AS width_mm, \
      CASE WHEN json_type(spec, '$.heightMm') IN ('integer', 'real') \
@@ -59,6 +66,7 @@ struct SummaryRow {
     category_codes: Option<String>,
     stock: bool,
     lot_number_source_id: Option<String>,
+    requires_shift_data: bool,
     rev: i64,
     width_mm: Option<String>,
     height_mm: Option<String>,
@@ -92,6 +100,7 @@ fn spec_number(text: Option<String>) -> Option<serde_json::Number> {
 
 fn summary(row: SummaryRow) -> Result<LabelTemplateSummary, ApiError> {
     Ok(LabelTemplateSummary {
+        requires_shift_data: Some(row.requires_shift_data),
         id: row.id,
         name: row.name,
         purpose: row.purpose.parse().map_err(ApiError::internal)?,

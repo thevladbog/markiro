@@ -18,10 +18,20 @@ import { rasterizeDriverText } from "../../labels/rasterizer.js";
 import { labelLogo, logoFromWire } from "../../labels/logo.js";
 import type { PoolDetail, PoolShiftLabel } from "../../host/pools.js";
 
+// Older hosts filled an id-only template reference from the current plan.
+// The first hosts to save roll labels included the frozen box layout, before
+// the list also exposed hasShiftLabel. A shift id by itself proves neither.
+export function savedPoolLabel(pool: PoolDetail): PoolShiftLabel | null {
+  if (!pool.shiftId || !pool.shiftLabel) return null;
+  const saved = pool.hasShiftLabel ?? !!pool.shiftLabel.boxTemplate;
+  return saved ? pool.shiftLabel : null;
+}
+
 export function sameRoll(pool: PoolDetail, fresh: PoolDetail) {
   return (
     fresh.id === pool.id &&
     fresh.shiftId === pool.shiftId &&
+    !!savedPoolLabel(fresh) === !!savedPoolLabel(pool) &&
     JSON.stringify(fresh.shiftLabel) === JSON.stringify(pool.shiftLabel) &&
     fresh.printed === pool.printed &&
     fresh.copies === pool.copies &&
@@ -50,6 +60,7 @@ export function poolTemplate(
   const { elements } = result.data;
   if (!elements.some((e) => e.kind === "barcode")) return null;
   return elements.every((e) => {
+    if (!shift && (e.kind === "text" || e.kind === "field") && e.when) return false;
     switch (e.kind) {
       case "barcode":
         return e.format === "code128" && e.data === "sscc";

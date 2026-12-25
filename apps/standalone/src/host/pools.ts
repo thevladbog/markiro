@@ -45,6 +45,8 @@ const summary = z.object({
     .optional(),
   createdAt: z.string(),
   shiftId: z.uuid().nullable(),
+  // List hint only. Printing always requires the label data from the detail.
+  hasShiftLabel: z.boolean().optional(),
   counterpartyId: z.uuid().nullable(),
   issuerPrefix: z.string(),
   boxExtension: count,

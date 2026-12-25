@@ -1018,6 +1018,7 @@ export type UserAvatarPut = z.infer<typeof userAvatarPutSchema>;
  */
 export const labelTemplateSummarySchema = z.object({
   id: z.uuid(),
+  requiresShiftData: z.boolean().optional(),
   name: z.string(),
   purpose: templatePurposeSchema,
   enabled: z.boolean(),
