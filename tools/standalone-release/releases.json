@@ -25,6 +25,7 @@
     { "version": "1.10.0", "protocol": 10, "minProtocol": 1 },
     { "version": "1.10.1", "protocol": 10, "minProtocol": 1 },
     { "version": "1.11.0", "protocol": 10, "minProtocol": 1 },
-    { "version": "1.12.0", "protocol": 10, "minProtocol": 1 }
+    { "version": "1.12.0", "protocol": 10, "minProtocol": 1 },
+    { "version": "1.12.1", "protocol": 10, "minProtocol": 1 }
   ]
 }
