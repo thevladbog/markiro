@@ -406,6 +406,7 @@ struct Pool {
     use_id_for_export: Option<bool>,
     created_at: String,
     shift_id: Option<String>,
+    has_shift_label: bool,
     counterparty_id: Option<String>,
     issuer_prefix: String,
     box_extension: u8,
@@ -564,7 +565,10 @@ async fn shift_label(c: &mut Db, pool_id: &str) -> Result<Value, E> {
 
 // On years with an unreadable history, the list, card and export must
 // disambiguate rolls the same way. Leave other years' wire format alone.
-const SUMMARY: &str = "SELECT p.*, f.history_incomplete AS use_id_for_export
+// A legacy roll can have a shift id without its label snapshot. Keep the
+// actual product, layouts and logo off the list, including for large rolls.
+const SUMMARY: &str = "SELECT p.*, f.history_incomplete AS use_id_for_export,
+    EXISTS(SELECT 1 FROM sscc_pool_labels l WHERE l.pool_id=p.id) AS has_shift_label
     FROM sscc_pool_summary p LEFT JOIN sscc_pool_number_floors f
       ON f.issue_year=substr(p.created_at,1,4) AND f.history_incomplete=1";
 

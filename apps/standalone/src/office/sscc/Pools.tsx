@@ -104,8 +104,16 @@ export function Pools({ shift = null }: { shift?: OfficeShift | null }) {
     {
       key: "id",
       title: t("office.pools.pool"),
-      mono: true,
-      render: (p) => poolName(p),
+      render: (p) => (
+        <div className="shift-cell">
+          <span className="font-mono">{poolName(p)}</span>
+          {p.shiftId && p.hasShiftLabel !== undefined && (
+            <span className="shift-cell__quiet">
+              {t(p.hasShiftLabel ? "office.pools.withShiftData" : "office.pools.ssccOnly")}
+            </span>
+          )}
+        </div>
+      ),
     },
     ...(!shift
       ? [

@@ -93,7 +93,7 @@
   overflow-y: auto;
 }
 
-@media (max-height: 760px) {
+@media (max-height: 800px) {
   .mk-modal__body:has(.pool-fields) {
     --mk-modal-body-padding: var(--sp-3) var(--sp-5);
   }
@@ -102,5 +102,9 @@
   }
   .pool-print-preview {
     max-height: clamp(144px, calc(90vh - 430px), 200px);
+  }
+  /* Keep the human-readable SSCC above the footer below the two shift rows. */
+  .pool-preview-context ~ .pool-templates .pool-print-preview {
+    max-height: clamp(144px, calc(90vh - 468px), 200px);
   }
 }

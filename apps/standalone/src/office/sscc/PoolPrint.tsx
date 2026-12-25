@@ -26,6 +26,7 @@ import {
   type Kind,
   renderPoolLabel,
   sameRoll,
+  savedPoolLabel,
   sendRoll,
   simpleSscc,
   type RollDelivery,
@@ -48,9 +49,13 @@ function usePoolTemplate(
   const { t } = useTranslation();
   const sample = labels.find((label) => label.kind === kind);
   const [selected, select] = useState<string>();
+  // On older hosts the list has no field dependencies. All standard box
+  // and pallet templates need product data, even the ones without dates.
   const saved = shift
     ? fittingTemplates(templates, kind, shift.product.chzProductGroupCode)
-    : (templates ?? []).filter((s) => s.enabled && s.purpose === kind);
+    : (templates ?? []).filter(
+        (s) => s.enabled && s.purpose === kind && !(s.requiresShiftData ?? s.stock),
+      );
   const preferred = kind === "box" ? shift?.boxTemplateId : shift?.palletTemplateId;
   const frozen = kind === "box" ? shift?.boxTemplate : shift?.palletTemplate;
   // A deleted/changed catalog entry must not replace the layout issued with this roll.
@@ -188,7 +193,7 @@ export function PoolPrint({ pool, positions, from, repeat, onClose, onDelivered 
   const dpi = resolution.data;
   const output = useLabelOutput(queue, busy, dpi);
   const templates = useTemplates();
-  const shift = pool.shiftId ? (pool.shiftLabel ?? null) : null;
+  const shift = savedPoolLabel(pool);
   const box = usePoolTemplate("box", labels, pool, shift, templates.data, queue, dpi);
   const pallet = usePoolTemplate("pallet", labels, pool, shift, templates.data, queue, dpi);
   const slots = [box, pallet].filter((slot) => slot.sample);
@@ -349,7 +354,16 @@ export function PoolPrint({ pool, positions, from, repeat, onClose, onDelivered 
         </div>
       )}
       {templates.isError && <Alert tone="warn">{t("office.pools.templatesFailed")}</Alert>}
-      {pool.shiftId && !shift && <Alert tone="warn">{t("office.pools.noShiftData")}</Alert>}
+      {!pool.shiftId && <p className="office-note">{t("office.pools.generalPrint")}</p>}
+      {pool.shiftId && !shift && (
+        <Alert tone="warn">
+          {t(
+            pool.shiftLabel === null || pool.hasShiftLabel === false
+              ? "office.pools.noShiftData"
+              : "office.pools.unconfirmedShiftData",
+          )}
+        </Alert>
+      )}
       <div className="pool-fields pool-templates">
         {slots.map((slot) => (
           <div key={slot.kind} className="pool-template">

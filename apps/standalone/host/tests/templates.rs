@@ -119,7 +119,7 @@ async fn templates_are_created_listed_read_and_updated() {
         listed.iter().find(|summary| summary["id"] == id),
         Some(&json!({
             "id": id, "name": "Молоко 58×40", "purpose": "box", "enabled": true,
-            "chzProductGroupCodes": null, "stock": false,
+            "chzProductGroupCodes": null, "stock": false, "requiresShiftData": false,
             "widthMm": 58, "heightMm": 40, "dpi": 203, "language": "zpl", "rev": 2
         }))
     );
@@ -221,6 +221,54 @@ async fn templates_are_created_listed_read_and_updated() {
     );
     assert_eq!(host_revision(&admin.app).await, 4);
     assert_eq!(audit_rows(&admin.app).await, rows);
+}
+
+#[tokio::test]
+async fn template_list_reports_data_dependencies_without_fetching_each_layout() {
+    let admin = admin().await;
+    let cases = [
+        ("SSCC", json!({"kind":"field", "field":"sscc"}), false),
+        (
+            "Название",
+            json!({"kind":"field", "field":"product.name"}),
+            true,
+        ),
+        (
+            "Количество",
+            json!({"kind":"field", "field":"qty.boxes"}),
+            true,
+        ),
+        ("Логотип", json!({"kind":"organization_logo"}), true),
+        (
+            "Партия",
+            json!({"kind":"text","when":{"field":"shift.lotNumber","op":"present"}}),
+            true,
+        ),
+        (
+            "Надпись",
+            json!({"kind":"text","text":"product.name"}),
+            false,
+        ),
+        ("Старый", json!("opaque element"), false),
+    ];
+    for (name, element, _) in &cases {
+        let mut body = box_template(name);
+        body["spec"]["elements"] =
+            json!([{"kind":"barcode","format":"code128","data":"sscc"},element]);
+        create(&admin, body).await;
+    }
+    let (status, list) = admin.call("GET", "/v1/office/templates", None).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    for (name, _, required) in cases {
+        let row = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == name)
+            .unwrap();
+        assert_eq!(row["requiresShiftData"], required, "{name}");
+        assert!(row.get("spec").is_none());
+    }
 }
 
 /// The host keeps a layout it does not understand: the summary reads what

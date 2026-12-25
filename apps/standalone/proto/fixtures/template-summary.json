@@ -5,6 +5,7 @@
   "enabled": true,
   "chzProductGroupCodes": [8],
   "stock": false,
+  "requiresShiftData": true,
   "widthMm": 58,
   "heightMm": 40,
   "dpi": 203,

@@ -1885,6 +1885,9 @@ pub struct ProductUpdate {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LabelTemplateSummary {
+    /// Layout references data beyond SSCC. Older hosts omit this list hint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requires_shift_data: Option<bool>,
     /// The original stock template whose print geometry this variant matches.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lot_number_source_id: Option<String>,
