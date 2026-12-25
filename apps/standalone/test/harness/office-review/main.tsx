@@ -22,6 +22,7 @@ import {
   mergeScanSources,
 } from "../../../src/floor/scan-source.js";
 import { api, createReviewApi, user } from "./data.js";
+import { poolPrintResponses } from "./pool-print-data.js";
 import { shiftDesignResponses } from "./shift-design-data.js";
 import { AboutProvider } from "../../../src/office/info/about-context.js";
 import type { AboutApi } from "../../../src/office/info/about-api.js";
@@ -97,9 +98,14 @@ declare global {
 window.officeReviewEmitScan = (raw) => {
   for (const listener of scanListeners) listener(raw);
 };
+function scenarioApi(scenario: string | null) {
+  if (scenario === "shift") return createReviewApi(shiftDesignResponses);
+  if (scenario === "pool-print") return createReviewApi(poolPrintResponses());
+  return api;
+}
 const session: OfficeSessionValue = {
   user: params.get("role") === "technologist" ? { ...user, role: "technologist" } : user,
-  api: params.get("scenario") === "shift" ? createReviewApi(shiftDesignResponses) : api,
+  api: scenarioApi(params.get("scenario")),
   call: (operation) => operation("office-preview-session"),
   logout: () => undefined,
   signOut: () => undefined,
